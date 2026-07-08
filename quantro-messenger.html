@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Quantro Messenger</title>
+<meta name="theme-color" content="#0a0e17">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<style>
+  :root{
+    --bg:#0a0e17;
+    --panel:#111a2b;
+    --panel-2:#0d1420;
+    --line:#1f2c42;
+    --cyan:#3ed6c4;
+    --violet:#8b7ff0;
+    --text:#e7ecf5;
+    --muted:#96a3b8;
+    --danger:#f0716b;
+    --ease:cubic-bezier(.22,.61,.36,1);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;}
+  body{
+    margin:0;
+    background:
+      radial-gradient(1200px 600px at 50% -10%, #14203a 0%, transparent 60%),
+      var(--bg);
+    color:var(--text);
+    font-family:'Inter', system-ui, sans-serif;
+    min-height:100dvh;
+    display:flex; flex-direction:column;
+    overflow:hidden;
+  }
+  .display{font-family:'Space Grotesk', sans-serif;}
+  .mono{font-family:'IBM Plex Mono', monospace;}
+  .icon{width:19px; height:19px; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0;}
+
+  a:focus-visible, button:focus-visible, input:focus-visible, [tabindex]:focus-visible{
+    outline:2px solid var(--cyan); outline-offset:2px; border-radius:8px;
+  }
+  @media (prefers-reduced-motion: reduce){ *{animation-duration:.001ms !important; transition-duration:.001ms !important;} }
+
+  .visually-hidden{position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;}
+  .hidden{display:none !important;}
+  ::-webkit-scrollbar{width:0;height:0;}
+
+  @keyframes screenIn{ from{opacity:0; transform:translateY(6px);} to{opacity:1; transform:translateY(0);} }
+  @keyframes bubbleIn{ from{opacity:0; transform:translateY(4px) scale(.98);} to{opacity:1; transform:translateY(0) scale(1);} }
+  .screen:not(.hidden){animation:screenIn .3s var(--ease);}
+
+  .screen{ flex:1; display:flex; flex-direction:column; height:100dvh;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+
+  .eyebrow{display:flex; align-items:center; gap:10px; margin-bottom:10px;}
+  .eyebrow .num{font-family:'IBM Plex Mono', monospace; font-size:11px; color:var(--cyan);
+    border:1px solid rgba(62,214,196,0.4); border-radius:5px; padding:2px 6px;}
+  .eyebrow .label{font-family:'IBM Plex Mono', monospace; font-size:10.5px; color:var(--muted);
+    letter-spacing:0.16em; text-transform:uppercase;}
+
+  .brand{display:flex; align-items:center; gap:10px; padding:20px 22px 6px;}
+  .brand-mark{width:30px;height:30px;border-radius:9px; background:linear-gradient(135deg, var(--cyan), var(--violet));
+    display:flex;align-items:center;justify-content:center; color:#04211d; flex-shrink:0;}
+  .brand-name{font-weight:600; letter-spacing:0.02em; font-size:15px;}
+  .brand-sub{color:var(--muted); font-size:11px; margin-left:auto;}
+
+  .content{flex:1; overflow-y:auto; display:flex; flex-direction:column; padding:14px 22px 26px;}
+  .stage{max-width:420px; width:100%; margin:auto;}
+
+  h1.title{font-size:26px; margin:6px 0 6px; font-weight:600; line-height:1.15;}
+  p.subtitle{color:var(--muted); font-size:14px; margin:0 0 26px; line-height:1.5;}
+
+  /* ---------------- auth stepper ---------------- */
+  .stepper{display:flex; align-items:center; margin:8px 0 22px;}
+  .step{display:flex; flex-direction:column; align-items:center; gap:6px; flex-shrink:0;}
+  .step-circle{
+    width:30px; height:30px; border-radius:50%; border:2px solid var(--line); background:var(--panel-2);
+    color:var(--muted); display:flex; align-items:center; justify-content:center;
+    font-family:'IBM Plex Mono', monospace; font-size:12.5px; font-weight:600;
+    transition:.25s var(--ease); position:relative;
+  }
+  .step-check{width:14px; height:14px; stroke:#042b1f; display:none;}
+  .step-num{display:block;}
+  .step-label{font-size:10.5px; color:var(--muted); letter-spacing:0.04em; white-space:nowrap;}
+  .step-line{flex:1; height:2px; background:var(--line); margin:0 6px 18px; transition:.25s var(--ease);}
+
+  .step.active .step-circle{border-color:var(--cyan); color:var(--cyan); box-shadow:0 0 0 3px rgba(62,214,196,0.14);}
+  .step.active .step-label{color:var(--text);}
+  .step.done .step-circle{background:#34d399; border-color:#34d399;}
+  .step.done .step-num{display:none;}
+  .step.done .step-check{display:block;}
+  .step.done .step-label{color:#34d399;}
+  .step.done + .step-line, .step-line.done{background:#34d399;}
+  .step.error .step-circle{border-color:var(--danger); color:var(--danger);}
+  .step.error .step-label{color:var(--danger);}
+
+  label.field-label{display:block; font-size:12px; color:var(--muted); margin:14px 0 6px; font-weight:500;}
+  input[type=text], input[type=tel]{
+    width:100%; background:var(--panel-2); border:1px solid var(--line);
+    color:var(--text); padding:14px 15px; border-radius:12px; font-size:15.5px;
+    font-family:inherit; outline:none; transition:.15s;
+  }
+  input:focus{border-color:var(--cyan); box-shadow:0 0 0 3px rgba(62,214,196,0.12);}
+  input::placeholder{color:#4d5a70;}
+
+  .btn{width:100%; border:0; padding:15px; border-radius:12px; font-size:15px; font-weight:600;
+    font-family:inherit; cursor:pointer; margin-top:20px; display:flex; align-items:center; justify-content:center; gap:8px;}
+  .btn-primary{background:linear-gradient(135deg, var(--cyan), #29b8a8); color:#04211d;}
+  .btn-primary:active{transform:scale(.98);}
+  .btn:disabled{opacity:.5; pointer-events:none;}
+
+  .error-box{background:rgba(240,113,107,0.1); border:1px solid rgba(240,113,107,0.35); color:#ff9d98;
+    font-size:13px; padding:10px 12px; border-radius:10px; margin-top:14px; display:flex; gap:8px; line-height:1.4;}
+
+  .who-chip{display:inline-flex; align-items:center; gap:8px; background:var(--panel-2);
+    border:1px solid var(--line); border-radius:999px; padding:6px 14px 6px 8px; font-size:12px; color:var(--muted);}
+  .who-chip b{color:var(--text); font-weight:600;}
+  .who-avatar{width:22px;height:22px;border-radius:50%; background:linear-gradient(135deg, var(--cyan), var(--violet));
+    display:flex; align-items:center; justify-content:center; color:#04211d; font-size:11px; font-weight:700; flex-shrink:0;}
+
+  .link-btn{background:none; border:none; color:var(--cyan); font-family:inherit; font-size:13px; cursor:pointer; padding:0; margin-top:16px; display:block; text-align:center; width:100%;}
+
+  /* ---------------- MAIN (sidebar + chat) ---------------- */
+  #screen-main{ display:flex; flex-direction:row; height:100dvh; }
+  .sidebar{
+    width:100%; max-width:100%; display:flex; flex-direction:column; background:var(--panel);
+    border-right:1px solid var(--line); height:100dvh;
+  }
+  .sidebar-header{display:flex; align-items:center; gap:10px; padding:18px 18px 14px;}
+  .sidebar-title{font-weight:600; font-size:16px; flex:1;}
+  .icon-btn{width:36px; height:36px; border-radius:10px; border:1px solid var(--line); background:var(--panel-2);
+    color:var(--text); display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0;}
+  .icon-btn:active{transform:scale(.94);}
+
+  .room-list{flex:1; overflow-y:auto; padding:4px 8px 12px;}
+  .room-item{display:flex; align-items:center; gap:12px; padding:12px 10px; border-radius:12px; cursor:pointer; border:1px solid transparent;}
+  .room-item:hover, .room-item:focus-visible{background:var(--panel-2);}
+  .room-item.active{background:var(--panel-2); border-color:var(--line);}
+  .room-avatar{width:42px; height:42px; border-radius:50%; background:#1a2740; border:1px solid var(--line);
+    display:flex; align-items:center; justify-content:center; color:var(--cyan); font-weight:600; font-size:15px; flex-shrink:0;}
+  .room-info{flex:1; min-width:0;}
+  .room-info .rname{font-size:14.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .room-info .rpreview{font-size:12.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;}
+  .room-time{font-size:10.5px; color:var(--muted); flex-shrink:0; align-self:flex-start; margin-top:2px;}
+
+  .empty-sidebar{margin:auto; text-align:center; color:var(--muted); padding:30px 20px;}
+  .empty-sidebar .icon{width:28px; height:28px; margin:0 auto 10px;}
+  .empty-sidebar p{font-size:13px; line-height:1.5; max-width:220px; margin:0 auto;}
+
+  .chat-pane{flex:1; display:flex; flex-direction:column; height:100dvh; background:var(--bg);}
+  .chat-pane.mobile-hidden{display:none;}
+  .sidebar.mobile-hidden{display:none;}
+
+  .chat-empty{margin:auto; text-align:center; color:var(--muted); padding:40px 24px;}
+  .chat-empty .icon{width:32px; height:32px; margin:0 auto 12px; opacity:.6;}
+  .chat-empty p{font-size:13.5px; line-height:1.5; max-width:260px; margin:0 auto;}
+
+  .room-header{display:flex; align-items:center; gap:12px; padding:14px 18px; border-bottom:1px solid var(--line); background:var(--panel);}
+  .room-header .back{width:34px; height:34px; border-radius:10px; border:1px solid var(--line);
+    background:var(--panel-2); color:var(--text); display:flex; align-items:center; justify-content:center;
+    cursor:pointer; flex-shrink:0; font-family:inherit; padding:0;}
+  .room-meta{flex:1; min-width:0;}
+  .room-meta .rname{font-weight:600; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .room-meta .rsub{color:var(--muted); font-size:11.5px;}
+  .group-badge{font-size:10px; background:rgba(139,127,240,0.15); color:var(--violet);
+    border:1px solid rgba(139,127,240,0.3); padding:3px 8px; border-radius:999px; flex-shrink:0; display:flex; align-items:center; gap:4px;}
+
+  .messages{flex:1; overflow-y:auto; padding:16px 16px 8px; display:flex; flex-direction:column; gap:10px;}
+  .msg-row{display:flex; flex-direction:column; max-width:78%; animation:bubbleIn .22s var(--ease);}
+  .msg-row.me{align-self:flex-end; align-items:flex-end;}
+  .msg-row.them{align-self:flex-start; align-items:flex-start;}
+  .msg-sender{font-size:11px; color:var(--muted); margin:0 4px 3px;}
+  .bubble{padding:10px 13px; border-radius:16px; font-size:14.5px; line-height:1.4; word-wrap:break-word;}
+  .msg-row.me .bubble{background:linear-gradient(135deg, var(--cyan), #29b8a8); color:#04211d; border-bottom-right-radius:5px;}
+  .msg-row.them .bubble{background:var(--panel-2); border:1px solid var(--line); border-bottom-left-radius:5px;}
+  .msg-time{font-size:10px; color:var(--muted); margin:3px 4px 0;}
+
+  .composer{display:flex; gap:10px; padding:12px 14px; border-top:1px solid var(--line);
+    background:var(--panel); padding-bottom:calc(12px + env(safe-area-inset-bottom));}
+  .composer input{flex:1; border-radius:22px; padding:12px 16px;}
+  .send-btn{width:44px; height:44px; border-radius:50%; border:0; flex-shrink:0;
+    background:linear-gradient(135deg, var(--cyan), #29b8a8); color:#04211d;
+    display:flex; align-items:center; justify-content:center; cursor:pointer;}
+  .send-btn:disabled{opacity:.4;}
+
+  /* ---------------- new chat overlay ---------------- */
+  .overlay{position:fixed; inset:0; background:rgba(5,8,14,0.7); display:flex; align-items:flex-end; z-index:20;}
+  .overlay.hidden{display:none;}
+  .sheet{background:var(--panel); border-top-left-radius:22px; border-top-right-radius:22px;
+    border:1px solid var(--line); width:100%; max-width:480px; margin:0 auto; padding:20px 22px calc(24px + env(safe-area-inset-bottom));
+    animation:sheetUp .25s var(--ease);}
+  @keyframes sheetUp{ from{transform:translateY(24px); opacity:0;} to{transform:translateY(0); opacity:1;} }
+  .sheet-handle{width:36px; height:4px; background:var(--line); border-radius:99px; margin:0 auto 16px;}
+  .sheet-title{font-size:17px; font-weight:600; margin-bottom:4px;}
+  .sheet-sub{font-size:13px; color:var(--muted); margin-bottom:16px;}
+
+  .seg{display:flex; background:var(--panel-2); border:1px solid var(--line); border-radius:12px; padding:4px; gap:4px; margin-bottom:6px;}
+  .seg button{flex:1; border:0; background:transparent; color:var(--muted); padding:10px 0; border-radius:9px;
+    font-size:13.5px; font-weight:500; font-family:inherit; cursor:pointer;}
+  .seg button.active{background:var(--panel); color:var(--text); box-shadow:0 0 0 1px var(--line);}
+
+  /* ---------------- desktop layout ---------------- */
+  @media (min-width: 860px){
+    .sidebar{width:340px; flex-shrink:0;}
+    .sidebar.mobile-hidden, .chat-pane.mobile-hidden{display:flex !important;}
+    .overlay{align-items:center;}
+    .sheet{border-radius:20px; margin:auto;}
+  }
+</style>
+</head>
+<body>
+
+<!-- ======================= AUTH SCREEN ======================= -->
+<div id="screen-auth" class="screen">
+  <div class="brand">
+    <div class="brand-mark">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3c2.5 3 2.5 15 0 18M12 3c-2.5 3-2.5 15 0 18M3.5 9h17M3.5 15h17"/></svg>
+    </div>
+    <div class="brand-name display">Quantro Messenger</div>
+    <div class="brand-sub mono">v3</div>
+  </div>
+  <main class="content">
+    <div class="stage">
+      <div class="stepper" id="auth-stepper" aria-label="Bağlantı adımları">
+        <div class="step" id="step-1">
+          <div class="step-circle"><span class="step-num">1</span><svg class="icon step-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></div>
+          <div class="step-label">Kimlik</div>
+        </div>
+        <div class="step-line" id="line-1-2"></div>
+        <div class="step" id="step-2">
+          <div class="step-circle"><span class="step-num">2</span><svg class="icon step-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></div>
+          <div class="step-label">Doğrulama</div>
+        </div>
+        <div class="step-line" id="line-2-3"></div>
+        <div class="step" id="step-3">
+          <div class="step-circle"><span class="step-num">3</span><svg class="icon step-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></div>
+          <div class="step-label">Sohbetler</div>
+        </div>
+      </div>
+      <h1 class="title display">Bağlan</h1>
+      <p class="subtitle">Telefon numaranla giriş yap, kayıtlı kişilerle sohbete başla.</p>
+
+      <label class="field-label" for="auth-name">Görünen ad</label>
+      <input type="text" id="auth-name" placeholder="Nasıl görünmek istersin?" maxlength="32" oninput="updateStepper()">
+
+      <label class="field-label" for="auth-id">Telefon numarası</label>
+      <input type="tel" id="auth-id" placeholder="5xx xxx xx xx" inputmode="numeric" oninput="updateStepper()">
+
+      <button class="btn btn-primary" id="auth-submit" onclick="handleLogin()">Devam Et</button>
+      <div id="auth-error" class="hidden" role="alert"></div>
+    </div>
+  </main>
+</div>
+
+<!-- ======================= MAIN: SIDEBAR + CHAT ======================= -->
+<div id="screen-main" class="screen hidden">
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-header">
+      <div class="who-chip">
+        <span class="who-avatar" id="me-initial"></span>
+        <b id="home-user-name"></b>
+      </div>
+      <div class="sidebar-title" style="flex:none;"></div>
+      <button type="button" class="icon-btn" id="new-chat-btn" aria-label="Yeni sohbet" onclick="openNewChatSheet()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button type="button" class="icon-btn" aria-label="Çıkış yap" onclick="logout()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+      </button>
+    </div>
+    <div class="room-list" id="room-list"></div>
+  </aside>
+
+  <section class="chat-pane mobile-hidden" id="chat-pane">
+    <div class="chat-empty" id="chat-empty">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+      <p>Soldan bir sohbet seç ya da yeni bir sohbet başlat.</p>
+    </div>
+
+    <div id="chat-active" class="hidden" style="display:flex; flex-direction:column; height:100%;">
+      <header class="room-header">
+        <button type="button" class="back" onclick="closeActiveRoom()" aria-label="Sohbet listesine dön">
+          <svg class="icon" viewBox="0 0 24 24" style="width:17px;height:17px;"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        </button>
+        <div class="room-meta">
+          <div class="rname" id="room-name-label"></div>
+          <div class="rsub mono" id="room-sub-label"></div>
+        </div>
+        <div class="group-badge hidden" id="room-group-badge">
+          <svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          grup
+        </div>
+      </header>
+      <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Sohbet mesajları"></div>
+      <form class="composer" onsubmit="event.preventDefault(); sendMessage();">
+        <label for="msg-input" class="visually-hidden">Mesaj yaz</label>
+        <input type="text" id="msg-input" placeholder="Mesaj yaz..." maxlength="1000">
+        <button type="submit" class="send-btn" id="send-btn" aria-label="Gönder">
+          <svg class="icon" viewBox="0 0 24 24" style="stroke:#04211d;"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+        </button>
+      </form>
+    </div>
+  </section>
+</div>
+
+<!-- ======================= NEW CHAT SHEET ======================= -->
+<div id="new-chat-overlay" class="overlay hidden" onclick="if(event.target===this) closeNewChatSheet()">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title">Yeni sohbet</div>
+    <div class="sheet-sub">Bir telefon numarasıyla sohbet başlat ya da bir grup kur.</div>
+
+    <div class="seg" role="tablist" aria-label="Sohbet türü">
+      <button type="button" id="nc-tab-direct" class="active" role="tab" aria-selected="true" onclick="setNewChatMode('direct')">Kişi</button>
+      <button type="button" id="nc-tab-group" role="tab" aria-selected="false" onclick="setNewChatMode('group')">Grup</button>
+    </div>
+
+    <div id="nc-pane-direct">
+      <label class="field-label" for="nc-phone">Telefon numarası</label>
+      <input type="tel" id="nc-phone" placeholder="5xx xxx xx xx" inputmode="numeric">
+      <button class="btn btn-primary" id="nc-direct-submit" onclick="handleStartDirect()">Sohbeti Başlat</button>
+    </div>
+
+    <div id="nc-pane-group" class="hidden">
+      <label class="field-label" for="nc-group-name">Grup adı</label>
+      <input type="text" id="nc-group-name" placeholder="Örn: Proje Ekibi" maxlength="40">
+      <label class="field-label" for="nc-group-phones">Telefon numaraları</label>
+      <input type="text" id="nc-group-phones" placeholder="Virgülle ayır: 5xx..., 5yy...">
+      <button class="btn btn-primary" id="nc-group-submit" onclick="handleStartGroup()">Grubu Oluştur</button>
+    </div>
+
+    <div id="nc-error" class="hidden" role="alert"></div>
+    <button class="link-btn" onclick="closeNewChatSheet()">Vazgeç</button>
+  </div>
+</div>
+
+<script>
+const SUPABASE_URL = "https://mzlludkzkddxbbcrjmfu.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im16bGx1ZGt6a2RkeGJiY3JqbWZ1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI4MTIxOTIsImV4cCI6MjA5ODM4ODE5Mn0.yVTaHxu08RsLAt9cIRIHM9S8nPORr-WVuQhABL00a6s";
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+let state = {
+  user: null,
+  rooms: [],
+  activeRoom: null,
+  channel: null,
+  roomsChannel: null,
+};
+
+function show(id){
+  ['screen-auth','screen-main'].forEach(s=>{
+    document.getElementById(s).classList.toggle('hidden', s !== id);
+  });
+}
+function showError(elId, message){
+  const el = document.getElementById(elId);
+  el.textContent = message;
+  el.className = 'error-box';
+}
+function clearError(elId){ document.getElementById(elId).classList.add('hidden'); }
+
+// ---------------- phone helpers (Turkey only) ----------------
+function normalizeTrPhone(value){
+  let digits = value.replace(/[^0-9]/g,'');
+  if(digits.startsWith('90') && digits.length === 12) digits = digits.slice(2);
+  else if(digits.startsWith('0') && digits.length === 11) digits = digits.slice(1);
+  if(digits.length !== 10 || !digits.startsWith('5')) return null;
+  return '+90' + digits;
+}
+function initialOf(name){ return (name || '?').trim().charAt(0).toUpperCase(); }
+function escapeHtml(str){ const d = document.createElement('div'); d.textContent = str; return d.innerHTML; }
+
+// ---------------- stepper ----------------
+function setStep(n, mode){ // mode: 'pending' | 'active' | 'done' | 'error'
+  const step = document.getElementById('step-' + n);
+  step.classList.remove('active','done','error');
+  if(mode !== 'pending') step.classList.add(mode);
+}
+function setLine(pair, done){
+  document.getElementById('line-' + pair).classList.toggle('done', !!done);
+}
+
+function updateStepper(){
+  const nameOk = document.getElementById('auth-name').value.trim().length >= 2;
+  const phoneOk = !!normalizeTrPhone(document.getElementById('auth-id').value.trim());
+  if(nameOk && phoneOk){
+    setStep(1, 'done'); setLine('1-2', true); setStep(2, 'pending');
+  } else if(nameOk || phoneOk){
+    setStep(1, 'active'); setLine('1-2', false); setStep(2, 'pending');
+  } else {
+    setStep(1, 'pending'); setLine('1-2', false); setStep(2, 'pending');
+  }
+}
+
+// ---------------- AUTH ----------------
+async function handleLogin(){
+  clearError('auth-error');
+  const name = document.getElementById('auth-name').value.trim();
+  const idVal = document.getElementById('auth-id').value.trim();
+  const btn = document.getElementById('auth-submit');
+  const phone = normalizeTrPhone(idVal);
+
+  if(name.length < 2){ showError('auth-error','Lütfen bir görünen ad gir.'); setStep(1,'error'); return; }
+  if(!phone){ showError('auth-error','Geçerli bir telefon numarası gir (05xx xxx xx xx).'); setStep(1,'error'); return; }
+
+  setStep(1, 'done'); setLine('1-2', true); setStep(2, 'active');
+  btn.disabled = true; btn.textContent = 'Doğrulanıyor...';
+  try{
+    const { data, error } = await sb.rpc('chat_login', {
+      p_display_name: name, p_identifier: phone, p_identifier_type: 'phone'
+    });
+    if(error) throw error;
+    state.user = data;
+    document.getElementById('home-user-name').textContent = data.display_name;
+    document.getElementById('me-initial').textContent = initialOf(data.display_name);
+
+    setStep(2, 'done'); setLine('2-3', true); setStep(3, 'active');
+    btn.textContent = 'Bağlandı ✓';
+    await loadRooms();
+    setStep(3, 'done');
+    await new Promise(res => setTimeout(res, 450)); // let the green confirmation register before switching screens
+    show('screen-main');
+    subscribeToMyRooms();
+  }catch(err){
+    setStep(2, 'error');
+    showError('auth-error', 'Bağlanılamadı: ' + (err.message || 'bilinmeyen hata'));
+  }finally{
+    btn.disabled = false; btn.textContent = 'Devam Et';
+  }
+}
+
+function logout(){
+  if(state.channel) sb.removeChannel(state.channel);
+  if(state.roomsChannel) sb.removeChannel(state.roomsChannel);
+  state = { user:null, rooms:[], activeRoom:null, channel:null, roomsChannel:null };
+  document.getElementById('auth-name').value = '';
+  document.getElementById('auth-id').value = '';
+  [1,2,3].forEach(n => setStep(n, 'pending'));
+  setLine('1-2', false); setLine('2-3', false);
+  show('screen-auth');
+}
+
+// ---------------- ROOM LIST (sidebar) ----------------
+async function loadRooms(){
+  const { data, error } = await sb.rpc('list_my_rooms', { p_user_id: state.user.id });
+  if(error){ console.error(error); return; }
+  state.rooms = data || [];
+  renderRoomList();
+}
+
+function renderRoomList(){
+  const box = document.getElementById('room-list');
+  if(!state.rooms.length){
+    box.innerHTML = `<div class="empty-sidebar">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg>
+      <p>Henüz bir sohbetin yok. Sağ üstteki + ile başlat.</p>
+    </div>`;
+    return;
+  }
+  box.innerHTML = state.rooms.map(r => {
+    const label = r.is_direct ? (r.other_name || r.room_name) : r.room_name;
+    const preview = r.last_message ? escapeHtml(r.last_message) : 'Henüz mesaj yok';
+    const time = r.last_at ? new Date(r.last_at).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'}) : '';
+    const active = state.activeRoom && state.activeRoom.room_id === r.room_id ? 'active' : '';
+    return `<div class="room-item ${active}" tabindex="0" role="button" aria-label="${escapeHtml(label)} sohbetini aç"
+              onclick="selectRoom('${r.room_id}')" onkeydown="if(event.key==='Enter')selectRoom('${r.room_id}')">
+      <div class="room-avatar">${initialOf(label)}</div>
+      <div class="room-info">
+        <div class="rname">${escapeHtml(label)}</div>
+        <div class="rpreview">${preview}</div>
+      </div>
+      <div class="room-time">${time}</div>
+    </div>`;
+  }).join('');
+}
+
+function subscribeToMyRooms(){
+  if(state.roomsChannel) sb.removeChannel(state.roomsChannel);
+  state.roomsChannel = sb.channel('my-rooms-' + state.user.id)
+    .on('postgres_changes', { event: 'INSERT', schema:'public', table:'chat_messages' }, () => loadRooms())
+    .on('postgres_changes', { event: 'INSERT', schema:'public', table:'room_members', filter:'user_id=eq.'+state.user.id }, () => loadRooms())
+    .subscribe();
+}
+
+function selectRoom(roomId){
+  const r = state.rooms.find(x => x.room_id === roomId);
+  if(!r) return;
+  openRoom(r);
+}
+
+// ---------------- NEW CHAT SHEET ----------------
+function openNewChatSheet(){
+  clearError('nc-error');
+  document.getElementById('nc-phone').value = '';
+  document.getElementById('nc-group-name').value = '';
+  document.getElementById('nc-group-phones').value = '';
+  document.getElementById('new-chat-overlay').classList.remove('hidden');
+}
+function closeNewChatSheet(){ document.getElementById('new-chat-overlay').classList.add('hidden'); }
+
+function setNewChatMode(mode){
+  document.getElementById('nc-tab-direct').classList.toggle('active', mode==='direct');
+  document.getElementById('nc-tab-group').classList.toggle('active', mode==='group');
+  document.getElementById('nc-pane-direct').classList.toggle('hidden', mode!=='direct');
+  document.getElementById('nc-pane-group').classList.toggle('hidden', mode!=='group');
+  clearError('nc-error');
+}
+
+async function handleStartDirect(){
+  clearError('nc-error');
+  const phone = normalizeTrPhone(document.getElementById('nc-phone').value.trim());
+  const btn = document.getElementById('nc-direct-submit');
+  if(!phone){ showError('nc-error','Geçerli bir telefon numarası gir.'); return; }
+  if(phone === state.user.identifier){ showError('nc-error','Kendinle sohbet başlatamazsın.'); return; }
+
+  btn.disabled = true; btn.textContent = 'Aranıyor...';
+  try{
+    const { data, error } = await sb.rpc('find_or_create_direct_room', { p_me: state.user.id, p_other_phone: phone });
+    if(error){
+      if(String(error.message).includes('user_not_found')) throw new Error('Bu numara Quantro Messenger\'a henüz kayıtlı değil.');
+      throw error;
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    closeNewChatSheet();
+    await loadRooms();
+    const r = state.rooms.find(x => x.room_id === row.room_id) || {
+      room_id: row.room_id, room_name: row.other_name, is_direct:true, other_name: row.other_name
+    };
+    openRoom(r);
+  }catch(err){
+    showError('nc-error', err.message || 'Sohbet başlatılamadı.');
+  }finally{
+    btn.disabled = false; btn.textContent = 'Sohbeti Başlat';
+  }
+}
+
+async function handleStartGroup(){
+  clearError('nc-error');
+  const name = document.getElementById('nc-group-name').value.trim();
+  const rawPhones = document.getElementById('nc-group-phones').value.trim();
+  const btn = document.getElementById('nc-group-submit');
+
+  if(name.length < 2){ showError('nc-error','Grup için bir isim gir.'); return; }
+  const phones = rawPhones.split(',').map(p => normalizeTrPhone(p.trim())).filter(Boolean);
+  if(!phones.length){ showError('nc-error','En az bir geçerli telefon numarası gir.'); return; }
+
+  btn.disabled = true; btn.textContent = 'Oluşturuluyor...';
+  try{
+    const { data, error } = await sb.rpc('create_group_room', { p_me: state.user.id, p_name: name, p_phones: phones });
+    if(error) throw error;
+    const row = Array.isArray(data) ? data[0] : data;
+    closeNewChatSheet();
+    await loadRooms();
+    if(row.skipped && row.skipped.length){
+      console.warn('Kayıtlı olmayan numaralar:', row.skipped);
+    }
+    const r = state.rooms.find(x => x.room_id === row.room_id);
+    if(r) openRoom(r);
+  }catch(err){
+    showError('nc-error', 'Grup oluşturulamadı: ' + (err.message || 'bilinmeyen hata'));
+  }finally{
+    btn.disabled = false; btn.textContent = 'Grubu Oluştur';
+  }
+}
+
+// ---------------- ACTIVE ROOM / CHAT ----------------
+function isMobile(){ return window.innerWidth < 860; }
+
+async function openRoom(room){
+  state.activeRoom = room;
+  renderRoomList();
+
+  const label = room.is_direct ? (room.other_name || room.room_name) : room.room_name;
+  document.getElementById('room-name-label').textContent = label;
+  document.getElementById('room-sub-label').textContent = room.is_direct ? 'kişi' : 'grup sohbeti';
+  document.getElementById('room-group-badge').classList.toggle('hidden', room.is_direct);
+
+  document.getElementById('chat-empty').classList.add('hidden');
+  document.getElementById('chat-active').classList.remove('hidden');
+  document.getElementById('chat-active').style.display = 'flex';
+
+  if(isMobile()){
+    document.getElementById('sidebar').classList.add('mobile-hidden');
+    document.getElementById('chat-pane').classList.remove('mobile-hidden');
+  }
+
+  document.getElementById('messages').innerHTML = '';
+  await loadMessages();
+  subscribeToRoom();
+}
+
+function closeActiveRoom(){
+  if(state.channel){ sb.removeChannel(state.channel); state.channel = null; }
+  state.activeRoom = null;
+  if(isMobile()){
+    document.getElementById('sidebar').classList.remove('mobile-hidden');
+    document.getElementById('chat-pane').classList.add('mobile-hidden');
+  } else {
+    document.getElementById('chat-active').classList.add('hidden');
+    document.getElementById('chat-empty').classList.remove('hidden');
+  }
+  renderRoomList();
+}
+
+async function loadMessages(){
+  const { data, error } = await sb.from('chat_messages').select('*')
+    .eq('room_id', state.activeRoom.room_id).order('created_at', { ascending:true }).limit(200);
+  if(error){ console.error(error); return; }
+  const box = document.getElementById('messages');
+  box.innerHTML = '';
+  if(!data || !data.length){
+    box.innerHTML = `<div style="margin:auto; text-align:center; color:var(--muted); padding:30px;">
+      <p style="font-size:13.5px;">Henüz mesaj yok. İlk mesajı sen gönder.</p></div>`;
+    return;
+  }
+  data.forEach(renderMessage);
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderMessage(m){
+  const box = document.getElementById('messages');
+  if(box.querySelector('.empty-note')) box.innerHTML = '';
+  const mine = m.sender_id === state.user.id;
+  const row = document.createElement('div');
+  row.className = 'msg-row ' + (mine ? 'me' : 'them');
+  const time = new Date(m.created_at).toLocaleTimeString('tr-TR', {hour:'2-digit', minute:'2-digit'});
+  row.innerHTML = `
+    ${mine || state.activeRoom.is_direct ? '' : `<div class="msg-sender">${escapeHtml(m.sender)}</div>`}
+    <div class="bubble">${escapeHtml(m.content)}</div>
+    <div class="msg-time">${time}</div>
+  `;
+  box.appendChild(row);
+  box.scrollTop = box.scrollHeight;
+}
+
+function subscribeToRoom(){
+  if(state.channel){ sb.removeChannel(state.channel); state.channel = null; }
+  state.channel = sb.channel('room-' + state.activeRoom.room_id)
+    .on('postgres_changes', {
+      event:'INSERT', schema:'public', table:'chat_messages', filter:'room_id=eq.'+state.activeRoom.room_id
+    }, payload => {
+      if(payload.new.sender_id === state.user.id) return;
+      renderMessage(payload.new);
+    })
+    .subscribe();
+}
+
+async function sendMessage(){
+  const input = document.getElementById('msg-input');
+  const content = input.value.trim();
+  if(!content || !state.activeRoom || !state.user) return;
+  const btn = document.getElementById('send-btn');
+  btn.disabled = true;
+  input.value = '';
+
+  renderMessage({ sender: state.user.display_name, content, sender_id: state.user.id, created_at: new Date().toISOString() });
+
+  const { error } = await sb.from('chat_messages').insert({
+    room_id: state.activeRoom.room_id, sender: state.user.display_name, sender_id: state.user.id, content
+  });
+  if(error) console.error(error);
+  btn.disabled = false;
+  input.focus();
+}
+
+window.addEventListener('resize', () => {
+  if(!state.activeRoom) return;
+  if(!isMobile()){
+    document.getElementById('sidebar').classList.remove('mobile-hidden');
+    document.getElementById('chat-pane').classList.remove('mobile-hidden');
+  }
+});
+</script>
+</body>
+</html>
