@@ -19,6 +19,7 @@
     --text:#e7ecf5;
     --muted:#96a3b8;
     --danger:#f0716b;
+    --my-bubble:#3ed6c4;
     --ease:cubic-bezier(.22,.61,.36,1);
   }
   *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
@@ -46,6 +47,52 @@
   .visually-hidden{position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;}
   .hidden{display:none !important;}
   ::-webkit-scrollbar{width:0;height:0;}
+
+  /* ---------------- settings ---------------- */
+  .settings-modal{position:fixed; inset:0; z-index:30; background:var(--bg);}
+  .settings-page{position:absolute; inset:0; display:flex; flex-direction:column; height:100dvh;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);}
+  .settings-topbar{display:flex; align-items:center; gap:14px; padding:18px 18px 12px; border-bottom:1px solid var(--line);}
+  .settings-title{font-size:17px; font-weight:600;}
+  .settings-menu{flex:1; overflow-y:auto; padding:10px 12px 20px;}
+  .settings-item{display:flex; align-items:center; gap:14px; padding:14px 10px; border-radius:12px; cursor:pointer;}
+  .settings-item:hover, .settings-item:focus-visible{background:var(--panel-2);}
+  .settings-item .si-icon{width:36px; height:36px; border-radius:10px; background:var(--panel-2); border:1px solid var(--line);
+    display:flex; align-items:center; justify-content:center; color:var(--cyan); flex-shrink:0;}
+  .settings-item .si-label{flex:1; font-size:14.5px;}
+  .settings-item .si-chev{color:var(--muted); width:16px; height:16px;}
+  .settings-detail-content{flex:1; overflow-y:auto; padding:18px 22px 30px; max-width:520px; width:100%; margin:0 auto;}
+  .settings-detail-content h3{font-size:13px; color:var(--muted); text-transform:uppercase; letter-spacing:0.08em; margin:22px 0 8px;}
+  .settings-detail-content h3:first-child{margin-top:0;}
+  .settings-detail-content p.hint{font-size:12.5px; color:var(--muted); line-height:1.5; margin:6px 0 0;}
+
+  .row-toggle{display:flex; align-items:center; justify-content:space-between; gap:14px;
+    background:var(--panel-2); border:1px solid var(--line); border-radius:12px; padding:13px 15px; margin-bottom:10px;}
+  .row-toggle .rt-text{flex:1;}
+  .row-toggle .rt-title{font-size:14px; font-weight:500;}
+  .row-toggle .rt-sub{font-size:12px; color:var(--muted); margin-top:2px;}
+
+  .choice-row{display:flex; gap:8px; margin-bottom:10px;}
+  .choice-row button{flex:1; padding:10px 0; border-radius:10px; border:1px solid var(--line); background:var(--panel-2);
+    color:var(--muted); font-family:inherit; font-size:13px; cursor:pointer;}
+  .choice-row button.active{background:var(--cyan); color:#04211d; border-color:var(--cyan); font-weight:600;}
+
+  .list-filter-row{display:flex; gap:8px; padding:0 14px 10px; overflow-x:auto;}
+  .list-filter-row:empty{display:none;}
+  .filter-chip{flex-shrink:0; padding:7px 14px; border-radius:999px; border:1px solid var(--line); background:var(--panel-2);
+    color:var(--muted); font-size:12.5px; cursor:pointer; white-space:nowrap;}
+  .filter-chip.active{background:var(--cyan); color:#04211d; border-color:var(--cyan); font-weight:600;}
+
+  .plain-list-item{display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line);}
+  .plain-list-item .pli-label{flex:1; font-size:13.5px;}
+
+  body.font-large{font-size:1.08em;}
+  body.font-xlarge{font-size:1.2em;}
+  body.force-reduce-motion *{animation-duration:.001ms !important; transition-duration:.001ms !important;}
+
+  body.theme-light{ --bg:#f4f6fb; --panel:#ffffff; --panel-2:#eef1f7; --line:#dde3ee; --text:#141a24; --muted:#5b6576; }
+  body.theme-light input{ color:#141a24; }
+  body.theme-light input::placeholder{ color:#98a2b3; }
 
   @keyframes screenIn{ from{opacity:0; transform:translateY(6px);} to{opacity:1; transform:translateY(0);} }
   @keyframes bubbleIn{ from{opacity:0; transform:translateY(4px) scale(.98);} to{opacity:1; transform:translateY(0) scale(1);} }
@@ -175,7 +222,7 @@
   .msg-row.them{align-self:flex-start; align-items:flex-start;}
   .msg-sender{font-size:11px; color:var(--muted); margin:0 4px 3px;}
   .bubble{padding:10px 13px; border-radius:16px; font-size:14.5px; line-height:1.4; word-wrap:break-word;}
-  .msg-row.me .bubble{background:linear-gradient(135deg, var(--cyan), #29b8a8); color:#04211d; border-bottom-right-radius:5px;}
+  .msg-row.me .bubble{background:var(--my-bubble); color:#04211d; border-bottom-right-radius:5px;}
   .msg-row.them .bubble{background:var(--panel-2); border:1px solid var(--line); border-bottom-left-radius:5px;}
   .msg-time{font-size:10px; color:var(--muted); margin:3px 4px 0; display:flex; align-items:center; gap:3px; justify-content:flex-end;}
   .msg-tick{display:inline-flex; color:var(--muted);}
@@ -231,29 +278,29 @@
       <div class="stepper" id="auth-stepper" aria-label="Bağlantı adımları">
         <div class="step" id="step-1">
           <div class="step-circle"><span class="step-num">1</span><svg class="icon step-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></div>
-          <div class="step-label">Kimlik</div>
+          <div class="step-label" data-i18n="step1">Kimlik</div>
         </div>
         <div class="step-line" id="line-1-2"></div>
         <div class="step" id="step-2">
           <div class="step-circle"><span class="step-num">2</span><svg class="icon step-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></div>
-          <div class="step-label">Doğrulama</div>
+          <div class="step-label" data-i18n="step2">Doğrulama</div>
         </div>
         <div class="step-line" id="line-2-3"></div>
         <div class="step" id="step-3">
           <div class="step-circle"><span class="step-num">3</span><svg class="icon step-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></div>
-          <div class="step-label">Sohbetler</div>
+          <div class="step-label" data-i18n="step3">Sohbetler</div>
         </div>
       </div>
-      <h1 class="title display">Bağlan</h1>
-      <p class="subtitle">Telefon numaranla giriş yap, kayıtlı kişilerle sohbete başla.</p>
+      <h1 class="title display" data-i18n="authTitle">Bağlan</h1>
+      <p class="subtitle" data-i18n="authSubtitle">Telefon numaranla giriş yap, kayıtlı kişilerle sohbete başla.</p>
 
-      <label class="field-label" for="auth-name">Görünen ad</label>
-      <input type="text" id="auth-name" placeholder="Nasıl görünmek istersin?" maxlength="32" oninput="updateStepper()">
+      <label class="field-label" for="auth-name" data-i18n="fieldName">Görünen ad</label>
+      <input type="text" id="auth-name" placeholder="Nasıl görünmek istersin?" maxlength="32" oninput="updateStepper()" data-i18n-placeholder="namePlaceholder">
 
-      <label class="field-label" for="auth-id">Telefon numarası</label>
+      <label class="field-label" for="auth-id" data-i18n="fieldPhone">Telefon numarası</label>
       <input type="tel" id="auth-id" placeholder="5xx xxx xx xx" inputmode="numeric" oninput="updateStepper()">
 
-      <button class="btn btn-primary" id="auth-submit" onclick="handleLogin()">Devam Et</button>
+      <button class="btn btn-primary" id="auth-submit" onclick="handleLogin()" data-i18n="continueBtn">Devam Et</button>
       <div id="auth-error" class="hidden" role="alert"></div>
     </div>
   </main>
@@ -263,7 +310,7 @@
 <div id="screen-main" class="screen hidden">
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-header">
-      <div class="who-chip">
+      <div class="who-chip" role="button" tabindex="0" style="cursor:pointer;" onclick="openProfileSheet()" onkeydown="if(event.key==='Enter')openProfileSheet()" aria-label="Profili düzenle">
         <span class="who-avatar" id="me-initial"></span>
         <b id="home-user-name"></b>
       </div>
@@ -271,10 +318,11 @@
       <button type="button" class="icon-btn" id="new-chat-btn" aria-label="Yeni sohbet" onclick="openNewChatSheet()">
         <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </button>
-      <button type="button" class="icon-btn" aria-label="Çıkış yap" onclick="logout()">
-        <svg class="icon" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+      <button type="button" class="icon-btn" aria-label="Ayarlar" onclick="openSettings()">
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
     </div>
+    <div class="list-filter-row" id="list-filter-row"></div>
     <div class="room-list" id="room-list"></div>
   </aside>
 
@@ -293,16 +341,16 @@
           <div class="rname" id="room-name-label"></div>
           <div class="rsub mono" id="room-sub-label"></div>
         </div>
-        <div class="group-badge hidden" id="room-group-badge">
+        <div class="group-badge hidden" id="room-group-badge" role="button" tabindex="0" style="cursor:pointer;" onclick="openGroupSheet()" onkeydown="if(event.key==='Enter')openGroupSheet()" aria-label="Grup bilgisini aç">
           <svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           grup
         </div>
       </header>
       <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Sohbet mesajları"></div>
       <div id="typing-indicator" class="typing-indicator hidden" aria-live="polite"></div>
-      <form class="composer" onsubmit="event.preventDefault(); sendMessage();">
-        <label for="msg-input" class="visually-hidden">Mesaj yaz</label>
-        <input type="text" id="msg-input" placeholder="Mesaj yaz..." maxlength="1000" oninput="handleTypingInput()">
+      <form class="composer" onsubmit="event.preventDefault(); if(!state.user || state.user.enter_to_send !== false) sendMessage();">
+        <label for="msg-input" class="visually-hidden" data-i18n="composerPlaceholder">Mesaj yaz</label>
+        <input type="text" id="msg-input" placeholder="Mesaj yaz..." maxlength="1000" oninput="handleTypingInput()" data-i18n-placeholder="composerPlaceholder">
         <button type="submit" class="send-btn" id="send-btn" aria-label="Gönder">
           <svg class="icon" viewBox="0 0 24 24" style="stroke:#04211d;"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
         </button>
@@ -315,30 +363,102 @@
 <div id="new-chat-overlay" class="overlay hidden" onclick="if(event.target===this) closeNewChatSheet()">
   <div class="sheet">
     <div class="sheet-handle"></div>
-    <div class="sheet-title">Yeni sohbet</div>
-    <div class="sheet-sub">Bir telefon numarasıyla sohbet başlat ya da bir grup kur.</div>
+    <div class="sheet-title" data-i18n="newChatTitle">Yeni sohbet</div>
+    <div class="sheet-sub" data-i18n="newChatSubtitle">Bir telefon numarasıyla sohbet başlat ya da bir grup kur.</div>
 
     <div class="seg" role="tablist" aria-label="Sohbet türü">
-      <button type="button" id="nc-tab-direct" class="active" role="tab" aria-selected="true" onclick="setNewChatMode('direct')">Kişi</button>
-      <button type="button" id="nc-tab-group" role="tab" aria-selected="false" onclick="setNewChatMode('group')">Grup</button>
+      <button type="button" id="nc-tab-direct" class="active" role="tab" aria-selected="true" onclick="setNewChatMode('direct')" data-i18n="tabPerson">Kişi</button>
+      <button type="button" id="nc-tab-group" role="tab" aria-selected="false" onclick="setNewChatMode('group')" data-i18n="tabGroup">Grup</button>
     </div>
 
     <div id="nc-pane-direct">
-      <label class="field-label" for="nc-phone">Telefon numarası</label>
+      <label class="field-label" for="nc-phone" data-i18n="fieldPhone">Telefon numarası</label>
       <input type="tel" id="nc-phone" placeholder="5xx xxx xx xx" inputmode="numeric">
-      <button class="btn btn-primary" id="nc-direct-submit" onclick="handleStartDirect()">Sohbeti Başlat</button>
+      <button class="btn btn-primary" id="nc-direct-submit" onclick="handleStartDirect()" data-i18n="startChatBtn">Sohbeti Başlat</button>
     </div>
 
     <div id="nc-pane-group" class="hidden">
-      <label class="field-label" for="nc-group-name">Grup adı</label>
+      <label class="field-label" for="nc-group-name" data-i18n="groupNameLabel">Grup adı</label>
       <input type="text" id="nc-group-name" placeholder="Örn: Proje Ekibi" maxlength="40">
-      <label class="field-label" for="nc-group-phones">Telefon numaraları</label>
+      <label class="field-label" for="nc-group-phones" data-i18n="phonesLabel">Telefon numaraları</label>
       <input type="text" id="nc-group-phones" placeholder="Virgülle ayır: 5xx..., 5yy...">
-      <button class="btn btn-primary" id="nc-group-submit" onclick="handleStartGroup()">Grubu Oluştur</button>
+      <button class="btn btn-primary" id="nc-group-submit" onclick="handleStartGroup()" data-i18n="createGroupBtn">Grubu Oluştur</button>
     </div>
 
     <div id="nc-error" class="hidden" role="alert"></div>
-    <button class="link-btn" onclick="closeNewChatSheet()">Vazgeç</button>
+    <button class="link-btn" onclick="closeNewChatSheet()" data-i18n="cancelBtn">Vazgeç</button>
+  </div>
+</div>
+
+<!-- ======================= PROFILE SHEET ======================= -->
+<div id="profile-overlay" class="overlay hidden" onclick="if(event.target===this) closeProfileSheet()">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title" data-i18n="profileTitle">Profilim</div>
+    <div class="sheet-sub" data-i18n="profileSubtitle">Görünen adını istediğin zaman değiştirebilirsin.</div>
+    <label class="field-label" for="profile-name" data-i18n="fieldName">Görünen ad</label>
+    <input type="text" id="profile-name" maxlength="32">
+    <div class="field-label" style="margin-top:14px;" data-i18n="fieldPhone">Telefon numarası</div>
+    <div class="who-chip" id="profile-phone" style="margin-top:0;"></div>
+    <button class="btn btn-primary" id="profile-save" onclick="handleSaveProfile()" data-i18n="saveBtn">Kaydet</button>
+    <div id="profile-error" class="hidden" role="alert"></div>
+    <button class="link-btn" onclick="closeProfileSheet()" data-i18n="closeBtn">Kapat</button>
+  </div>
+</div>
+
+<!-- ======================= GROUP MANAGEMENT SHEET ======================= -->
+<div id="group-overlay" class="overlay hidden" onclick="if(event.target===this) closeGroupSheet()">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title" data-i18n="groupInfoTitle">Grup bilgisi</div>
+    <label class="field-label" for="group-name-input" data-i18n="groupNameLabel">Grup adı</label>
+    <div style="display:flex; gap:8px;">
+      <input type="text" id="group-name-input" maxlength="40" style="flex:1;">
+      <button class="icon-btn" aria-label="Adı kaydet" onclick="handleRenameGroup()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+      </button>
+    </div>
+
+    <div class="field-label" style="margin-top:16px;" data-i18n="membersLabel">Üyeler</div>
+    <div id="group-members-list" style="max-height:220px; overflow-y:auto; margin-top:4px;"></div>
+
+    <label class="field-label" for="group-add-phone" data-i18n="addMemberLabel">Üye ekle (telefon numarası)</label>
+    <div style="display:flex; gap:8px;">
+      <input type="tel" id="group-add-phone" placeholder="5xx xxx xx xx" inputmode="numeric" style="flex:1;">
+      <button class="icon-btn" aria-label="Üye ekle" onclick="handleAddMember()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </div>
+
+    <div id="group-error" class="hidden" role="alert"></div>
+    <button class="btn" style="background:rgba(240,113,107,0.12); color:var(--danger); margin-top:18px;" onclick="handleLeaveGroup()" data-i18n="leaveGroupBtn">Gruptan Ayrıl</button>
+    <button class="link-btn" onclick="closeGroupSheet()" data-i18n="closeBtn">Kapat</button>
+  </div>
+</div>
+
+<!-- ======================= SETTINGS (full screen) ======================= -->
+<div id="settings-overlay" class="settings-modal hidden">
+
+  <!-- ---- menu list ---- -->
+  <div id="settings-list-view" class="settings-page">
+    <div class="settings-topbar">
+      <div class="settings-title" data-i18n="settingsTitle">Ayarlar</div>
+      <button type="button" class="icon-btn" aria-label="Ayarları kapat" onclick="closeSettings()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="settings-menu" id="settings-menu"></div>
+  </div>
+
+  <!-- ---- detail view ---- -->
+  <div id="settings-detail-view" class="settings-page hidden">
+    <div class="settings-topbar">
+      <button type="button" class="icon-btn" aria-label="Ayarlar listesine dön" onclick="backToSettingsList()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      </button>
+      <div class="settings-title" id="settings-detail-title"></div>
+    </div>
+    <div class="settings-detail-content" id="settings-detail-content"></div>
   </div>
 </div>
 
@@ -371,6 +491,168 @@ async function ensureAuthSession(){
   return true;
 }
 
+// ================================================================
+// i18n
+// ================================================================
+const LANGUAGES = [
+  { code:'tr', label:'Türkçe', flag:'🇹🇷' },
+  { code:'en', label:'English', flag:'🇬🇧' },
+  { code:'ar', label:'العربية', flag:'🇸🇦' },
+  { code:'es', label:'Español', flag:'🇪🇸' },
+  { code:'fr', label:'Français', flag:'🇫🇷' },
+  { code:'it', label:'Italiano', flag:'🇮🇹' },
+  { code:'ru', label:'Русский', flag:'🇷🇺' },
+  { code:'ja', label:'日本語', flag:'🇯🇵' },
+  { code:'ko', label:'한국어', flag:'🇰🇷' },
+  { code:'zh', label:'中文', flag:'🇨🇳' },
+];
+
+const TRANSLATIONS = {
+  tr:{ step1:'Kimlik', step2:'Doğrulama', step3:'Sohbetler', authTitle:'Bağlan',
+    authSubtitle:'Telefon numaranla giriş yap, kayıtlı kişilerle sohbete başla.',
+    fieldName:'Görünen ad', fieldPhone:'Telefon numarası', namePlaceholder:'Nasıl görünmek istersin?',
+    continueBtn:'Devam Et', composerPlaceholder:'Mesaj yaz...', emptySidebar:'Henüz bir sohbetin yok. Sağ üstteki + ile başlat.',
+    settingsTitle:'Ayarlar', newChatTitle:'Yeni sohbet', newChatSubtitle:'Bir telefon numarasıyla sohbet başlat ya da bir grup kur.',
+    tabPerson:'Kişi', tabGroup:'Grup', startChatBtn:'Sohbeti Başlat', groupNameLabel:'Grup adı', phonesLabel:'Telefon numaraları',
+    createGroupBtn:'Grubu Oluştur', cancelBtn:'Vazgeç', groupInfoTitle:'Grup bilgisi', membersLabel:'Üyeler',
+    addMemberLabel:'Üye ekle (telefon numarası)', leaveGroupBtn:'Gruptan Ayrıl', closeBtn:'Kapat',
+    profileTitle:'Profilim', profileSubtitle:'Görünen adını istediğin zaman değiştirebilirsin.', saveBtn:'Kaydet',
+    menuAccount:'Hesap Ayarları', menuPrivacy:'Gizlilik Ayarları', menuLists:'Listeler', menuChat:'Sohbet Ayarları',
+    menuAppearance:'Görünüm Ayarları', menuBulk:'Toplu Mesaj', menuNotifications:'Bildirim Ayarları', menuStorage:'Depolama ve Veri',
+    menuAccessibility:'Erişilebilirlik', menuLanguage:'Uygulama Dili', menuHelp:'Yardım ve Geri Bildirim', menuInvite:'Arkadaşlarınızı Davet Edin',
+    menuContacts:'Rehber' },
+  en:{ step1:'Identity', step2:'Verification', step3:'Chats', authTitle:'Connect',
+    authSubtitle:'Sign in with your phone number and start chatting with your contacts.',
+    fieldName:'Display name', fieldPhone:'Phone number', namePlaceholder:'How should you appear?',
+    continueBtn:'Continue', composerPlaceholder:'Write a message...', emptySidebar:'No conversations yet. Tap + above to start one.',
+    settingsTitle:'Settings', newChatTitle:'New chat', newChatSubtitle:'Start a chat with a phone number or create a group.',
+    tabPerson:'Person', tabGroup:'Group', startChatBtn:'Start Chat', groupNameLabel:'Group name', phonesLabel:'Phone numbers',
+    createGroupBtn:'Create Group', cancelBtn:'Cancel', groupInfoTitle:'Group info', membersLabel:'Members',
+    addMemberLabel:'Add member (phone number)', leaveGroupBtn:'Leave Group', closeBtn:'Close',
+    profileTitle:'My Profile', profileSubtitle:'You can change your display name anytime.', saveBtn:'Save',
+    menuAccount:'Account Settings', menuPrivacy:'Privacy Settings', menuLists:'Lists', menuChat:'Chat Settings',
+    menuAppearance:'Appearance', menuBulk:'Bulk Message', menuNotifications:'Notifications', menuStorage:'Storage & Data',
+    menuAccessibility:'Accessibility', menuLanguage:'App Language', menuHelp:'Help & Feedback', menuInvite:'Invite Friends',
+    menuContacts:'Contacts' },
+  ar:{ step1:'الهوية', step2:'التحقق', step3:'المحادثات', authTitle:'اتصال',
+    authSubtitle:'سجّل الدخول برقم هاتفك وابدأ الدردشة مع جهات اتصالك.',
+    fieldName:'الاسم المعروض', fieldPhone:'رقم الهاتف', namePlaceholder:'كيف تريد أن تظهر؟',
+    continueBtn:'متابعة', composerPlaceholder:'اكتب رسالة...', emptySidebar:'لا توجد محادثات بعد. اضغط + أعلاه لبدء محادثة.',
+    settingsTitle:'الإعدادات', newChatTitle:'محادثة جديدة', newChatSubtitle:'ابدأ محادثة برقم هاتف أو أنشئ مجموعة.',
+    tabPerson:'شخص', tabGroup:'مجموعة', startChatBtn:'بدء المحادثة', groupNameLabel:'اسم المجموعة', phonesLabel:'أرقام الهواتف',
+    createGroupBtn:'إنشاء مجموعة', cancelBtn:'إلغاء', groupInfoTitle:'معلومات المجموعة', membersLabel:'الأعضاء',
+    addMemberLabel:'إضافة عضو (رقم الهاتف)', leaveGroupBtn:'مغادرة المجموعة', closeBtn:'إغلاق',
+    profileTitle:'ملفي الشخصي', profileSubtitle:'يمكنك تغيير اسمك المعروض في أي وقت.', saveBtn:'حفظ',
+    menuAccount:'إعدادات الحساب', menuPrivacy:'إعدادات الخصوصية', menuLists:'القوائم', menuChat:'إعدادات الدردشة',
+    menuAppearance:'المظهر', menuBulk:'رسالة جماعية', menuNotifications:'الإشعارات', menuStorage:'التخزين والبيانات',
+    menuAccessibility:'إمكانية الوصول', menuLanguage:'لغة التطبيق', menuHelp:'المساعدة والملاحظات', menuInvite:'دعوة الأصدقاء',
+    menuContacts:'جهات الاتصال' },
+  es:{ step1:'Identidad', step2:'Verificación', step3:'Chats', authTitle:'Conectar',
+    authSubtitle:'Inicia sesión con tu número de teléfono y empieza a chatear.',
+    fieldName:'Nombre visible', fieldPhone:'Número de teléfono', namePlaceholder:'¿Cómo quieres que te vean?',
+    continueBtn:'Continuar', composerPlaceholder:'Escribe un mensaje...', emptySidebar:'Aún no tienes conversaciones. Toca + arriba para empezar.',
+    settingsTitle:'Ajustes', newChatTitle:'Nuevo chat', newChatSubtitle:'Inicia un chat con un número o crea un grupo.',
+    tabPerson:'Persona', tabGroup:'Grupo', startChatBtn:'Iniciar Chat', groupNameLabel:'Nombre del grupo', phonesLabel:'Números de teléfono',
+    createGroupBtn:'Crear Grupo', cancelBtn:'Cancelar', groupInfoTitle:'Info del grupo', membersLabel:'Miembros',
+    addMemberLabel:'Añadir miembro (teléfono)', leaveGroupBtn:'Salir del Grupo', closeBtn:'Cerrar',
+    profileTitle:'Mi Perfil', profileSubtitle:'Puedes cambiar tu nombre visible cuando quieras.', saveBtn:'Guardar',
+    menuAccount:'Cuenta', menuPrivacy:'Privacidad', menuLists:'Listas', menuChat:'Ajustes de Chat',
+    menuAppearance:'Apariencia', menuBulk:'Mensaje Masivo', menuNotifications:'Notificaciones', menuStorage:'Almacenamiento y Datos',
+    menuAccessibility:'Accesibilidad', menuLanguage:'Idioma', menuHelp:'Ayuda y Comentarios', menuInvite:'Invitar Amigos',
+    menuContacts:'Contactos' },
+  fr:{ step1:'Identité', step2:'Vérification', step3:'Discussions', authTitle:'Se connecter',
+    authSubtitle:'Connecte-toi avec ton numéro et commence à discuter.',
+    fieldName:'Nom affiché', fieldPhone:'Numéro de téléphone', namePlaceholder:'Comment veux-tu apparaître ?',
+    continueBtn:'Continuer', composerPlaceholder:'Écris un message...', emptySidebar:'Aucune conversation pour l\u2019instant. Appuie sur + ci-dessus.',
+    settingsTitle:'Paramètres', newChatTitle:'Nouvelle discussion', newChatSubtitle:'Démarre une discussion ou crée un groupe.',
+    tabPerson:'Personne', tabGroup:'Groupe', startChatBtn:'Démarrer', groupNameLabel:'Nom du groupe', phonesLabel:'Numéros de téléphone',
+    createGroupBtn:'Créer le Groupe', cancelBtn:'Annuler', groupInfoTitle:'Infos du groupe', membersLabel:'Membres',
+    addMemberLabel:'Ajouter un membre (téléphone)', leaveGroupBtn:'Quitter le Groupe', closeBtn:'Fermer',
+    profileTitle:'Mon Profil', profileSubtitle:'Tu peux changer ton nom affiché à tout moment.', saveBtn:'Enregistrer',
+    menuAccount:'Compte', menuPrivacy:'Confidentialité', menuLists:'Listes', menuChat:'Discussion',
+    menuAppearance:'Apparence', menuBulk:'Message Groupé', menuNotifications:'Notifications', menuStorage:'Stockage et Données',
+    menuAccessibility:'Accessibilité', menuLanguage:'Langue', menuHelp:'Aide et Retours', menuInvite:'Inviter des Amis',
+    menuContacts:'Contacts' },
+  it:{ step1:'Identità', step2:'Verifica', step3:'Chat', authTitle:'Connetti',
+    authSubtitle:'Accedi con il tuo numero di telefono e inizia a chattare.',
+    fieldName:'Nome visualizzato', fieldPhone:'Numero di telefono', namePlaceholder:'Come vuoi apparire?',
+    continueBtn:'Continua', composerPlaceholder:'Scrivi un messaggio...', emptySidebar:'Nessuna conversazione ancora. Tocca + in alto per iniziare.',
+    settingsTitle:'Impostazioni', newChatTitle:'Nuova chat', newChatSubtitle:'Avvia una chat con un numero o crea un gruppo.',
+    tabPerson:'Persona', tabGroup:'Gruppo', startChatBtn:'Avvia Chat', groupNameLabel:'Nome del gruppo', phonesLabel:'Numeri di telefono',
+    createGroupBtn:'Crea Gruppo', cancelBtn:'Annulla', groupInfoTitle:'Info gruppo', membersLabel:'Membri',
+    addMemberLabel:'Aggiungi membro (telefono)', leaveGroupBtn:'Esci dal Gruppo', closeBtn:'Chiudi',
+    profileTitle:'Il Mio Profilo', profileSubtitle:'Puoi cambiare il tuo nome quando vuoi.', saveBtn:'Salva',
+    menuAccount:'Account', menuPrivacy:'Privacy', menuLists:'Liste', menuChat:'Impostazioni Chat',
+    menuAppearance:'Aspetto', menuBulk:'Messaggio di Massa', menuNotifications:'Notifiche', menuStorage:'Archiviazione e Dati',
+    menuAccessibility:'Accessibilità', menuLanguage:'Lingua', menuHelp:'Aiuto e Feedback', menuInvite:'Invita Amici',
+    menuContacts:'Contatti' },
+  ru:{ step1:'Личность', step2:'Проверка', step3:'Чаты', authTitle:'Подключиться',
+    authSubtitle:'Войдите с помощью номера телефона и начните общение.',
+    fieldName:'Отображаемое имя', fieldPhone:'Номер телефона', namePlaceholder:'Как вы хотите отображаться?',
+    continueBtn:'Продолжить', composerPlaceholder:'Напишите сообщение...', emptySidebar:'Пока нет чатов. Нажмите + вверху, чтобы начать.',
+    settingsTitle:'Настройки', newChatTitle:'Новый чат', newChatSubtitle:'Начните чат по номеру или создайте группу.',
+    tabPerson:'Контакт', tabGroup:'Группа', startChatBtn:'Начать чат', groupNameLabel:'Название группы', phonesLabel:'Номера телефонов',
+    createGroupBtn:'Создать группу', cancelBtn:'Отмена', groupInfoTitle:'Инфо о группе', membersLabel:'Участники',
+    addMemberLabel:'Добавить участника (телефон)', leaveGroupBtn:'Покинуть группу', closeBtn:'Закрыть',
+    profileTitle:'Мой профиль', profileSubtitle:'Вы можете изменить имя в любое время.', saveBtn:'Сохранить',
+    menuAccount:'Аккаунт', menuPrivacy:'Конфиденциальность', menuLists:'Списки', menuChat:'Настройки чата',
+    menuAppearance:'Внешний вид', menuBulk:'Массовая рассылка', menuNotifications:'Уведомления', menuStorage:'Хранилище и данные',
+    menuAccessibility:'Доступность', menuLanguage:'Язык', menuHelp:'Помощь и отзывы', menuInvite:'Пригласить друзей',
+    menuContacts:'Контакты' },
+  ja:{ step1:'本人確認', step2:'認証', step3:'チャット', authTitle:'接続',
+    authSubtitle:'電話番号でログインして、連絡先とチャットを始めましょう。',
+    fieldName:'表示名', fieldPhone:'電話番号', namePlaceholder:'どう表示されたいですか？',
+    continueBtn:'続ける', composerPlaceholder:'メッセージを入力...', emptySidebar:'まだ会話がありません。上の + をタップして始めましょう。',
+    settingsTitle:'設定', newChatTitle:'新しいチャット', newChatSubtitle:'電話番号でチャットを始めるか、グループを作成します。',
+    tabPerson:'個人', tabGroup:'グループ', startChatBtn:'チャット開始', groupNameLabel:'グループ名', phonesLabel:'電話番号',
+    createGroupBtn:'グループ作成', cancelBtn:'キャンセル', groupInfoTitle:'グループ情報', membersLabel:'メンバー',
+    addMemberLabel:'メンバー追加（電話番号）', leaveGroupBtn:'グループを退出', closeBtn:'閉じる',
+    profileTitle:'マイプロフィール', profileSubtitle:'表示名はいつでも変更できます。', saveBtn:'保存',
+    menuAccount:'アカウント設定', menuPrivacy:'プライバシー設定', menuLists:'リスト', menuChat:'チャット設定',
+    menuAppearance:'外観設定', menuBulk:'一括メッセージ', menuNotifications:'通知設定', menuStorage:'ストレージとデータ',
+    menuAccessibility:'アクセシビリティ', menuLanguage:'アプリの言語', menuHelp:'ヘルプとフィードバック', menuInvite:'友達を招待',
+    menuContacts:'連絡先' },
+  ko:{ step1:'신원', step2:'인증', step3:'채팅', authTitle:'연결',
+    authSubtitle:'전화번호로 로그인하고 연락처와 채팅을 시작하세요.',
+    fieldName:'표시 이름', fieldPhone:'전화번호', namePlaceholder:'어떻게 표시되길 원하세요?',
+    continueBtn:'계속', composerPlaceholder:'메시지 입력...', emptySidebar:'아직 대화가 없습니다. 위의 +를 눌러 시작하세요.',
+    settingsTitle:'설정', newChatTitle:'새 채팅', newChatSubtitle:'전화번호로 채팅을 시작하거나 그룹을 만드세요.',
+    tabPerson:'개인', tabGroup:'그룹', startChatBtn:'채팅 시작', groupNameLabel:'그룹 이름', phonesLabel:'전화번호',
+    createGroupBtn:'그룹 만들기', cancelBtn:'취소', groupInfoTitle:'그룹 정보', membersLabel:'구성원',
+    addMemberLabel:'구성원 추가 (전화번호)', leaveGroupBtn:'그룹 나가기', closeBtn:'닫기',
+    profileTitle:'내 프로필', profileSubtitle:'표시 이름은 언제든지 변경할 수 있습니다.', saveBtn:'저장',
+    menuAccount:'계정 설정', menuPrivacy:'개인정보 설정', menuLists:'목록', menuChat:'채팅 설정',
+    menuAppearance:'화면 설정', menuBulk:'대량 메시지', menuNotifications:'알림 설정', menuStorage:'저장공간 및 데이터',
+    menuAccessibility:'접근성', menuLanguage:'앱 언어', menuHelp:'도움말 및 피드백', menuInvite:'친구 초대',
+    menuContacts:'연락처' },
+  zh:{ step1:'身份', step2:'验证', step3:'聊天', authTitle:'连接',
+    authSubtitle:'使用手机号码登录，开始与联系人聊天。',
+    fieldName:'显示名称', fieldPhone:'手机号码', namePlaceholder:'你希望如何显示？',
+    continueBtn:'继续', composerPlaceholder:'输入消息...', emptySidebar:'还没有会话。点击上方的 + 开始一个新会话。',
+    settingsTitle:'设置', newChatTitle:'新聊天', newChatSubtitle:'通过手机号码开始聊天或创建群组。',
+    tabPerson:'联系人', tabGroup:'群组', startChatBtn:'开始聊天', groupNameLabel:'群组名称', phonesLabel:'手机号码',
+    createGroupBtn:'创建群组', cancelBtn:'取消', groupInfoTitle:'群组信息', membersLabel:'成员',
+    addMemberLabel:'添加成员（手机号码）', leaveGroupBtn:'退出群组', closeBtn:'关闭',
+    profileTitle:'我的资料', profileSubtitle:'你可以随时更改显示名称。', saveBtn:'保存',
+    menuAccount:'账户设置', menuPrivacy:'隐私设置', menuLists:'列表', menuChat:'聊天设置',
+    menuAppearance:'外观设置', menuBulk:'批量消息', menuNotifications:'通知设置', menuStorage:'存储与数据',
+    menuAccessibility:'无障碍', menuLanguage:'应用语言', menuHelp:'帮助与反馈', menuInvite:'邀请好友',
+    menuContacts:'通讯录' },
+};
+
+function t(key){
+  const lang = (state && state.user && state.user.app_language) || 'tr';
+  return (TRANSLATIONS[lang] && TRANSLATIONS[lang][key]) || TRANSLATIONS.tr[key] || key;
+}
+
+function applyLanguage(){
+  const lang = (state.user && state.user.app_language) || 'tr';
+  document.documentElement.lang = lang;
+  document.documentElement.dir = (lang === 'ar') ? 'rtl' : 'ltr';
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
+}
+
 let state = {
   user: null,
   rooms: [],
@@ -381,6 +663,8 @@ let state = {
   onlineIds: new Set(),
   typingTimeout: null,
   heartbeatInterval: null,
+  contactLists: [],
+  activeListFilter: null,
 };
 
 function show(id){
@@ -462,6 +746,9 @@ async function handleLogin(){
     subscribeToMyRooms();
     subscribeToPresence();
     startHeartbeat();
+    applyUserPreferences();
+    applyLanguage();
+    sb.rpc('list_my_contact_lists').then(({ data }) => { state.contactLists = data || []; renderListFilterRow(); });
   }catch(err){
     setStep(2, 'error');
     showError('auth-error', 'Bağlanılamadı: ' + (err.message || 'bilinmeyen hata'));
@@ -476,9 +763,12 @@ function logout(){
   if(state.presenceChannel) sb.removeChannel(state.presenceChannel);
   if(state.heartbeatInterval) clearInterval(state.heartbeatInterval);
   sb.auth.signOut();
-  state = { user:null, rooms:[], activeRoom:null, channel:null, roomsChannel:null, presenceChannel:null, onlineIds:new Set(), typingTimeout:null, heartbeatInterval:null };
+  state = { user:null, rooms:[], activeRoom:null, channel:null, roomsChannel:null, presenceChannel:null, onlineIds:new Set(), typingTimeout:null, heartbeatInterval:null, contactLists:[], activeListFilter:null };
+  document.body.classList.remove('theme-light','font-large','font-xlarge','force-reduce-motion');
   document.getElementById('auth-name').value = '';
   document.getElementById('auth-id').value = '';
+  document.getElementById('list-filter-row').innerHTML = '';
+  closeSettings();
   [1,2,3].forEach(n => setStep(n, 'pending'));
   setLine('1-2', false); setLine('2-3', false);
   show('screen-auth');
@@ -514,14 +804,20 @@ function timeAgo(iso){
 
 function renderRoomList(){
   const box = document.getElementById('room-list');
-  if(!state.rooms.length){
+  let rooms = state.rooms;
+  if(state.activeListFilter){
+    const list = (state.contactLists || []).find(l => l.id === state.activeListFilter);
+    const allowed = new Set(list ? list.room_ids : []);
+    rooms = rooms.filter(r => allowed.has(r.room_id));
+  }
+  if(!rooms.length){
     box.innerHTML = `<div class="empty-sidebar">
       <svg class="icon" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg>
-      <p>Henüz bir sohbetin yok. Sağ üstteki + ile başlat.</p>
+      <p>${state.activeListFilter ? 'Bu listede henüz sohbet yok.' : t('emptySidebar')}</p>
     </div>`;
     return;
   }
-  box.innerHTML = state.rooms.map(r => {
+  box.innerHTML = rooms.map(r => {
     const label = r.is_direct ? (r.other_name || r.room_name) : r.room_name;
     const preview = r.last_message ? escapeHtml(r.last_message) : 'Henüz mesaj yok';
     const time = r.last_at ? new Date(r.last_at).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'}) : '';
@@ -592,6 +888,699 @@ function openNewChatSheet(){
   document.getElementById('new-chat-overlay').classList.remove('hidden');
 }
 function closeNewChatSheet(){ document.getElementById('new-chat-overlay').classList.add('hidden'); }
+
+// ---------------- PROFILE SHEET ----------------
+function openProfileSheet(){
+  clearError('profile-error');
+  document.getElementById('profile-name').value = state.user.display_name;
+  document.getElementById('profile-phone').textContent = state.user.identifier;
+  document.getElementById('profile-overlay').classList.remove('hidden');
+}
+function closeProfileSheet(){ document.getElementById('profile-overlay').classList.add('hidden'); }
+
+async function handleSaveProfile(){
+  clearError('profile-error');
+  const name = document.getElementById('profile-name').value.trim();
+  const btn = document.getElementById('profile-save');
+  if(name.length < 2){ showError('profile-error','Ad en az 2 karakter olmalı.'); return; }
+  btn.disabled = true; btn.textContent = 'Kaydediliyor...';
+  try{
+    const { data, error } = await sb.rpc('update_my_profile', { p_display_name: name });
+    if(error) throw error;
+    state.user.display_name = data.display_name;
+    document.getElementById('home-user-name').textContent = data.display_name;
+    document.getElementById('me-initial').textContent = initialOf(data.display_name);
+    closeProfileSheet();
+    await loadRooms();
+  }catch(err){
+    showError('profile-error', 'Kaydedilemedi: ' + (err.message || 'bilinmeyen hata'));
+  }finally{
+    btn.disabled = false; btn.textContent = 'Kaydet';
+  }
+}
+
+// ---------------- GROUP MANAGEMENT SHEET ----------------
+async function openGroupSheet(){
+  if(!state.activeRoom || state.activeRoom.is_direct) return;
+  clearError('group-error');
+  document.getElementById('group-name-input').value = state.activeRoom.room_name || document.getElementById('room-name-label').textContent;
+  document.getElementById('group-add-phone').value = '';
+  document.getElementById('group-overlay').classList.remove('hidden');
+  await renderGroupMembers();
+}
+function closeGroupSheet(){ document.getElementById('group-overlay').classList.add('hidden'); }
+
+async function renderGroupMembers(){
+  const box = document.getElementById('group-members-list');
+  box.innerHTML = '<div style="color:var(--muted); font-size:13px; padding:8px 0;">Yükleniyor...</div>';
+  const { data, error } = await sb.rpc('list_room_members', { p_room_id: state.activeRoom.room_id });
+  if(error){ box.innerHTML = ''; return; }
+  box.innerHTML = (data || []).map(m => `
+    <div style="display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line);">
+      <div class="room-avatar" style="width:32px;height:32px;font-size:12px;">${initialOf(m.display_name)}</div>
+      <div style="flex:1; font-size:13.5px;">${escapeHtml(m.display_name)}${m.is_me ? ' <span style="color:var(--muted);">(sen)</span>' : ''}</div>
+      ${!m.is_me ? `<button class="icon-btn" aria-label="${escapeHtml(m.display_name)} kişisini çıkar" onclick="handleRemoveMember('${m.user_id}')" style="width:28px;height:28px;">
+        <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px; stroke:var(--danger);"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>` : ''}
+    </div>
+  `).join('');
+}
+
+async function handleRenameGroup(){
+  clearError('group-error');
+  const name = document.getElementById('group-name-input').value.trim();
+  if(name.length < 2){ showError('group-error','Grup adı en az 2 karakter olmalı.'); return; }
+  const { error } = await sb.rpc('rename_room', { p_room_id: state.activeRoom.room_id, p_name: name });
+  if(error){ showError('group-error', error.message); return; }
+  document.getElementById('room-name-label').textContent = name;
+  await loadRooms();
+}
+
+async function handleAddMember(){
+  clearError('group-error');
+  const phone = normalizeTrPhone(document.getElementById('group-add-phone').value.trim());
+  if(!phone){ showError('group-error','Geçerli bir telefon numarası gir.'); return; }
+  const { data, error } = await sb.rpc('add_room_member', { p_room_id: state.activeRoom.room_id, p_phone: phone });
+  if(error){ showError('group-error', error.message); return; }
+  const row = Array.isArray(data) ? data[0] : data;
+  if(!row.added){
+    showError('group-error', row.reason === 'user_not_found' ? 'Bu numara kayıtlı değil.' : 'Eklenemedi.');
+    return;
+  }
+  document.getElementById('group-add-phone').value = '';
+  await renderGroupMembers();
+}
+
+async function handleRemoveMember(userId){
+  const { error } = await sb.rpc('remove_room_member', { p_room_id: state.activeRoom.room_id, p_user_id: userId });
+  if(error){ showError('group-error', error.message); return; }
+  await renderGroupMembers();
+}
+
+async function handleLeaveGroup(){
+  const { error } = await sb.rpc('remove_room_member', { p_room_id: state.activeRoom.room_id, p_user_id: state.user.id });
+  if(error){ showError('group-error', error.message); return; }
+  closeGroupSheet();
+  closeActiveRoom();
+  await loadRooms();
+}
+
+// ================================================================
+// SETTINGS
+// ================================================================
+const SETTINGS_MENU = [
+  { id:'account', key:'menuAccount', icon:'<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 8 0 0 1 16 0v1"/>' },
+  { id:'privacy', key:'menuPrivacy', icon:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>' },
+  { id:'contacts', key:'menuContacts', icon:'<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>' },
+  { id:'lists', key:'menuLists', icon:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>' },
+  { id:'chat', key:'menuChat', icon:'<path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5A8.5 8.5 0 1 1 21 11.5z"/>' },
+  { id:'appearance', key:'menuAppearance', icon:'<circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/>' },
+  { id:'bulk', key:'menuBulk', icon:'<path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/>' },
+  { id:'notifications', key:'menuNotifications', icon:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>' },
+  { id:'storage', key:'menuStorage', icon:'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>' },
+  { id:'accessibility', key:'menuAccessibility', icon:'<circle cx="12" cy="4" r="1.6"/><path d="M5 9h14M12 9v6M8 21l4-6 4 6M9 12l-3 3M15 12l3 3"/>' },
+  { id:'language', key:'menuLanguage', icon:'<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/>' },
+  { id:'help', key:'menuHelp', icon:'<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2-3 4"/><path d="M12 17h.01"/>' },
+  { id:'invite', key:'menuInvite', icon:'<circle cx="9" cy="7" r="4"/><path d="M2 21v-1a7 7 0 0 1 14 0v1"/><path d="M19 8v6M22 11h-6"/>' },
+];
+
+function openSettings(){
+  const menu = document.getElementById('settings-menu');
+  menu.innerHTML = SETTINGS_MENU.map(item => `
+    <div class="settings-item" tabindex="0" role="button" aria-label="${t(item.key)}"
+         onclick="openSettingsDetail('${item.id}')" onkeydown="if(event.key==='Enter')openSettingsDetail('${item.id}')">
+      <div class="si-icon"><svg class="icon" viewBox="0 0 24 24">${item.icon}</svg></div>
+      <div class="si-label">${t(item.key)}</div>
+      <svg class="icon si-chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+    </div>
+  `).join('');
+  document.getElementById('settings-list-view').classList.remove('hidden');
+  document.getElementById('settings-detail-view').classList.add('hidden');
+  document.getElementById('settings-overlay').classList.remove('hidden');
+}
+function closeSettings(){ document.getElementById('settings-overlay').classList.add('hidden'); }
+function backToSettingsList(){
+  document.getElementById('settings-list-view').classList.remove('hidden');
+  document.getElementById('settings-detail-view').classList.add('hidden');
+}
+
+function openSettingsDetail(id){
+  const item = SETTINGS_MENU.find(m => m.id === id);
+  document.getElementById('settings-detail-title').textContent = t(item.key);
+  document.getElementById('settings-list-view').classList.add('hidden');
+  document.getElementById('settings-detail-view').classList.remove('hidden');
+  const renderers = {
+    account: renderAccountSettings, privacy: renderPrivacySettings, contacts: renderContactsSettings, lists: renderListsSettings,
+    chat: renderChatSettings, appearance: renderAppearanceSettings, bulk: renderBulkSettings,
+    notifications: renderNotificationSettings, storage: renderStorageSettings,
+    accessibility: renderAccessibilitySettings, language: renderLanguageSettings,
+    help: renderHelpSettings, invite: renderInviteSettings,
+  };
+  renderers[id]();
+}
+
+async function saveSettings(patch){
+  const params = {
+    p_last_seen_visible: patch.last_seen_visible ?? null,
+    p_read_receipts_enabled: patch.read_receipts_enabled ?? null,
+    p_theme: patch.theme ?? null,
+    p_font_scale: patch.font_scale ?? null,
+    p_reduce_motion: patch.reduce_motion ?? null,
+    p_enter_to_send: patch.enter_to_send ?? null,
+    p_notifications_enabled: patch.notifications_enabled ?? null,
+    p_app_language: patch.app_language ?? null,
+    p_bubble_color: patch.bubble_color ?? null,
+  };
+  const { data, error } = await sb.rpc('update_my_settings', params);
+  if(error){ console.error(error); return; }
+  Object.assign(state.user, data);
+  applyUserPreferences();
+  applyLanguage();
+}
+
+function applyUserPreferences(){
+  if(!state.user) return;
+  document.body.classList.toggle('theme-light', state.user.theme === 'light');
+  document.body.classList.remove('font-large','font-xlarge');
+  if(state.user.font_scale === 'large') document.body.classList.add('font-large');
+  if(state.user.font_scale === 'xlarge') document.body.classList.add('font-xlarge');
+  document.body.classList.toggle('force-reduce-motion', !!state.user.reduce_motion);
+  if(state.user.bubble_color){
+    document.documentElement.style.setProperty('--my-bubble', state.user.bubble_color);
+  }
+}
+
+// ---------- 1) Hesap Ayarları ----------
+function renderAccountSettings(){
+  const box = document.getElementById('settings-detail-content');
+  box.innerHTML = `
+    <h3>Profil</h3>
+    <label class="field-label" for="acc-name">Görünen ad</label>
+    <input type="text" id="acc-name" maxlength="32" value="${escapeHtml(state.user.display_name)}">
+    <div class="field-label">Telefon numarası</div>
+    <div class="who-chip" style="margin:0;">${escapeHtml(state.user.identifier)}</div>
+    <button class="btn btn-primary" onclick="saveAccountName()">Kaydet</button>
+    <div id="acc-error" class="hidden" role="alert"></div>
+
+    <h3>Oturum</h3>
+    <button class="btn" style="background:rgba(139,127,240,0.15); color:var(--violet); border:1px solid rgba(139,127,240,0.4); font-weight:600;" onclick="logout()">Çıkış Yap</button>
+    <button class="btn" style="background:var(--danger); color:#2b0705; font-weight:600;" onclick="confirmDeleteAccount()">Hesabımı Kalıcı Olarak Sil</button>
+    <p class="hint">Hesabını silersen tüm sohbetlerin ve mesajların kalıcı olarak kaybolur, bu işlem geri alınamaz.</p>
+  `;
+}
+async function saveAccountName(){
+  const name = document.getElementById('acc-name').value.trim();
+  if(name.length < 2){ showError('acc-error','Ad en az 2 karakter olmalı.'); return; }
+  const { data, error } = await sb.rpc('update_my_profile', { p_display_name: name });
+  if(error){ showError('acc-error', error.message); return; }
+  state.user.display_name = data.display_name;
+  document.getElementById('home-user-name').textContent = data.display_name;
+  document.getElementById('me-initial').textContent = initialOf(data.display_name);
+  await loadRooms();
+}
+function confirmDeleteAccount(){
+  if(!confirm('Hesabını ve tüm sohbet geçmişini kalıcı olarak silmek istediğine emin misin? Bu işlem geri alınamaz.')) return;
+  sb.rpc('delete_my_account').then(({ error }) => {
+    if(error){ alert('Silinemedi: ' + error.message); return; }
+    logout();
+    closeSettings();
+  });
+}
+
+// ---------- 2) Gizlilik Ayarları ----------
+function renderPrivacySettings(){
+  const box = document.getElementById('settings-detail-content');
+  box.innerHTML = `
+    <h3>Görünürlük</h3>
+    <div class="row-toggle">
+      <div class="rt-text"><div class="rt-title">Son görülmemi göster</div><div class="rt-sub">Kapatırsan başkalarının son görülmesini de göremezsin.</div></div>
+      <label class="switch"><input type="checkbox" id="priv-lastseen" ${state.user.last_seen_visible ? 'checked' : ''} onchange="saveSettings({last_seen_visible: this.checked})"><span class="slider"></span></label>
+    </div>
+    <div class="row-toggle">
+      <div class="rt-text"><div class="rt-title">Okundu bilgisini paylaş</div><div class="rt-sub">Kapatırsan çift mavi tik göndermezsin, başkalarınınkini de göremezsin.</div></div>
+      <label class="switch"><input type="checkbox" id="priv-reads" ${state.user.read_receipts_enabled ? 'checked' : ''} onchange="saveSettings({read_receipts_enabled: this.checked})"><span class="slider"></span></label>
+    </div>
+  `;
+}
+
+// ---------- Rehber (Contacts) ----------
+async function renderContactsSettings(){
+  const box = document.getElementById('settings-detail-content');
+  box.innerHTML = `
+    <h3>Yeni kişi kaydet</h3>
+    <label class="field-label" for="contact-name">İsim</label>
+    <input type="text" id="contact-name" maxlength="32" placeholder="Örn: Ahmet Yılmaz">
+    <label class="field-label" for="contact-phone">Telefon numarası</label>
+    <input type="tel" id="contact-phone" placeholder="5xx xxx xx xx" inputmode="numeric">
+    <button class="btn btn-primary" onclick="handleSaveContact()">Kaydet</button>
+    <div id="contact-error" class="hidden" role="alert"></div>
+
+    <h3>Kayıtlı kişilerim</h3>
+    <div id="contacts-list"><p class="hint">Yükleniyor...</p></div>
+  `;
+  await refreshContactsList();
+}
+async function refreshContactsList(){
+  const box = document.getElementById('contacts-list');
+  const { data, error } = await sb.rpc('list_my_contacts');
+  if(error){ box.innerHTML = '<p class="hint">Kişiler yüklenemedi.</p>'; return; }
+  if(!data || !data.length){ box.innerHTML = '<p class="hint">Henüz kayıtlı kişin yok.</p>'; return; }
+  box.innerHTML = data.map(c => `
+    <div class="plain-list-item">
+      <div class="room-avatar" style="width:32px;height:32px;font-size:12px;">${initialOf(c.saved_name)}</div>
+      <div class="pli-label">
+        ${escapeHtml(c.saved_name)}
+        <div style="color:var(--muted); font-size:11.5px;">${escapeHtml(c.phone)}${c.is_registered ? '' : ' · Quantro\'da değil'}</div>
+      </div>
+      ${c.is_registered ? `<button class="icon-btn" style="width:30px;height:30px;" aria-label="${escapeHtml(c.saved_name)} ile sohbet başlat" onclick="handleChatFromContact('${escapeHtml(c.phone)}')">
+        <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5A8.5 8.5 0 1 1 21 11.5z"/></svg>
+      </button>` : ''}
+      <button class="icon-btn" style="width:30px;height:30px;" aria-label="${escapeHtml(c.saved_name)} kişisini sil" onclick="handleDeleteContact('${escapeHtml(c.phone)}')">
+        <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px; stroke:var(--danger);"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+  `).join('');
+}
+async function handleSaveContact(){
+  clearError('contact-error');
+  const name = document.getElementById('contact-name').value.trim();
+  const phone = normalizeTrPhone(document.getElementById('contact-phone').value.trim());
+  if(name.length < 1){ showError('contact-error','Bir isim gir.'); return; }
+  if(!phone){ showError('contact-error','Geçerli bir telefon numarası gir.'); return; }
+  const { error } = await sb.rpc('save_contact', { p_phone: phone, p_name: name });
+  if(error){ showError('contact-error', error.message); return; }
+  document.getElementById('contact-name').value = '';
+  document.getElementById('contact-phone').value = '';
+  await refreshContactsList();
+  await loadRooms();
+}
+async function handleDeleteContact(phone){
+  await sb.rpc('delete_contact', { p_phone: phone });
+  await refreshContactsList();
+  await loadRooms();
+}
+async function handleChatFromContact(phone){
+  closeSettings();
+  const { data, error } = await sb.rpc('find_or_create_direct_room', { p_other_phone: phone });
+  if(error) return;
+  const row = Array.isArray(data) ? data[0] : data;
+  await loadRooms();
+  const r = state.rooms.find(x => x.room_id === row.room_id);
+  if(r) openRoom(r);
+}
+
+// ---------- 3) Listeler ----------
+async function renderListsSettings(){
+  const box = document.getElementById('settings-detail-content');
+  box.innerHTML = `
+    <h3>Yeni liste</h3>
+    <div style="display:flex; gap:8px;">
+      <input type="text" id="list-new-name" placeholder="Örn: Aile, İş, Favoriler" maxlength="30" style="flex:1;">
+      <button class="icon-btn" aria-label="Liste ekle" onclick="handleCreateList()"><svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <div id="lists-error" class="hidden" role="alert"></div>
+    <h3>Listelerim</h3>
+    <div id="lists-container"><p class="hint">Yükleniyor...</p></div>
+  `;
+  await refreshListsSettingsBody();
+}
+async function refreshListsSettingsBody(){
+  const container = document.getElementById('lists-container');
+  const { data, error } = await sb.rpc('list_my_contact_lists');
+  if(error){ container.innerHTML = '<p class="hint">Listeler yüklenemedi.</p>'; return; }
+  state.contactLists = data || [];
+  if(!state.contactLists.length){
+    container.innerHTML = '<p class="hint">Henüz listen yok. Yukarıdan bir liste oluştur.</p>';
+    return;
+  }
+  container.innerHTML = state.contactLists.map(l => `
+    <div class="plain-list-item">
+      <span class="pli-label">${escapeHtml(l.name)} <span style="color:var(--muted);">(${l.room_ids.length})</span></span>
+      <button class="icon-btn" style="width:30px;height:30px;" aria-label="${escapeHtml(l.name)} listesini düzenle" onclick="openListEditor('${l.id}')">
+        <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+      </button>
+      <button class="icon-btn" style="width:30px;height:30px;" aria-label="${escapeHtml(l.name)} listesini sil" onclick="handleDeleteList('${l.id}')">
+        <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px; stroke:var(--danger);"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+  `).join('');
+  renderListFilterRow();
+}
+async function handleCreateList(){
+  clearError('lists-error');
+  const name = document.getElementById('list-new-name').value.trim();
+  if(name.length < 1){ showError('lists-error','Bir liste adı gir.'); return; }
+  const { error } = await sb.rpc('create_contact_list', { p_name: name });
+  if(error){ showError('lists-error', error.message); return; }
+  document.getElementById('list-new-name').value = '';
+  await refreshListsSettingsBody();
+}
+async function handleDeleteList(listId){
+  if(!confirm('Bu listeyi silmek istediğine emin misin?')) return;
+  await sb.rpc('delete_contact_list', { p_list_id: listId });
+  if(state.activeListFilter === listId) state.activeListFilter = null;
+  await refreshListsSettingsBody();
+}
+function openListEditor(listId){
+  const list = state.contactLists.find(l => l.id === listId);
+  const box = document.getElementById('settings-detail-content');
+  const memberIds = new Set(list.room_ids);
+  box.innerHTML = `
+    <h3>${escapeHtml(list.name)} — kişileri seç</h3>
+    <p class="hint">Bu listeye eklemek istediğin sohbetleri işaretle.</p>
+    <div id="list-editor-rooms"></div>
+    <button class="link-btn" onclick="openSettingsDetail('lists')">← Listelere dön</button>
+  `;
+  const roomsBox = document.getElementById('list-editor-rooms');
+  if(!state.rooms.length){
+    roomsBox.innerHTML = '<p class="hint">Henüz hiç sohbetin yok.</p>';
+    return;
+  }
+  roomsBox.innerHTML = state.rooms.map(r => {
+    const label = r.is_direct ? (r.other_name || r.room_name) : r.room_name;
+    const checked = memberIds.has(r.room_id);
+    return `<div class="row-toggle">
+      <div class="rt-text"><div class="rt-title">${escapeHtml(label)}</div></div>
+      <label class="switch"><input type="checkbox" ${checked ? 'checked' : ''} onchange="sb.rpc('toggle_list_membership',{p_list_id:'${listId}',p_room_id:'${r.room_id}',p_add:this.checked})"><span class="slider"></span></label>
+    </div>`;
+  }).join('');
+}
+function renderListFilterRow(){
+  const row = document.getElementById('list-filter-row');
+  if(!state.contactLists || !state.contactLists.length){ row.innerHTML=''; return; }
+  const chips = [`<div class="filter-chip ${!state.activeListFilter ? 'active':''}" onclick="setListFilter(null)">Tümü</div>`]
+    .concat(state.contactLists.map(l => `<div class="filter-chip ${state.activeListFilter===l.id?'active':''}" onclick="setListFilter('${l.id}')">${escapeHtml(l.name)}</div>`));
+  row.innerHTML = chips.join('');
+}
+function setListFilter(listId){
+  state.activeListFilter = listId;
+  renderListFilterRow();
+  renderRoomList();
+}
+
+// ---------- 4) Sohbet Ayarları ----------
+function renderChatSettings(){
+  const box = document.getElementById('settings-detail-content');
+  const swatches = ['#3ed6c4','#8b7ff0','#f0716b','#f5b942','#4f9eff','#34d399','#ec4899','#e7ecf5'];
+  box.innerHTML = `
+    <h3>Mesaj gönderme</h3>
+    <div class="row-toggle">
+      <div class="rt-text"><div class="rt-title">Enter tuşu ile gönder</div><div class="rt-sub">Kapatırsan mesajı sadece gönder butonuyla yollayabilirsin.</div></div>
+      <label class="switch"><input type="checkbox" ${state.user.enter_to_send ? 'checked' : ''} onchange="saveSettings({enter_to_send: this.checked})"><span class="slider"></span></label>
+    </div>
+
+    <h3>Mesaj balonu rengim</h3>
+    <p class="hint" style="margin-bottom:10px;">Gönderdiğin mesajların rengini kişiselleştir.</p>
+    <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+      ${swatches.map(c => `<div onclick="saveSettings({bubble_color:'${c}'}); renderChatSettings();"
+        style="width:34px; height:34px; border-radius:50%; background:${c}; cursor:pointer;
+        border:2px solid ${state.user.bubble_color===c ? 'var(--text)' : 'transparent'};"></div>`).join('')}
+    </div>
+    <label class="field-label" for="chat-custom-color">Ya da özel renk seç</label>
+    <input type="color" id="chat-custom-color" value="${state.user.bubble_color}" style="width:100%; height:44px; padding:4px; cursor:pointer;"
+      onchange="saveSettings({bubble_color: this.value}); renderChatSettings();">
+  `;
+}
+
+// ---------- 5) Görünüm Ayarları ----------
+function renderAppearanceSettings(){
+  const box = document.getElementById('settings-detail-content');
+  box.innerHTML = `
+    <h3>Tema</h3>
+    <div class="choice-row">
+      <button class="${state.user.theme==='dark'?'active':''}" onclick="saveSettings({theme:'dark'}); renderAppearanceSettings();">Koyu</button>
+      <button class="${state.user.theme==='light'?'active':''}" onclick="saveSettings({theme:'light'}); renderAppearanceSettings();">Açık</button>
+    </div>
+    <p class="hint">Tema tercihin hesabınla birlikte saklanır, başka bir cihazda giriş yaptığında da uygulanır.</p>
+  `;
+}
+
+// ---------- 6) Toplu Mesaj ----------
+async function renderBulkSettings(){
+  const box = document.getElementById('settings-detail-content');
+  box.innerHTML = `
+    <h3>Alıcıları seç</h3>
+    <p class="hint" style="margin-bottom:10px;">Aynı mesajı birden fazla kişiye tek seferde gönder.</p>
+    <div id="bulk-contact-list"><p class="hint">Yükleniyor...</p></div>
+    <label class="field-label" for="bulk-message">Mesaj</label>
+    <input type="text" id="bulk-message" placeholder="Herkese gönderilecek mesaj" maxlength="500">
+    <button class="btn btn-primary" id="bulk-submit" onclick="handleBulkSend()">Seçilenlere Gönder</button>
+    <div id="bulk-error" class="hidden" role="alert"></div>
+    <div id="bulk-result" class="hint"></div>
+  `;
+  await loadBulkRecipientOptions();
+}
+
+async function loadBulkRecipientOptions(){
+  const box = document.getElementById('bulk-contact-list');
+  const { data: contacts } = await sb.rpc('list_my_contacts');
+  const seen = new Set();
+  const options = [];
+
+  (state.rooms || []).filter(r => r.is_direct).forEach(r => {
+    if(r.other_phone && !seen.has(r.other_phone)){
+      seen.add(r.other_phone);
+      options.push({ phone: r.other_phone, name: r.other_name || r.room_name });
+    }
+  });
+  (contacts || []).forEach(c => {
+    if(!seen.has(c.phone)){
+      seen.add(c.phone);
+      options.push({ phone: c.phone, name: c.saved_name });
+    }
+  });
+
+  if(!options.length){
+    box.innerHTML = '<p class="hint">Henüz kayıtlı kişin ya da sohbetin yok. Önce Rehber\'den bir kişi kaydet ya da bir sohbet başlat.</p>';
+    return;
+  }
+  box.innerHTML = options.map(o => `
+    <label class="row-toggle" style="cursor:pointer;">
+      <div class="rt-text" style="display:flex; align-items:center; gap:10px;">
+        <div class="room-avatar" style="width:30px;height:30px;font-size:12px;">${initialOf(o.name)}</div>
+        <div class="rt-title">${escapeHtml(o.name)}</div>
+      </div>
+      <input type="checkbox" class="bulk-recipient" value="${escapeHtml(o.phone)}" style="width:18px;height:18px; accent-color:var(--cyan);">
+    </label>
+  `).join('');
+}
+
+async function handleBulkSend(){
+  clearError('bulk-error');
+  const message = document.getElementById('bulk-message').value.trim();
+  const btn = document.getElementById('bulk-submit');
+  const phones = Array.from(document.querySelectorAll('.bulk-recipient:checked')).map(el => el.value);
+  if(!phones.length){ showError('bulk-error','En az bir alıcı seç.'); return; }
+  if(!message){ showError('bulk-error','Bir mesaj yaz.'); return; }
+
+  btn.disabled = true; btn.textContent = 'Gönderiliyor...';
+  let sent = 0, failed = 0;
+  for(const phone of phones){
+    try{
+      const { data, error } = await sb.rpc('find_or_create_direct_room', { p_other_phone: phone });
+      if(error) throw error;
+      const row = Array.isArray(data) ? data[0] : data;
+      const { error: msgErr } = await sb.from('chat_messages').insert({
+        room_id: row.room_id, sender: state.user.display_name, sender_id: state.user.id, content: message
+      });
+      if(msgErr) throw msgErr;
+      sent++;
+    }catch(e){ failed++; }
+  }
+  document.getElementById('bulk-result').textContent = `${sent} kişiye gönderildi${failed ? ', ' + failed + ' kişiye gönderilemedi' : ''}.`;
+  btn.disabled = false; btn.textContent = 'Seçilenlere Gönder';
+  await loadRooms();
+}
+
+// ---------- 7) Bildirim Ayarları ----------
+function renderNotificationSettings(){
+  const box = document.getElementById('settings-detail-content');
+  const perm = (typeof Notification !== 'undefined') ? Notification.permission : 'unsupported';
+  box.innerHTML = `
+    <h3>Uygulama içi bildirimler</h3>
+    <div class="row-toggle">
+      <div class="rt-text"><div class="rt-title">Yeni mesaj bildirimleri</div><div class="rt-sub">Kapatırsan uygulama içinde bildirim gösterilmez.</div></div>
+      <label class="switch"><input type="checkbox" ${state.user.notifications_enabled ? 'checked' : ''} onchange="saveSettings({notifications_enabled: this.checked})"><span class="slider"></span></label>
+    </div>
+    <h3>Tarayıcı bildirimleri</h3>
+    <p class="hint">Durum: ${perm === 'granted' ? 'izin verildi ✓' : perm === 'denied' ? 'reddedildi — tarayıcı ayarlarından açman gerekir' : 'henüz izin istenmedi'}</p>
+    ${perm !== 'granted' && perm !== 'unsupported' ? `<button class="btn btn-primary" onclick="requestNotifPermission()">Bildirimlere İzin Ver</button>` : ''}
+  `;
+}
+function requestNotifPermission(){
+  if(typeof Notification === 'undefined') return;
+  Notification.requestPermission().then(() => renderNotificationSettings());
+}
+
+// ---------- 8) Depolama ve Veri ----------
+function renderStorageSettings(){
+  const box = document.getElementById('settings-detail-content');
+  box.innerHTML = `
+    <h3>Yedekleme</h3>
+    <p class="hint" style="margin-bottom:10px;">Tüm sohbetlerini tek bir dosyaya indir.</p>
+    <button class="btn btn-primary" onclick="handleBackupChats()">Sohbetlerimi Yedekle (.json indir)</button>
+    <div id="backup-status" class="hint"></div>
+
+    <h3>Geri getirme / Aktarma</h3>
+    <p class="hint" style="margin-bottom:10px;">Daha önce indirdiğin bir yedek dosyasını içe aktar. Sadece hâlâ üyesi olduğun sohbetlere mesaj eklenir.</p>
+    <input type="file" id="restore-file" accept="application/json" style="margin-bottom:10px;">
+    <button class="btn" style="background:var(--panel-2); border:1px solid var(--line);" onclick="handleRestoreChats()">Yedeği İçe Aktar</button>
+    <div id="restore-status" class="hint"></div>
+
+    <h3>Depolamayı yönet</h3>
+    <p class="hint" style="margin-bottom:10px;">Şu an ${state.rooms.length} sohbet listeleniyor. Bir sohbetin geçmişini temizleyebilirsin.</p>
+    <div id="storage-room-list"></div>
+  `;
+  const list = document.getElementById('storage-room-list');
+  list.innerHTML = state.rooms.map(r => {
+    const label = r.is_direct ? (r.other_name || r.room_name) : r.room_name;
+    return `<div class="plain-list-item">
+      <span class="pli-label">${escapeHtml(label)}</span>
+      <button class="icon-btn" style="width:30px;height:30px;" aria-label="${escapeHtml(label)} geçmişini temizle" onclick="handleClearRoom('${r.room_id}','${escapeHtml(label).replace(/'/g,"")}')">
+        <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px; stroke:var(--danger);"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6"/></svg>
+      </button>
+    </div>`;
+  }).join('') || '<p class="hint">Henüz sohbetin yok.</p>';
+}
+
+async function handleBackupChats(){
+  const status = document.getElementById('backup-status');
+  status.textContent = 'Hazırlanıyor...';
+  const backup = { exported_at: new Date().toISOString(), user: state.user.identifier, rooms: [] };
+  for(const r of state.rooms){
+    const { data } = await sb.from('chat_messages').select('*').eq('room_id', r.room_id).order('created_at', { ascending:true });
+    backup.rooms.push({
+      room_id: r.room_id, room_name: r.is_direct ? (r.other_name || r.room_name) : r.room_name,
+      is_direct: r.is_direct, messages: data || []
+    });
+  }
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type:'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `quantro-yedek-${new Date().toISOString().slice(0,10)}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+  status.textContent = `${backup.rooms.length} sohbet indirildi.`;
+}
+
+async function handleRestoreChats(){
+  const status = document.getElementById('restore-status');
+  const fileInput = document.getElementById('restore-file');
+  const file = fileInput.files[0];
+  if(!file){ status.textContent = 'Önce bir yedek dosyası seç.'; return; }
+  status.textContent = 'İçe aktarılıyor...';
+  try{
+    const text = await file.text();
+    const backup = JSON.parse(text);
+    let restored = 0;
+    for(const room of (backup.rooms || [])){
+      const match = state.rooms.find(r => r.room_id === room.room_id);
+      if(!match) continue;
+      for(const m of room.messages){
+        await sb.rpc('restore_message', {
+          p_room_id: room.room_id, p_content: m.content, p_sender_id: m.sender_id, p_sender: m.sender, p_created_at: m.created_at
+        });
+        restored++;
+      }
+    }
+    status.textContent = `${restored} mesaj geri getirildi.`;
+    if(state.activeRoom) await loadMessages();
+    await loadRooms();
+  }catch(e){
+    status.textContent = 'Dosya okunamadı, geçerli bir Quantro yedeği olduğundan emin ol.';
+  }
+}
+
+async function handleClearRoom(roomId, label){
+  if(!confirm(`"${label}" sohbetinin tüm geçmişini silmek istediğine emin misin? Bu işlem geri alınamaz.`)) return;
+  const { error } = await sb.rpc('clear_room_messages', { p_room_id: roomId });
+  if(error){ alert('Silinemedi: ' + error.message); return; }
+  if(state.activeRoom && state.activeRoom.room_id === roomId) await loadMessages();
+  await loadRooms();
+  renderStorageSettings();
+}
+
+// ---------- 9) Erişilebilirlik ----------
+function renderAccessibilitySettings(){
+  const box = document.getElementById('settings-detail-content');
+  box.innerHTML = `
+    <h3>Yazı boyutu</h3>
+    <div class="choice-row">
+      <button class="${state.user.font_scale==='normal'?'active':''}" onclick="saveSettings({font_scale:'normal'}); renderAccessibilitySettings();">Normal</button>
+      <button class="${state.user.font_scale==='large'?'active':''}" onclick="saveSettings({font_scale:'large'}); renderAccessibilitySettings();">Büyük</button>
+      <button class="${state.user.font_scale==='xlarge'?'active':''}" onclick="saveSettings({font_scale:'xlarge'}); renderAccessibilitySettings();">Çok Büyük</button>
+    </div>
+    <h3>Hareket</h3>
+    <div class="row-toggle">
+      <div class="rt-text"><div class="rt-title">Animasyonları azalt</div><div class="rt-sub">Ekran geçişleri ve mesaj animasyonlarını kapatır.</div></div>
+      <label class="switch"><input type="checkbox" ${state.user.reduce_motion ? 'checked' : ''} onchange="saveSettings({reduce_motion: this.checked})"><span class="slider"></span></label>
+    </div>
+  `;
+}
+
+// ---------- 10) Uygulama Dili ----------
+function renderLanguageSettings(){
+  const box = document.getElementById('settings-detail-content');
+  const current = state.user.app_language || 'tr';
+  box.innerHTML = `
+    <h3>${t('menuLanguage')}</h3>
+    <div id="lang-grid" style="display:flex; flex-direction:column; gap:6px;"></div>
+    <p class="hint">Arayüz metinleri seçtiğin dile göre güncellenir. Mesaj içerikleri çevrilmez.</p>
+  `;
+  const grid = document.getElementById('lang-grid');
+  grid.innerHTML = LANGUAGES.map(l => `
+    <div class="row-toggle" style="cursor:pointer; ${l.code===current ? 'border-color:var(--cyan);' : ''}" onclick="selectLanguage('${l.code}')">
+      <div class="rt-text" style="display:flex; align-items:center; gap:10px;">
+        <span style="font-size:20px;">${l.flag}</span>
+        <span class="rt-title">${l.label}</span>
+      </div>
+      ${l.code===current ? '<svg class="icon" viewBox="0 0 24 24" style="stroke:var(--cyan);"><path d="M20 6 9 17l-5-5"/></svg>' : ''}
+    </div>
+  `).join('');
+}
+async function selectLanguage(code){
+  await saveSettings({ app_language: code });
+  renderLanguageSettings();
+  openSettings(); // refresh underlying menu labels too
+  openSettingsDetail('language');
+}
+
+// ---------- 11) Yardım ve Geri Bildirim ----------
+function renderHelpSettings(){
+  const box = document.getElementById('settings-detail-content');
+  box.innerHTML = `
+    <h3>Sık sorulanlar</h3>
+    <p class="hint">Bir sohbet başlatmak için sağ üstteki + simgesine dokun ve karşı tarafın telefon numarasını gir. Karşı tarafın da Quantro Messenger'a kayıtlı olması gerekir.</p>
+    <h3>Bize ulaş</h3>
+    <p class="hint">Geri bildirim, hata bildirimi ya da öneriniz için:</p>
+    <a class="btn btn-primary" style="text-decoration:none; display:flex;" href="mailto:quantro38@gmail.com?subject=Quantro%20Messenger%20Geri%20Bildirim">E-posta Gönder</a>
+    <h3>Sürüm</h3>
+    <p class="hint">Quantro Messenger v3</p>
+  `;
+}
+
+// ---------- 12) Arkadaşlarını Davet Et ----------
+function renderInviteSettings(){
+  const box = document.getElementById('settings-detail-content');
+  const link = window.location.href.split('?')[0];
+  box.innerHTML = `
+    <h3>Davet et</h3>
+    <p class="hint">Arkadaşlarını Quantro Messenger'a davet et, seninle sohbet etmeye başlasınlar.</p>
+    <button class="btn btn-primary" onclick="handleInviteShare()">Davet Linkini Paylaş</button>
+    <div id="invite-copied" class="hint hidden">Link kopyalandı ✓</div>
+    <p class="hint mono" style="word-break:break-all;">${escapeHtml(link)}</p>
+  `;
+}
+async function handleInviteShare(){
+  const link = window.location.href.split('?')[0];
+  const text = `${state.user.display_name} seni Quantro Messenger'a davet ediyor: ${link}`;
+  if(navigator.share){
+    try{ await navigator.share({ text }); }catch(e){ /* user cancelled */ }
+  } else if(navigator.clipboard){
+    await navigator.clipboard.writeText(text);
+    document.getElementById('invite-copied').classList.remove('hidden');
+  }
+}
 
 function setNewChatMode(mode){
   document.getElementById('nc-tab-direct').classList.toggle('active', mode==='direct');
