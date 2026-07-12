@@ -198,13 +198,28 @@
   #screen-main{ display:flex; flex-direction:row; height:100dvh; }
   .sidebar{
     width:100%; max-width:100%; display:flex; flex-direction:column; background:var(--panel);
-    border-right:1px solid var(--line); height:100dvh;
+    border-right:1px solid var(--line); height:100dvh; position:relative;
   }
   .sidebar-header{display:flex; align-items:center; gap:10px; padding:18px 18px 14px;}
   .sidebar-title{font-weight:600; font-size:16px; flex:1;}
   .icon-btn{width:36px; height:36px; border-radius:10px; border:1px solid var(--line); background:var(--panel-2);
     color:var(--text); display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0;}
   .icon-btn:active{transform:scale(.94);}
+
+  .mobile-only{display:flex;}
+  .desktop-only{display:none;}
+
+  .fab{position:absolute; right:18px; bottom:calc(78px + env(safe-area-inset-bottom)); width:54px; height:54px;
+    border-radius:50%; border:0; background:linear-gradient(135deg, var(--cyan), #29b8a8);
+    align-items:center; justify-content:center; cursor:pointer; box-shadow:0 10px 24px rgba(62,214,196,0.35); z-index:5;}
+  .fab:active{transform:scale(.94);}
+
+  .bottom-nav{display:flex; border-top:1px solid var(--line); background:var(--panel);
+    padding:8px 6px calc(8px + env(safe-area-inset-bottom));}
+  .bn-item{flex:1; display:flex; flex-direction:column; align-items:center; gap:3px; background:none; border:0;
+    color:var(--muted); font-family:inherit; font-size:10.5px; padding:6px 0; cursor:pointer;}
+  .bn-item.active{color:var(--cyan);}
+  .bn-item .icon{width:21px; height:21px;}
 
   .room-list{flex:1; overflow-y:auto; padding:4px 8px 12px;}
   .room-item{display:flex; align-items:center; gap:12px; padding:12px 10px; border-radius:12px; cursor:pointer; border:1px solid transparent;}
@@ -241,18 +256,50 @@
   .group-badge{font-size:10px; background:rgba(139,127,240,0.15); color:var(--violet);
     border:1px solid rgba(139,127,240,0.3); padding:3px 8px; border-radius:999px; flex-shrink:0; display:flex; align-items:center; gap:4px;}
 
-  .messages{flex:1; overflow-y:auto; padding:16px 16px 8px; display:flex; flex-direction:column; gap:10px;}
-  .msg-row{display:flex; flex-direction:column; max-width:78%; animation:bubbleIn .22s var(--ease);}
+  .messages{flex:1; overflow-y:auto; padding:16px 16px 8px; display:flex; flex-direction:column; gap:4px;}
+  .msg-row{display:flex; flex-direction:column; max-width:78%; animation:bubbleIn .22s var(--ease); margin-bottom:6px;}
   .msg-row.me{align-self:flex-end; align-items:flex-end;}
   .msg-row.them{align-self:flex-start; align-items:flex-start;}
   .msg-sender{font-size:11px; color:var(--muted); margin:0 4px 3px;}
-  .bubble{padding:10px 13px; border-radius:16px; font-size:14.5px; line-height:1.4; word-wrap:break-word;}
+  .bubble{padding:10px 13px; border-radius:16px; font-size:14.5px; line-height:1.4; word-wrap:break-word; cursor:pointer;}
   .msg-row.me .bubble{background:var(--my-bubble); color:#04211d; border-bottom-right-radius:5px;}
   .msg-row.them .bubble{background:var(--panel-2); border:1px solid var(--line); border-bottom-left-radius:5px;}
-  .msg-time{font-size:10px; color:var(--muted); margin:3px 4px 0; display:flex; align-items:center; gap:3px; justify-content:flex-end;}
+  .bubble-deleted{background:transparent !important; border:1px dashed var(--line) !important; color:var(--muted) !important;
+    font-style:italic; font-size:13px; display:flex; align-items:center; gap:6px; cursor:default;}
+  .msg-time{font-size:10px; color:var(--muted); margin:3px 4px 0; display:flex; align-items:center; gap:5px; justify-content:flex-end;}
   .msg-tick{display:inline-flex; color:var(--muted);}
   .tick-read{color:var(--cyan);}
+  .edited-tag{font-style:italic; opacity:.8;}
   .typing-indicator{font-size:12px; color:var(--muted); padding:0 18px 6px; font-style:italic; min-height:16px;}
+
+  .reply-quote{background:rgba(0,0,0,0.15); border-left:3px solid var(--cyan); border-radius:8px; padding:6px 10px; margin-bottom:6px; cursor:pointer;}
+  .msg-row.them .reply-quote{background:rgba(0,0,0,0.2);}
+  .reply-quote .rq-sender{font-size:11.5px; font-weight:600; color:var(--cyan);}
+  .reply-quote .rq-text{font-size:12px; opacity:.85; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+
+  .msg-image, .msg-video{max-width:100%; max-height:280px; border-radius:12px; display:block; margin-bottom:4px; background:var(--panel-2);}
+  .msg-audio{width:220px; max-width:100%;}
+  .msg-file{display:flex; align-items:center; gap:10px; padding:8px 4px; text-decoration:none; color:inherit;}
+  .msg-file span{font-size:12.5px; line-height:1.3;}
+
+  .reactions-row{display:flex; gap:4px; flex-wrap:wrap; margin:2px 4px 0;}
+  .reaction-pill{background:var(--panel-2); border:1px solid var(--line); border-radius:999px; padding:2px 8px;
+    font-size:11.5px; cursor:pointer;}
+  .reaction-pill.mine{background:rgba(62,214,196,0.15); border-color:var(--cyan);}
+
+  .ma-emoji{background:none; border:0; font-size:26px; cursor:pointer; padding:4px; line-height:1;}
+  .ma-emoji:active{transform:scale(1.2);}
+  .ma-actions{display:flex; flex-direction:column; gap:2px; border-top:1px solid var(--line); padding-top:8px;}
+  .ma-action{display:flex; align-items:center; gap:12px; background:none; border:0; color:var(--text);
+    font-family:inherit; font-size:14.5px; padding:13px 6px; cursor:pointer; text-align:left; border-radius:10px;}
+  .ma-action:hover{background:var(--panel-2);}
+
+  .composer-context-bar{display:flex; align-items:center; gap:10px; padding:8px 16px; background:var(--panel-2); border-top:1px solid var(--line);}
+
+  #mic-btn.recording{background:var(--danger); color:#fff; animation:pulseRec 1s ease-in-out infinite;}
+  @keyframes pulseRec{ 0%,100%{box-shadow:0 0 0 0 rgba(240,113,107,0.5);} 50%{box-shadow:0 0 0 8px rgba(240,113,107,0);} }
+
+  mark.search-hit{background:var(--cyan); color:#04211d; border-radius:3px; padding:0 2px;}
 
   .composer{display:flex; gap:10px; padding:12px 14px; border-top:1px solid var(--line);
     background:var(--panel); padding-bottom:calc(12px + env(safe-area-inset-bottom));}
@@ -284,9 +331,15 @@
     .sidebar.mobile-hidden, .chat-pane.mobile-hidden{display:flex !important;}
     .overlay{align-items:center;}
     .sheet{border-radius:20px; margin:auto;}
+    .mobile-only{display:none !important;}
+    .desktop-only{display:flex !important;}
+  }
+  @media (max-width: 859px){
+    .room-list{padding-bottom:86px;}
   }
 </style>
 </head>
+
 <body>
 
 <!-- ======================= AUTH SCREEN ======================= -->
@@ -340,15 +393,34 @@
         <b id="home-user-name"></b>
       </div>
       <div class="sidebar-title" style="flex:none;"></div>
-      <button type="button" class="icon-btn" id="new-chat-btn" aria-label="Yeni sohbet" onclick="openNewChatSheet()">
+      <button type="button" class="icon-btn desktop-only" id="new-chat-btn" aria-label="Yeni sohbet" onclick="openNewChatSheet()">
         <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </button>
-      <button type="button" class="icon-btn" aria-label="Ayarlar" onclick="openSettings()">
+      <button type="button" class="icon-btn desktop-only" aria-label="Ayarlar" onclick="openSettings()">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
     </div>
     <div class="list-filter-row" id="list-filter-row"></div>
     <div class="room-list" id="room-list"></div>
+
+    <button type="button" class="fab mobile-only" aria-label="Yeni sohbet" onclick="openNewChatSheet()">
+      <svg class="icon" viewBox="0 0 24 24" style="width:22px;height:22px; stroke:#04211d;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+    </button>
+
+    <nav class="bottom-nav mobile-only" aria-label="Ana gezinme">
+      <button type="button" class="bn-item active" id="bn-chats" onclick="setBottomTab('chats')">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5A8.5 8.5 0 1 1 21 11.5z"/></svg>
+        <span>Sohbetler</span>
+      </button>
+      <button type="button" class="bn-item" id="bn-contacts" onclick="setBottomTab('contacts')">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span>Rehber</span>
+      </button>
+      <button type="button" class="bn-item" id="bn-settings" onclick="setBottomTab('settings')">
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Ayarlar</span>
+      </button>
+    </nav>
   </aside>
 
   <section class="chat-pane mobile-hidden" id="chat-pane">
@@ -370,12 +442,47 @@
           <svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           grup
         </div>
+        <button type="button" class="icon-btn" aria-label="Sohbette ara" onclick="toggleMessageSearch()">
+          <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        </button>
       </header>
+      <div id="msg-search-bar" class="hidden" style="display:flex; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line); background:var(--panel);">
+        <input type="text" id="msg-search-input" placeholder="Bu sohbette ara..." oninput="handleMessageSearch()" style="flex:1; padding:9px 12px;">
+        <button type="button" class="icon-btn" aria-label="Aramayı kapat" onclick="toggleMessageSearch()">
+          <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
       <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Sohbet mesajları"></div>
       <div id="typing-indicator" class="typing-indicator hidden" aria-live="polite"></div>
+
+      <div id="reply-preview-bar" class="composer-context-bar hidden">
+        <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px; stroke:var(--cyan); flex-shrink:0;"><path d="M9 17H4v-5"/><path d="M4 12a9 9 0 1 1 3 6.7"/></svg>
+        <div style="flex:1; min-width:0;">
+          <div style="font-size:11.5px; color:var(--cyan); font-weight:600;" id="reply-sender"></div>
+          <div style="font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" id="reply-text"></div>
+        </div>
+        <button type="button" class="icon-btn" style="width:26px;height:26px;" aria-label="Yanıtlamayı iptal et" onclick="cancelReply()">
+          <svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="edit-indicator" class="composer-context-bar hidden">
+        <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px; stroke:var(--cyan); flex-shrink:0;"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        <div style="flex:1; font-size:12px; color:var(--muted);">Mesaj düzenleniyor</div>
+        <button type="button" class="icon-btn" style="width:26px;height:26px;" aria-label="Düzenlemeyi iptal et" onclick="cancelEdit()">
+          <svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
       <form class="composer" onsubmit="event.preventDefault(); if(!state.user || state.user.enter_to_send !== false) sendMessage();">
+        <input type="file" id="attachment-input" class="visually-hidden" onchange="handleAttachmentChange(event)" accept="image/*,video/*,.pdf,.doc,.docx,.zip,.txt">
+        <button type="button" class="icon-btn" aria-label="Dosya ekle" onclick="triggerAttachmentPicker()">
+          <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+        </button>
         <label for="msg-input" class="visually-hidden" data-i18n="composerPlaceholder">Mesaj yaz</label>
         <input type="text" id="msg-input" placeholder="Mesaj yaz..." maxlength="1000" oninput="handleTypingInput()" data-i18n-placeholder="composerPlaceholder">
+        <button type="button" class="icon-btn" id="mic-btn" aria-label="Sesli mesaj kaydet" onclick="toggleVoiceRecording()">
+          <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg>
+        </button>
         <button type="submit" class="send-btn" id="send-btn" aria-label="Gönder">
           <svg class="icon" viewBox="0 0 24 24" style="stroke:#04211d;"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
         </button>
@@ -400,6 +507,10 @@
       <label class="field-label" for="nc-phone" data-i18n="fieldPhone">Telefon numarası</label>
       <input type="tel" id="nc-phone" placeholder="5xx xxx xx xx" inputmode="numeric">
       <button class="btn btn-primary" id="nc-direct-submit" onclick="handleStartDirect()" data-i18n="startChatBtn">Sohbeti Başlat</button>
+      <button class="link-btn" onclick="handleOpenSelfChat()" style="display:flex; align-items:center; justify-content:center; gap:6px;">
+        <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px; stroke:var(--cyan);"><path d="M14 3v4a1 1 0 0 0 1 1h4M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2ZM9 13h6M9 17h6"/></svg>
+        Kendimle sohbet et (notlarım)
+      </button>
     </div>
 
     <div id="nc-pane-group" class="hidden">
@@ -458,6 +569,63 @@
     <div id="group-error" class="hidden" role="alert"></div>
     <button class="btn" style="background:rgba(240,113,107,0.12); color:var(--danger); margin-top:18px;" onclick="handleLeaveGroup()" data-i18n="leaveGroupBtn">Gruptan Ayrıl</button>
     <button class="link-btn" onclick="closeGroupSheet()" data-i18n="closeBtn">Kapat</button>
+  </div>
+</div>
+
+<!-- ======================= ROOM QUICK ACTIONS ======================= -->
+<div id="room-quick-actions-overlay" class="overlay hidden" onclick="if(event.target===this) closeRoomQuickActions()">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="ma-actions" style="border-top:none; padding-top:0;">
+      <button class="ma-action" onclick="handleQuickPin()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 17v5M9 3h6l-1 6 3 3v2H7v-2l3-3Z"/></svg>
+        <span id="qa-pin-label">Sohbeti sabitle</span>
+      </button>
+      <button class="ma-action" onclick="handleQuickMute()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5ZM23 9l-6 6M17 9l6 6"/></svg>
+        <span id="qa-mute-label">Sessize al</span>
+      </button>
+      <button class="ma-action" onclick="handleQuickArchive()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>
+        <span id="qa-archive-label">Arşivle</span>
+      </button>
+    </div>
+    <button class="link-btn" onclick="closeRoomQuickActions()">Vazgeç</button>
+  </div>
+</div>
+
+<!-- ======================= MESSAGE ACTIONS SHEET ======================= -->
+<div id="message-action-overlay" class="overlay hidden" onclick="if(event.target===this) closeMessageActions()">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div id="ma-reactions" style="display:flex; justify-content:space-between; padding:4px 4px 18px;"></div>
+    <div class="ma-actions">
+      <button class="ma-action" onclick="handleReplyAction()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M9 17H4v-5"/><path d="M4 12a9 9 0 1 1 3 6.7"/></svg> Yanıtla
+      </button>
+      <button class="ma-action" onclick="handleForwardAction()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M15 17l5-5-5-5M4 18v-2a4 4 0 0 1 4-4h12"/></svg> İlet
+      </button>
+      <button class="ma-action" id="ma-edit-btn" onclick="handleEditAction()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg> Düzenle
+      </button>
+      <button class="ma-action" id="ma-delete-btn" style="color:var(--danger);" onclick="handleDeleteAction()">
+        <svg class="icon" viewBox="0 0 24 24" style="stroke:var(--danger);"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6"/></svg> Sil
+      </button>
+    </div>
+    <button class="link-btn" onclick="closeMessageActions()">Vazgeç</button>
+  </div>
+</div>
+
+<!-- ======================= FORWARD SHEET ======================= -->
+<div id="forward-overlay" class="overlay hidden" onclick="if(event.target===this) closeForwardSheet()">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title">Mesajı ilet</div>
+    <div class="sheet-sub">Göndermek istediğin sohbetleri seç.</div>
+    <div id="forward-room-list" style="max-height:280px; overflow-y:auto;"></div>
+    <button class="btn btn-primary" onclick="handleConfirmForward()">Gönder</button>
+    <button class="link-btn" onclick="closeForwardSheet()">Vazgeç</button>
   </div>
 </div>
 
@@ -690,6 +858,14 @@ let state = {
   heartbeatInterval: null,
   contactLists: [],
   activeListFilter: null,
+  signedUrls: {},
+  actionMessageId: null,
+  forwardMessageId: null,
+  replyingTo: null,
+  editingMessageId: null,
+  mediaRecorder: null,
+  showArchived: false,
+  searchOpen: false,
 };
 
 function show(id){
@@ -835,29 +1011,80 @@ function renderRoomList(){
     const allowed = new Set(list ? list.room_ids : []);
     rooms = rooms.filter(r => allowed.has(r.room_id));
   }
+  const archivedCount = state.rooms.filter(r => r.archived).length;
+  rooms = rooms.filter(r => state.showArchived ? r.archived : !r.archived);
+
+  const filterBanner = archivedCount ? `<div class="room-item" style="color:var(--muted); font-size:12.5px;" tabindex="0" role="button"
+      onclick="toggleShowArchived()" onkeydown="if(event.key==='Enter')toggleShowArchived()">
+      <div class="room-avatar" style="background:var(--panel-2);">
+        <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>
+      </div>
+      <div class="room-info"><div class="rname">${state.showArchived ? 'Sohbetlere dön' : 'Arşivlenmiş sohbetler'}</div>
+      ${state.showArchived ? '' : `<div class="rpreview">${archivedCount} sohbet</div>`}</div>
+    </div>` : '';
+
   if(!rooms.length){
-    box.innerHTML = `<div class="empty-sidebar">
+    box.innerHTML = filterBanner + `<div class="empty-sidebar">
       <svg class="icon" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg>
-      <p>${state.activeListFilter ? 'Bu listede henüz sohbet yok.' : t('emptySidebar')}</p>
+      <p>${state.activeListFilter ? 'Bu listede henüz sohbet yok.' : (state.showArchived ? 'Arşivde sohbet yok.' : t('emptySidebar'))}</p>
     </div>`;
     return;
   }
-  box.innerHTML = rooms.map(r => {
+  const ATT_LABEL = { image:'Fotoğraf', video:'Video', audio:'Sesli mesaj', file:'Dosya' };
+  box.innerHTML = filterBanner + rooms.map(r => {
     const label = r.is_direct ? (r.other_name || r.room_name) : r.room_name;
-    const preview = r.last_message ? escapeHtml(r.last_message) : 'Henüz mesaj yok';
+    const preview = r.last_attachment_type ? ATT_LABEL[r.last_attachment_type] || 'Ek' : (r.last_message ? escapeHtml(r.last_message) : 'Henüz mesaj yok');
     const time = r.last_at ? new Date(r.last_at).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'}) : '';
     const active = state.activeRoom && state.activeRoom.room_id === r.room_id ? 'active' : '';
-    const online = r.is_direct && r.other_id && state.onlineIds.has(r.other_id);
+    const online = r.is_direct && r.other_id && r.other_id !== state.user.id && state.onlineIds.has(r.other_id);
+    const badges = `${r.pinned ? '<svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;stroke:var(--cyan);"><path d="M12 17v5M9 3h6l-1 6 3 3v2H7v-2l3-3Z"/></svg>' : ''}${r.muted ? '<svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;stroke:var(--muted);"><path d="M11 5 6 9H2v6h4l5 4V5ZM23 9l-6 6M17 9l6 6"/></svg>' : ''}`;
     return `<div class="room-item ${active}" tabindex="0" role="button" aria-label="${escapeHtml(label)} sohbetini aç"
               onclick="selectRoom('${r.room_id}')" onkeydown="if(event.key==='Enter')selectRoom('${r.room_id}')">
       <div class="room-avatar" style="position:relative;">${initialOf(label)}${online ? '<span class="online-dot"></span>' : ''}</div>
       <div class="room-info">
-        <div class="rname">${escapeHtml(label)}</div>
+        <div class="rname">${escapeHtml(label)} ${badges}</div>
         <div class="rpreview">${preview}</div>
       </div>
-      <div class="room-time">${time}</div>
+      <div style="display:flex; flex-direction:column; align-items:flex-end; gap:4px;">
+        <div class="room-time">${time}</div>
+        <button type="button" class="icon-btn" style="width:24px;height:24px;" aria-label="${escapeHtml(label)} için hızlı işlemler"
+          onclick="event.stopPropagation(); openRoomQuickActions('${r.room_id}')">
+          <svg class="icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/></svg>
+        </button>
+      </div>
     </div>`;
   }).join('');
+}
+
+function toggleShowArchived(){
+  state.showArchived = !state.showArchived;
+  renderRoomList();
+}
+
+function openRoomQuickActions(roomId){
+  const r = state.rooms.find(x => x.room_id === roomId);
+  if(!r) return;
+  state.quickActionRoomId = roomId;
+  document.getElementById('qa-pin-label').textContent = r.pinned ? 'Sabitlemeyi kaldır' : 'Sohbeti sabitle';
+  document.getElementById('qa-mute-label').textContent = r.muted ? 'Sesi aç' : 'Sessize al';
+  document.getElementById('qa-archive-label').textContent = r.archived ? 'Arşivden çıkar' : 'Arşivle';
+  document.getElementById('room-quick-actions-overlay').classList.remove('hidden');
+}
+function closeRoomQuickActions(){ document.getElementById('room-quick-actions-overlay').classList.add('hidden'); }
+async function handleQuickPin(){
+  const r = state.rooms.find(x => x.room_id === state.quickActionRoomId);
+  await sb.rpc('set_room_state', { p_room_id: state.quickActionRoomId, p_pinned: !r.pinned });
+  closeRoomQuickActions(); await loadRooms();
+}
+async function handleQuickMute(){
+  const r = state.rooms.find(x => x.room_id === state.quickActionRoomId);
+  await sb.rpc('set_room_state', { p_room_id: state.quickActionRoomId, p_muted: !r.muted });
+  closeRoomQuickActions(); await loadRooms();
+}
+async function handleQuickArchive(){
+  const r = state.rooms.find(x => x.room_id === state.quickActionRoomId);
+  await sb.rpc('set_room_state', { p_room_id: state.quickActionRoomId, p_archived: !r.archived });
+  closeRoomQuickActions(); await loadRooms();
 }
 
 function subscribeToMyRooms(){
@@ -890,6 +1117,10 @@ function updateRoomHeaderPresence(){
   if(!state.activeRoom || !state.activeRoom.is_direct) return;
   const sub = document.getElementById('room-sub-label');
   const otherId = state.activeRoom.other_id;
+  if(otherId === state.user.id){
+    sub.textContent = 'kişisel notların';
+    return;
+  }
   if(otherId && state.onlineIds.has(otherId)){
     sub.textContent = 'çevrimiçi';
   } else {
@@ -1043,7 +1274,29 @@ function openSettings(){
   document.getElementById('settings-detail-view').classList.add('hidden');
   document.getElementById('settings-overlay').classList.remove('hidden');
 }
-function closeSettings(){ document.getElementById('settings-overlay').classList.add('hidden'); }
+function closeSettings(){
+  document.getElementById('settings-overlay').classList.add('hidden');
+  setActiveBottomTab('chats');
+}
+
+function setActiveBottomTab(tab){
+  ['chats','contacts','settings'].forEach(k => {
+    const el = document.getElementById('bn-' + k);
+    if(el) el.classList.toggle('active', k === tab);
+  });
+}
+
+function setBottomTab(tab){
+  setActiveBottomTab(tab);
+  if(tab === 'chats'){
+    document.getElementById('settings-overlay').classList.add('hidden');
+  } else if(tab === 'contacts'){
+    openSettings();
+    openSettingsDetail('contacts');
+  } else if(tab === 'settings'){
+    openSettings();
+  }
+}
 function backToSettingsList(){
   document.getElementById('settings-list-view').classList.remove('hidden');
   document.getElementById('settings-detail-view').classList.add('hidden');
@@ -1615,12 +1868,23 @@ function setNewChatMode(mode){
   clearError('nc-error');
 }
 
+async function handleOpenSelfChat(){
+  closeNewChatSheet();
+  const { data, error } = await sb.rpc('find_or_create_direct_room', { p_other_phone: state.user.identifier });
+  if(error) return;
+  const row = Array.isArray(data) ? data[0] : data;
+  await loadRooms();
+  const r = state.rooms.find(x => x.room_id === row.room_id) || {
+    room_id: row.room_id, room_name: row.other_name, is_direct:true, other_name: row.other_name, other_id: row.other_id
+  };
+  openRoom(r);
+}
+
 async function handleStartDirect(){
   clearError('nc-error');
   const phone = normalizeTrPhone(document.getElementById('nc-phone').value.trim());
   const btn = document.getElementById('nc-direct-submit');
   if(!phone){ showError('nc-error','Geçerli bir telefon numarası gir.'); return; }
-  if(phone === state.user.identifier){ showError('nc-error','Kendinle sohbet başlatamazsın.'); return; }
 
   btn.disabled = true; btn.textContent = 'Aranıyor...';
   try{
@@ -1695,6 +1959,10 @@ async function openRoom(room){
 
   document.getElementById('messages').innerHTML = '';
   document.getElementById('typing-indicator').classList.add('hidden');
+  state.searchOpen = false;
+  document.getElementById('msg-search-bar').classList.add('hidden');
+  cancelReply();
+  cancelEdit();
   await loadMessages();
   subscribeToRoom();
   await sb.rpc('mark_read', { p_room_id: room.room_id });
@@ -1722,12 +1990,28 @@ async function loadMessages(){
   if(!data || !data.length){
     box.innerHTML = `<div style="margin:auto; text-align:center; color:var(--muted); padding:30px;">
       <p style="font-size:13.5px;">Henüz mesaj yok. İlk mesajı sen gönder.</p></div>`;
-    return;
+  } else {
+    const paths = data.filter(m => m.attachment_url).map(m => m.attachment_url);
+    if(paths.length) await preloadSignedUrls(paths);
+    data.forEach(m => renderMessage(m));
+    box.scrollTop = box.scrollHeight;
   }
-  data.forEach(renderMessage);
-  box.scrollTop = box.scrollHeight;
   await sb.rpc('mark_delivered', { p_room_id: state.activeRoom.room_id });
   refreshMessageTicks();
+  await refreshReactions();
+}
+
+async function preloadSignedUrls(paths){
+  const unique = [...new Set(paths)];
+  const { data, error } = await sb.storage.from('chat-attachments').createSignedUrls(unique, 3600);
+  if(error || !data) return;
+  data.forEach(d => { if(d.signedUrl) state.signedUrls[d.path] = d.signedUrl; });
+}
+async function getSignedUrl(path){
+  if(state.signedUrls[path]) return state.signedUrls[path];
+  const { data } = await sb.storage.from('chat-attachments').createSignedUrl(path, 3600);
+  if(data && data.signedUrl) state.signedUrls[path] = data.signedUrl;
+  return state.signedUrls[path];
 }
 
 const TICK_SVG = {
@@ -1736,20 +2020,120 @@ const TICK_SVG = {
   read: '<svg class="icon tick tick-read" viewBox="0 0 24 24" style="width:16px;height:14px;"><path d="M18 6 7 17l-5-5M22 6 11 17l-2.5-2.5"/></svg>',
 };
 
+const REACTION_EMOJIS = ['👍','❤️','😂','😮','😢','🙏'];
+
+function attachmentHtml(m){
+  if(!m.attachment_url) return '';
+  if(m.attachment_type === 'image'){
+    return `<img src="" data-src-path="${m.attachment_url}" class="msg-image" alt="Gönderilen fotoğraf" loading="lazy">`;
+  }
+  if(m.attachment_type === 'video'){
+    return `<video data-src-path="${m.attachment_url}" class="msg-video" controls preload="metadata"></video>`;
+  }
+  if(m.attachment_type === 'audio'){
+    return `<audio data-src-path="${m.attachment_url}" class="msg-audio" controls></audio>`;
+  }
+  const sizeKb = m.attachment_size ? Math.round(m.attachment_size/1024) + ' KB' : '';
+  return `<a href="#" class="msg-file" data-src-path="${m.attachment_url}" onclick="return handleFileDownload(event,this)">
+    <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="M14 3v4a1 1 0 0 0 1 1h4M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2Z"/></svg>
+    <span><b>${escapeHtml(m.attachment_name||'Dosya')}</b><br>${sizeKb}</span>
+  </a>`;
+}
+
+function hydrateAttachments(scope){
+  scope.querySelectorAll('[data-src-path]').forEach(async el => {
+    const path = el.dataset.srcPath;
+    const url = await getSignedUrl(path);
+    if(!url) return;
+    if(el.tagName === 'A') el.dataset.href = url;
+    else el.src = url;
+  });
+}
+function handleFileDownload(ev, el){
+  ev.preventDefault();
+  if(el.dataset.href) window.open(el.dataset.href, '_blank');
+  return false;
+}
+
 function renderMessage(m){
   const box = document.getElementById('messages');
   const mine = m.sender_id === state.user.id;
-  const row = document.createElement('div');
+  let row = box.querySelector(`[data-message-id="${m.id}"]`);
+  if(!row){
+    row = document.createElement('div');
+    row.dataset.messageId = m.id || '';
+    box.appendChild(row);
+  }
   row.className = 'msg-row ' + (mine ? 'me' : 'them');
-  row.dataset.messageId = m.id || '';
   const time = new Date(m.created_at).toLocaleTimeString('tr-TR', {hour:'2-digit', minute:'2-digit'});
+
+  if(m.deleted_at){
+    row.innerHTML = `<div class="bubble bubble-deleted"><svg class="icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6"/></svg> Bu mesaj silindi</div>`;
+    return;
+  }
+
+  const replyBlock = m.reply_to_id ? `<div class="reply-quote" onclick="scrollToMessage('${m.reply_to_id}')">
+      <div class="rq-sender">${escapeHtml(m.reply_to_sender||'')}</div>
+      <div class="rq-text">${escapeHtml((m.reply_to_content||'').slice(0,80))}</div>
+    </div>` : '';
+
   row.innerHTML = `
     ${mine || state.activeRoom.is_direct ? '' : `<div class="msg-sender">${escapeHtml(m.sender)}</div>`}
-    <div class="bubble">${escapeHtml(m.content)}</div>
-    <div class="msg-time">${time}${mine ? `<span class="msg-tick" data-tick-for="${m.id||''}">${TICK_SVG.sent}</span>` : ''}</div>
+    <div class="bubble" onclick="openMessageActions('${m.id}')">
+      ${replyBlock}
+      ${attachmentHtml(m)}
+      ${m.content ? `<div class="bubble-text">${escapeHtml(m.content)}</div>` : ''}
+    </div>
+    <div class="reactions-row" id="reactions-${m.id}"></div>
+    <div class="msg-time">${m.edited_at ? '<span class="edited-tag">düzenlendi</span>' : ''}${time}${mine ? `<span class="msg-tick" data-tick-for="${m.id||''}">${TICK_SVG.sent}</span>` : ''}</div>
   `;
-  box.appendChild(row);
+  hydrateAttachments(row);
   box.scrollTop = box.scrollHeight;
+}
+
+function scrollToMessage(id){
+  const el = document.querySelector(`[data-message-id="${id}"]`);
+  if(el){ el.scrollIntoView({behavior:'smooth', block:'center'}); el.style.outline = '2px solid var(--cyan)'; setTimeout(()=>el.style.outline='', 900); }
+}
+
+// ---------------- IN-CHAT SEARCH ----------------
+function toggleMessageSearch(){
+  state.searchOpen = !state.searchOpen;
+  const bar = document.getElementById('msg-search-bar');
+  bar.classList.toggle('hidden', !state.searchOpen);
+  if(state.searchOpen){
+    document.getElementById('msg-search-input').value = '';
+    document.getElementById('msg-search-input').focus();
+  } else {
+    clearSearchHighlights();
+  }
+}
+function clearSearchHighlights(){
+  document.querySelectorAll('.bubble-text mark.search-hit').forEach(m => {
+    m.outerHTML = m.textContent;
+  });
+  document.querySelectorAll('.msg-row').forEach(r => r.style.display = '');
+}
+function handleMessageSearch(){
+  const q = document.getElementById('msg-search-input').value.trim().toLowerCase();
+  clearSearchHighlights();
+  if(!q) return;
+  let firstMatch = null;
+  document.querySelectorAll('.msg-row').forEach(row => {
+    const textEl = row.querySelector('.bubble-text');
+    const text = textEl ? textEl.textContent : '';
+    if(text.toLowerCase().includes(q)){
+      row.style.display = '';
+      if(textEl){
+        const re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig');
+        textEl.innerHTML = escapeHtml(text).replace(re, '<mark class="search-hit">$1</mark>');
+      }
+      if(!firstMatch) firstMatch = row;
+    } else {
+      row.style.display = 'none';
+    }
+  });
+  if(firstMatch) firstMatch.scrollIntoView({ behavior:'smooth', block:'center' });
 }
 
 async function refreshMessageTicks(){
@@ -1762,6 +2146,123 @@ async function refreshMessageTicks(){
   });
 }
 
+// ---------------- REACTIONS ----------------
+async function refreshReactions(){
+  if(!state.activeRoom) return;
+  const { data, error } = await sb.rpc('get_room_reactions', { p_room_id: state.activeRoom.room_id });
+  if(error) return;
+  const byMessage = {};
+  (data||[]).forEach(r => { (byMessage[r.message_id] = byMessage[r.message_id]||[]).push(r); });
+  document.querySelectorAll('.reactions-row').forEach(el => el.innerHTML = '');
+  Object.entries(byMessage).forEach(([msgId, reactions]) => {
+    const el = document.getElementById('reactions-' + msgId);
+    if(!el) return;
+    el.innerHTML = reactions.map(r => `<span class="reaction-pill ${r.reacted_by_me ? 'mine':''}" onclick="handleReact('${msgId}','${r.emoji}')">${r.emoji} ${r.count}</span>`).join('');
+  });
+}
+async function handleReact(messageId, emoji){
+  await sb.rpc('toggle_reaction', { p_message_id: messageId, p_emoji: emoji });
+  await refreshReactions();
+  closeMessageActions();
+}
+
+// ---------------- MESSAGE ACTIONS SHEET ----------------
+function openMessageActions(messageId){
+  const row = document.querySelector(`[data-message-id="${messageId}"]`);
+  if(!row || row.querySelector('.bubble-deleted')) return;
+  const mine = row.classList.contains('me');
+  state.actionMessageId = messageId;
+  document.getElementById('ma-reactions').innerHTML = REACTION_EMOJIS.map(e =>
+    `<button class="ma-emoji" onclick="handleReact('${messageId}','${e}')">${e}</button>`).join('');
+  document.getElementById('ma-edit-btn').classList.toggle('hidden', !mine);
+  document.getElementById('ma-delete-btn').classList.toggle('hidden', !mine);
+  document.getElementById('message-action-overlay').classList.remove('hidden');
+}
+function closeMessageActions(){ document.getElementById('message-action-overlay').classList.add('hidden'); }
+
+function handleReplyAction(){
+  const messageId = state.actionMessageId;
+  const row = document.querySelector(`[data-message-id="${messageId}"]`);
+  const textEl = row.querySelector('.bubble-text');
+  const senderEl = row.querySelector('.msg-sender');
+  state.replyingTo = {
+    id: messageId,
+    sender: row.classList.contains('me') ? state.user.display_name : (senderEl ? senderEl.textContent : (state.activeRoom.other_name || state.activeRoom.room_name)),
+    content: textEl ? textEl.textContent : '📎 Ek'
+  };
+  document.getElementById('reply-sender').textContent = state.replyingTo.sender;
+  document.getElementById('reply-text').textContent = state.replyingTo.content.slice(0,100);
+  document.getElementById('reply-preview-bar').classList.remove('hidden');
+  closeMessageActions();
+  document.getElementById('msg-input').focus();
+}
+function cancelReply(){
+  state.replyingTo = null;
+  document.getElementById('reply-preview-bar').classList.add('hidden');
+}
+
+function handleForwardAction(){
+  const messageId = state.actionMessageId;
+  closeMessageActions();
+  openForwardSheet(messageId);
+}
+function openForwardSheet(messageId){
+  state.forwardMessageId = messageId;
+  const box = document.getElementById('forward-room-list');
+  box.innerHTML = state.rooms.map(r => {
+    const label = r.is_direct ? (r.other_name || r.room_name) : r.room_name;
+    return `<label class="row-toggle" style="cursor:pointer;">
+      <div class="rt-text" style="display:flex; align-items:center; gap:10px;">
+        <div class="room-avatar" style="width:30px;height:30px;font-size:12px;">${initialOf(label)}</div>
+        <div class="rt-title">${escapeHtml(label)}</div>
+      </div>
+      <input type="checkbox" class="forward-target" value="${r.room_id}" style="width:18px;height:18px; accent-color:var(--cyan);">
+    </label>`;
+  }).join('');
+  document.getElementById('forward-overlay').classList.remove('hidden');
+}
+function closeForwardSheet(){ document.getElementById('forward-overlay').classList.add('hidden'); }
+async function handleConfirmForward(){
+  const row = document.querySelector(`[data-message-id="${state.forwardMessageId}"]`);
+  if(!row) return;
+  const textEl = row.querySelector('.bubble-text');
+  const content = textEl ? textEl.textContent : '';
+  const targets = Array.from(document.querySelectorAll('.forward-target:checked')).map(el => el.value);
+  for(const roomId of targets){
+    await sb.from('chat_messages').insert({
+      room_id: roomId, sender: state.user.display_name, sender_id: state.user.id, content
+    });
+  }
+  closeForwardSheet();
+  await loadRooms();
+}
+
+function handleEditAction(){
+  const messageId = state.actionMessageId;
+  const row = document.querySelector(`[data-message-id="${messageId}"]`);
+  const textEl = row.querySelector('.bubble-text');
+  state.editingMessageId = messageId;
+  const input = document.getElementById('msg-input');
+  input.value = textEl ? textEl.textContent : '';
+  input.focus();
+  document.getElementById('edit-indicator').classList.remove('hidden');
+  closeMessageActions();
+}
+function cancelEdit(){
+  state.editingMessageId = null;
+  document.getElementById('edit-indicator').classList.add('hidden');
+  document.getElementById('msg-input').value = '';
+}
+
+async function handleDeleteAction(){
+  const messageId = state.actionMessageId;
+  closeMessageActions();
+  if(!confirm('Bu mesajı herkes için silmek istediğine emin misin?')) return;
+  await sb.rpc('delete_message', { p_message_id: messageId });
+  const { data } = await sb.from('chat_messages').select('*').eq('id', messageId).single();
+  if(data) renderMessage(data);
+}
+
 function subscribeToRoom(){
   if(state.channel){ sb.removeChannel(state.channel); state.channel = null; }
   state.channel = sb.channel('room-' + state.activeRoom.room_id)
@@ -1769,13 +2270,20 @@ function subscribeToRoom(){
       event:'INSERT', schema:'public', table:'chat_messages', filter:'room_id=eq.'+state.activeRoom.room_id
     }, async payload => {
       if(payload.new.sender_id === state.user.id) return;
+      if(payload.new.attachment_url) await preloadSignedUrls([payload.new.attachment_url]);
       renderMessage(payload.new);
       await sb.rpc('mark_delivered', { p_room_id: state.activeRoom.room_id });
       await sb.rpc('mark_read', { p_room_id: state.activeRoom.room_id });
     })
     .on('postgres_changes', {
+      event:'UPDATE', schema:'public', table:'chat_messages', filter:'room_id=eq.'+state.activeRoom.room_id
+    }, payload => { renderMessage(payload.new); })
+    .on('postgres_changes', {
       event:'*', schema:'public', table:'message_reads', filter:'room_id=eq.'+state.activeRoom.room_id
     }, () => refreshMessageTicks())
+    .on('postgres_changes', {
+      event:'*', schema:'public', table:'message_reactions', filter:'room_id=eq.'+state.activeRoom.room_id
+    }, () => refreshReactions())
     .on('broadcast', { event: 'typing' }, ({ payload }) => {
       if(payload.user_id === state.user.id) return;
       const indicator = document.getElementById('typing-indicator');
@@ -1810,9 +2318,25 @@ async function sendMessage(){
   clearTimeout(state.typingTimeout);
   broadcastTyping(false);
 
-  const { data, error } = await sb.from('chat_messages').insert({
-    room_id: state.activeRoom.room_id, sender: state.user.display_name, sender_id: state.user.id, content
-  }).select().single();
+  if(state.editingMessageId){
+    const id = state.editingMessageId;
+    cancelEdit();
+    await sb.rpc('edit_message', { p_message_id: id, p_content: content });
+    const { data } = await sb.from('chat_messages').select('*').eq('id', id).single();
+    if(data) renderMessage(data);
+    btn.disabled = false;
+    return;
+  }
+
+  const payload = { room_id: state.activeRoom.room_id, sender: state.user.display_name, sender_id: state.user.id, content };
+  if(state.replyingTo){
+    payload.reply_to_id = state.replyingTo.id;
+    payload.reply_to_sender = state.replyingTo.sender;
+    payload.reply_to_content = state.replyingTo.content;
+    cancelReply();
+  }
+
+  const { data, error } = await sb.from('chat_messages').insert(payload).select().single();
 
   if(error){
     console.error(error);
@@ -1821,6 +2345,72 @@ async function sendMessage(){
   }
   btn.disabled = false;
   input.focus();
+}
+
+// ---------------- ATTACHMENTS ----------------
+function triggerAttachmentPicker(){ document.getElementById('attachment-input').click(); }
+
+async function handleAttachmentChange(ev){
+  const file = ev.target.files[0];
+  ev.target.value = '';
+  if(!file || !state.activeRoom) return;
+  if(file.size > 25 * 1024 * 1024){ alert('Dosya 25MB sınırını aşıyor.'); return; }
+
+  let type = 'file';
+  if(file.type.startsWith('image/')) type = 'image';
+  else if(file.type.startsWith('video/')) type = 'video';
+  else if(file.type.startsWith('audio/')) type = 'audio';
+
+  await uploadAndSendAttachment(file, type);
+}
+
+async function uploadAndSendAttachment(file, type){
+  const path = `${state.activeRoom.room_id}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9.\-_]/g,'_')}`;
+  const statusMsg = type === 'audio' ? 'Ses gönderiliyor...' : 'Yükleniyor...';
+  const input = document.getElementById('msg-input');
+  const prevPlaceholder = input.placeholder;
+  input.placeholder = statusMsg; input.disabled = true;
+  try{
+    const { error: upErr } = await sb.storage.from('chat-attachments').upload(path, file, { contentType: file.type });
+    if(upErr) throw upErr;
+    const { data, error } = await sb.from('chat_messages').insert({
+      room_id: state.activeRoom.room_id, sender: state.user.display_name, sender_id: state.user.id, content: '',
+      attachment_url: path, attachment_type: type, attachment_name: file.name, attachment_size: file.size
+    }).select().single();
+    if(error) throw error;
+    await preloadSignedUrls([path]);
+    renderMessage(data);
+  }catch(e){
+    alert('Gönderilemedi: ' + (e.message||'bilinmeyen hata'));
+  }finally{
+    input.placeholder = prevPlaceholder; input.disabled = false;
+  }
+}
+
+// ---------------- VOICE NOTES ----------------
+async function toggleVoiceRecording(){
+  if(state.mediaRecorder && state.mediaRecorder.state === 'recording'){
+    state.mediaRecorder.stop();
+    return;
+  }
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const chunks = [];
+    const recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = e => chunks.push(e.data);
+    recorder.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      document.getElementById('mic-btn').classList.remove('recording');
+      const blob = new Blob(chunks, { type:'audio/webm' });
+      const file = new File([blob], `ses-kaydi-${Date.now()}.webm`, { type:'audio/webm' });
+      await uploadAndSendAttachment(file, 'audio');
+    };
+    recorder.start();
+    state.mediaRecorder = recorder;
+    document.getElementById('mic-btn').classList.add('recording');
+  }catch(e){
+    alert('Mikrofon erişimi alınamadı.');
+  }
 }
 
 window.addEventListener('resize', () => {
