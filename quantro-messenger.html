@@ -1871,7 +1871,7 @@ function setNewChatMode(mode){
 async function handleOpenSelfChat(){
   closeNewChatSheet();
   const { data, error } = await sb.rpc('find_or_create_direct_room', { p_other_phone: state.user.identifier });
-  if(error) return;
+  if(error){ alert('Sohbet açılamadı: ' + (error.message || 'bilinmeyen hata')); return; }
   const row = Array.isArray(data) ? data[0] : data;
   await loadRooms();
   const r = state.rooms.find(x => x.room_id === row.room_id) || {
