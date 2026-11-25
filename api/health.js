@@ -15,6 +15,11 @@ export default function handler(req, res) {
     version: '6.0.0',
     architecture: 'Zero-Trust BFF (Zero DB credentials or SDK in frontend)',
     database_configured: db.configured,
+    env_diagnostics: {
+      has_supabase_url: db.hasUrl,
+      has_supabase_key: db.hasKey,
+      has_dedicated_session_secret: Boolean(process.env.QUANTRO_SESSION_SECRET),
+    },
     security: {
       zero_trust_auth: 'AES-256-GCM Encrypted HttpOnly + Secure + SameSite=Strict Cookie',
       csp_strict_script_self: true,

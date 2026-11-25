@@ -16,9 +16,15 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const rateBuckets = new Map();
 
 function deriveCookieKey() {
-  const master = process.env.QUANTRO_SESSION_SECRET || process.env.QUANTRO_OTP_SECRET;
+  const master =
+    process.env.QUANTRO_SESSION_SECRET ||
+    process.env.QUANTRO_OTP_SECRET ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_KEY;
   if (!master && process.env.VERCEL === '1') {
-    throw new Error('QUANTRO_SESSION_SECRET must be set in production environment');
+    throw new Error('Server encryption secret is not configured in Vercel Environment Variables');
   }
   const secret = master || 'quantro-v6-local-test-only-secret-do-not-use-in-prod';
   return Buffer.from(hkdfSync('sha256', Buffer.from(secret, 'utf8'), Buffer.from('qrsa-v6-cookie-salt'), Buffer.from('aes-256-gcm-session'), 32));
