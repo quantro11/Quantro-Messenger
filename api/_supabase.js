@@ -5,43 +5,82 @@
  * Every database call uses typed JSON RPC payloads or strictly URL-encoded query params.
  */
 
-export function getSupabaseConfig() {
-  const url = (
-    process.env.SUPABASE_URL ||
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    ''
-  ).trim().replace(/\/+$/, '');
-  const apiKey = (
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SECRET_KEY ||
-    process.env.SUPABASE_KEY ||
-    ''
-  ).trim();
+function isPlaceholderUrl(hostname) {
+  return /^(your[_-]|example|placeholder)/i.test(hostname)
+    || /(your[_-]project|project[_-](ref|id))/i.test(hostname);
+}
 
-  let urlValidHttps = false;
-  let urlIsPlaceholder = false;
-  if (url.startsWith('https://')) {
-    try {
-      const u = new URL(url);
-      urlValidHttps = u.protocol === 'https:' && u.hostname.includes('.');
-      urlIsPlaceholder = /^(your[_-]|example|placeholder)/i.test(u.hostname)
-        || /(your[_-]project|project[_-](ref|id))/i.test(u.hostname);
-    } catch { urlValidHttps = false; }
+function isPlaceholderKey(val) {
+  return /^(your[_-]|example|placeholder|changeme)/i.test(val);
+}
+
+function parseSupabaseUrl(raw) {
+  const url = String(raw || '').trim().replace(/\/+$/, '');
+  if (!url) return { url: '', valid: false, isPostgres: false, isPlaceholder: false };
+  if (url.startsWith('postgres')) return { url, valid: false, isPostgres: true, isPlaceholder: false };
+  if (!url.startsWith('https://')) return { url, valid: false, isPostgres: false, isPlaceholder: false };
+  try {
+    const u = new URL(url);
+    const isPlaceholder = isPlaceholderUrl(u.hostname);
+    const valid = u.protocol === 'https:' && u.hostname.includes('.') && !isPlaceholder;
+    return { url, valid, isPostgres: false, isPlaceholder };
+  } catch {
+    return { url, valid: false, isPostgres: false, isPlaceholder: false };
   }
+}
+
+export function getSupabaseConfig() {
+  // Collect standard and Vercel-Supabase Marketplace integration env vars (including custom prefixes).
+  const dynamicUrlKeys = Object.keys(process.env)
+    .filter((k) => /_SUPABASE_URL$/i.test(k) && !['SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL', 'VITE_SUPABASE_URL'].includes(k))
+    .sort();
+  const urlCandidates = [
+    process.env.SUPABASE_URL,
+    process.env.NEXT_PUBLIC_SUPABASE_URL,
+    process.env.VITE_SUPABASE_URL,
+    ...dynamicUrlKeys.map((k) => process.env[k]),
+  ].map(parseSupabaseUrl).filter((c) => c.url);
+
+  // Prefer the first real valid HTTPS URL so a stale manual placeholder never shadows a live Vercel integration URL.
+  const chosenUrl = urlCandidates.find((c) => c.valid) || urlCandidates[0] || {
+    url: '',
+    valid: false,
+    isPostgres: false,
+    isPlaceholder: false,
+  };
+
+  // Zero-Trust RLS Enforcement: ONLY use anon / publishable keys — NEVER elevate to service_role / sb_secret.
+  const dynamicKeyNames = Object.keys(process.env)
+    .filter((k) => /_SUPABASE_(ANON|PUBLISHABLE(_DEFAULT)?)_KEY$/i.test(k)
+      && ![
+        'SUPABASE_ANON_KEY',
+        'SUPABASE_PUBLISHABLE_KEY',
+        'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+        'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+        'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY',
+      ].includes(k))
+    .sort();
+  const keyCandidates = [
+    process.env.SUPABASE_ANON_KEY,
+    process.env.SUPABASE_PUBLISHABLE_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY,
+    ...dynamicKeyNames.map((k) => process.env[k]),
+  ]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v && !isPlaceholderKey(v));
+
+  const apiKey = keyCandidates[0] || '';
 
   return {
-    configured: Boolean(urlValidHttps && !urlIsPlaceholder && apiKey),
-    hasUrl: Boolean(url),
-    urlValidHttps,
-    urlIsPostgresUri: url.startsWith('postgres'),
-    urlIsPlaceholder,
+    configured: Boolean(chosenUrl.valid && apiKey),
+    hasUrl: Boolean(chosenUrl.url),
+    urlValidHttps: chosenUrl.valid || (chosenUrl.url.startsWith('https://') && !chosenUrl.isPostgres),
+    urlIsPostgresUri: chosenUrl.isPostgres,
+    urlIsPlaceholder: chosenUrl.isPlaceholder,
     hasKey: Boolean(apiKey),
-    url,
+    url: chosenUrl.url,
     apiKey,
   };
 }

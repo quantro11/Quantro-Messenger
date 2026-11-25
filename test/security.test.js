@@ -191,20 +191,42 @@ test('Supabase header builder handles new sb_publishable_ keys without invalid B
   assert.equal(legacyHeaders.Authorization, 'Bearer eyJhbGciOiJIUzI1NiJ9.anon.sig');
 });
 
-test('Supabase config rejects placeholder URLs and /api/health leaks zero hostname characters', () => {
-  const prevUrl = process.env.SUPABASE_URL;
-  const prevKey = process.env.SUPABASE_ANON_KEY;
+test('Supabase config rejects placeholder URLs, auto-picks Vercel integration env vars, never uses service_role, and /api/health leaks zero hostname characters', () => {
+  const saved = {
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
+    SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY,
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+  };
   try {
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    delete process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
     process.env.SUPABASE_URL = 'https://your_project_ref.supabase.co';
     process.env.SUPABASE_ANON_KEY = 'sb_publishable_demo_key_123';
     const placeholderCfg = getSupabaseConfig();
     assert.equal(placeholderCfg.urlIsPlaceholder, true);
     assert.equal(placeholderCfg.configured, false);
 
-    process.env.SUPABASE_URL = 'https://abcdefghij1234567890.supabase.co';
+    // Vercel-Supabase integration adds NEXT_PUBLIC_SUPABASE_URL while stale placeholder SUPABASE_URL remains:
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://abcdefghij1234567890.supabase.co';
+    const fallbackCfg = getSupabaseConfig();
+    assert.equal(fallbackCfg.configured, true);
+    assert.equal(fallbackCfg.urlIsPlaceholder, false);
+    assert.equal(fallbackCfg.url, 'https://abcdefghij1234567890.supabase.co');
+
+    // Zero-Trust RLS: service_role key alone MUST NOT configure BFF client
+    delete process.env.SUPABASE_ANON_KEY;
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'eyJhbGciOiJIUzI1NiJ9.service_role.sig';
+    assert.equal(getSupabaseConfig().configured, false);
+
+    // Vercel-Supabase integration NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY works cleanly
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_integration_key';
     const realCfg = getSupabaseConfig();
-    assert.equal(realCfg.urlIsPlaceholder, false);
     assert.equal(realCfg.configured, true);
+    assert.equal(realCfg.apiKey, 'sb_publishable_integration_key');
 
     const healthRes = createMockRes();
     healthHandler({ method: 'GET' }, healthRes);
@@ -213,7 +235,8 @@ test('Supabase config rejects placeholder URLs and /api/health leaks zero hostna
     assert.equal(healthRes.body.env_diagnostics.supabase_host_hint, undefined);
     assert.equal(healthRes.body.env_diagnostics.supabase_url_is_placeholder, false);
   } finally {
-    if (prevUrl === undefined) delete process.env.SUPABASE_URL; else process.env.SUPABASE_URL = prevUrl;
-    if (prevKey === undefined) delete process.env.SUPABASE_ANON_KEY; else process.env.SUPABASE_ANON_KEY = prevKey;
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
   }
 });
