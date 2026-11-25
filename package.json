@@ -1,8 +1,8 @@
 {
   "name": "quantro-messenger",
-  "version": "5.1.0",
+  "version": "6.0.0",
   "private": true,
-  "description": "Quantro Messenger v5.1 — Zero-Trust HttpOnly Auth, Parameterized RLS, Kuantum Entropi, Double Ratchet PFS, RSA-OAEP-4096, E2EE Medya ve WebRTC.",
+  "description": "Quantro Messenger v6.0 — Zero-Trust BFF (Sıfır tarayıcı anahtarı), Strict CSP script-src self, AES-256-GCM HttpOnly Auth, Parameterized RLS ve Kuantum RSA-4096 + PFS.",
   "type": "module",
   "scripts": {
     "dev": "npx serve -l 3000 .",

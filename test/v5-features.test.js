@@ -20,7 +20,7 @@ import {
   vaultSet,
 } from '../js/storage.js';
 import { CALL_STATES, WebRtcCallManager, createSignalPayload } from '../js/webrtc-call.js';
-import { clearPersistedSession, loadPersistedSession, savePersistedSession } from '../js/app.js';
+import { clearPersistedSession, loadPersistedSession } from '../js/app.js';
 import otpHandler, { createOtpChallenge, verifyOtpChallenge } from '../api/otp.js';
 import pushHandler from '../api/push.js';
 

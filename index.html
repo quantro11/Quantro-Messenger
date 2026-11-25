@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-  <title>Quantro Messenger — Quantum RSA v5</title>
-  <meta name="description" content="Quantro Messenger v5 — Kuantum entropi, Double Ratchet PFS, RSA-OAEP-4096, AES-256-GCM medya şifreleme ve WebRTC şifreli arama.">
+  <title>Quantro Messenger — Zero-Trust Quantum RSA</title>
+  <meta name="description" content="Quantro Messenger v6 — Sıfır Güven (Zero-Trust BFF), Kuantum Entropi, Double Ratchet PFS ve RSA-OAEP-4096 uçtan uca şifreli mesajlaşma.">
   <meta name="theme-color" content="#0a0e17">
   <meta name="color-scheme" content="dark light">
-  <meta property="og:title" content="Quantro Messenger — Quantum RSA v5">
-  <meta property="og:description" content="Kuantum entropi + Double Ratchet PFS + RSA-OAEP-4096 + WebRTC şifreli iletişim.">
+  <meta property="og:title" content="Quantro Messenger — Zero-Trust Quantum RSA">
+  <meta property="og:description" content="Sıfır Güven BFF + Kuantum Entropi + Double Ratchet PFS + RSA-OAEP-4096.">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="manifest" href="/manifest.webmanifest">
@@ -16,7 +16,6 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/styles.css">
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 </head>
 <body>
 
@@ -31,7 +30,7 @@
       <svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
     </div>
     <div class="brand-name display">Quantro Messenger</div>
-    <div class="brand-sub mono">v5 · Q-RSA-4096 + PFS</div>
+    <div class="brand-sub mono">v6 · Zero-Trust Q-RSA</div>
   </div>
   <main class="content">
     <div class="stage">
@@ -53,19 +52,19 @@
       </div>
 
       <div style="margin-bottom:12px;">
-        <span class="q-pill">⚛ QRNG · BB84 · Double Ratchet PFS · RSA-4096 · WebRTC</span>
+        <span class="q-pill">🛡 Zero-Trust BFF · HttpOnly AES-GCM · RSA-4096 · PFS</span>
       </div>
 
       <h1 class="title display" data-i18n="authTitle">Bağlan</h1>
-      <p class="subtitle" data-i18n="authSubtitle">Telefon numaranla giriş yap; her mesaj Kuantum Entropi + RSA-OAEP-4096 ile uçtan uca şifrelenir.</p>
+      <p class="subtitle" data-i18n="authSubtitle">Telefon numaranla giriş yap; tüm veritabanı sorguları sunucuda parametreli ve korumalı çalışır.</p>
 
       <label class="field-label" for="auth-name" data-i18n="fieldName">Görünen ad</label>
-      <input type="text" id="auth-name" placeholder="Nasıl görünmek istersin?" maxlength="32" oninput="updateStepper()" data-i18n-placeholder="namePlaceholder">
+      <input type="text" id="auth-name" placeholder="Nasıl görünmek istersin?" maxlength="32" data-i18n-placeholder="namePlaceholder">
 
       <label class="field-label" for="auth-id" data-i18n="fieldPhone">Telefon numarası</label>
       <div style="display:flex; gap:8px;">
-        <input type="tel" id="auth-id" placeholder="5xx xxx xx xx" inputmode="numeric" oninput="updateStepper()" style="flex:1;">
-        <button type="button" class="icon-btn" style="width:auto; padding:0 12px; font-size:12px; color:var(--cyan);" id="otp-req-btn" onclick="handleRequestOtp()">OTP Al</button>
+        <input type="tel" id="auth-id" placeholder="5xx xxx xx xx" inputmode="numeric" style="flex:1;">
+        <button type="button" class="icon-btn" style="width:auto; padding:0 12px; font-size:12px; color:var(--cyan);" id="otp-req-btn" data-action="request-otp">OTP Al</button>
       </div>
 
       <div id="otp-box" class="hidden" style="margin-top:10px;">
@@ -73,8 +72,8 @@
         <input type="text" id="auth-otp" placeholder="6 haneli doğrulama kodu" maxlength="6" inputmode="numeric">
       </div>
 
-      <button type="button" class="btn btn-primary" id="auth-submit" onclick="handleLogin()" data-i18n="continueBtn">Devam Et</button>
-      <button type="button" class="btn btn-secondary" id="demo-submit" onclick="handleStartDemoMode()" data-i18n="demoBtn">Kuantum RSA Demo Modunu Dene (Çevrimdışı)</button>
+      <button type="button" class="btn btn-primary" id="auth-submit" data-action="login" data-i18n="continueBtn">Devam Et</button>
+      <button type="button" class="btn btn-secondary" id="demo-submit" data-action="demo-login" data-i18n="demoBtn">Kuantum RSA Demo Modunu Dene (Çevrimdışı)</button>
       <div id="auth-error" class="hidden" role="alert"></div>
     </div>
   </main>
@@ -84,38 +83,38 @@
 <div id="screen-main" class="screen hidden">
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-header">
-      <div class="who-chip" role="button" tabindex="0" style="cursor:pointer;" onclick="openProfileSheet()" onkeydown="if(event.key==='Enter')openProfileSheet()" aria-label="Profili düzenle">
+      <div class="who-chip" role="button" tabindex="0" style="cursor:pointer;" data-action="open-profile" aria-label="Profili düzenle">
         <span class="who-avatar" id="me-initial"></span>
         <b id="home-user-name"></b>
       </div>
       <div class="sidebar-title" style="flex:none;"></div>
-      <button type="button" class="icon-btn" aria-label="Kuantum RSA Güvenlik Denetimi" onclick="openQuantumInspector()" title="Kuantum RSA Güvenlik Denetimi">
+      <button type="button" class="icon-btn" aria-label="Kuantum RSA Güvenlik Denetimi" data-action="open-inspector" title="Kuantum RSA Güvenlik Denetimi">
         <svg class="icon" viewBox="0 0 24 24" style="stroke:var(--cyan);"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
       </button>
-      <button type="button" class="icon-btn desktop-only" id="new-chat-btn" aria-label="Yeni sohbet" onclick="openNewChatSheet()">
+      <button type="button" class="icon-btn desktop-only" id="new-chat-btn" aria-label="Yeni sohbet" data-action="open-new-chat">
         <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </button>
-      <button type="button" class="icon-btn desktop-only" aria-label="Ayarlar" onclick="openSettings()">
+      <button type="button" class="icon-btn desktop-only" aria-label="Ayarlar" data-action="open-settings">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
     </div>
     <div class="list-filter-row" id="list-filter-row"></div>
     <div class="room-list" id="room-list"></div>
 
-    <button type="button" class="fab mobile-only" aria-label="Yeni sohbet" onclick="openNewChatSheet()">
+    <button type="button" class="fab mobile-only" aria-label="Yeni sohbet" data-action="open-new-chat">
       <svg class="icon" viewBox="0 0 24 24" style="width:22px;height:22px; stroke:#04211d;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
     </button>
 
     <nav class="bottom-nav mobile-only" aria-label="Ana gezinme">
-      <button type="button" class="bn-item active" id="bn-chats" onclick="setBottomTab('chats')">
+      <button type="button" class="bn-item active" id="bn-chats" data-action="bottom-tab" data-arg="chats">
         <svg class="icon" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5A8.5 8.5 0 1 1 21 11.5z"/></svg>
         <span>Sohbetler</span>
       </button>
-      <button type="button" class="bn-item" id="bn-contacts" onclick="setBottomTab('contacts')">
+      <button type="button" class="bn-item" id="bn-contacts" data-action="bottom-tab" data-arg="contacts">
         <svg class="icon" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
         <span>Rehber</span>
       </button>
-      <button type="button" class="bn-item" id="bn-settings" onclick="setBottomTab('settings')">
+      <button type="button" class="bn-item" id="bn-settings" data-action="bottom-tab" data-arg="settings">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         <span>Ayarlar</span>
       </button>
@@ -130,39 +129,37 @@
 
     <div id="chat-active" class="hidden" style="display:flex; flex-direction:column; height:100%;">
       <header class="room-header">
-        <button type="button" class="back" onclick="closeActiveRoom()" aria-label="Sohbet listesine dön">
+        <button type="button" class="back" data-action="close-room" aria-label="Sohbet listesine dön">
           <svg class="icon" viewBox="0 0 24 24" style="width:17px;height:17px;"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
         </button>
         <div class="room-meta">
           <div class="rname" id="room-name-label"></div>
           <div class="rsub mono" id="room-sub-label"></div>
         </div>
-        <button type="button" class="q-pill" id="room-quantum-pill" onclick="openQuantumInspector()">⚛ Q-RSA·PFS</button>
-        <button type="button" class="icon-btn" aria-label="Şifreli sesli arama" title="Şifreli Sesli Arama (WebRTC)" onclick="startVoiceCall()">
+        <button type="button" class="q-pill" id="room-quantum-pill" data-action="open-inspector">⚛ Q-RSA·PFS</button>
+        <button type="button" class="icon-btn" aria-label="Şifreli sesli arama" title="Şifreli Sesli Arama" data-action="call-audio">
           <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
         </button>
-        <button type="button" class="icon-btn" aria-label="Şifreli görüntülü arama" title="Şifreli Görüntülü Arama (WebRTC)" onclick="startVideoCall()">
+        <button type="button" class="icon-btn" aria-label="Şifreli görüntülü arama" title="Şifreli Görüntülü Arama" data-action="call-video">
           <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
         </button>
-        <button type="button" class="icon-btn" id="ttl-btn" aria-label="Süreli mesajlar" title="Süreli Mesajlar" onclick="cycleDisappearingTimer()">
+        <button type="button" class="icon-btn" id="ttl-btn" aria-label="Süreli mesajlar" title="Süreli Mesajlar" data-action="cycle-ttl">
           <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
         </button>
-        <button type="button" class="icon-btn" id="star-filter-btn" aria-label="Yıldızlı mesajları filtrele" title="Yıldızlı Mesajlar" onclick="toggleStarredFilter()">
+        <button type="button" class="icon-btn" id="star-filter-btn" aria-label="Yıldızlı mesajlar" title="Yıldızlı Mesajlar" data-action="toggle-star-filter">
           <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
         </button>
-        <div class="group-badge hidden" id="room-group-badge" role="button" tabindex="0" style="cursor:pointer;" onclick="openGroupSheet()" onkeydown="if(event.key==='Enter')openGroupSheet()" aria-label="Grup bilgisini aç">
-          grup
-        </div>
-        <button type="button" class="icon-btn" aria-label="Sohbette ara" onclick="toggleMessageSearch()">
+        <div class="group-badge hidden" id="room-group-badge" role="button" tabindex="0" style="cursor:pointer;" data-action="open-group" aria-label="Grup bilgisini aç">grup</div>
+        <button type="button" class="icon-btn" aria-label="Sohbette ara" data-action="toggle-search">
           <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
         </button>
       </header>
-      <div class="q-banner" id="room-quantum-banner" onclick="openQuantumInspector()">
-        🔒 <strong>Kuantum RSA-4096 + Double Ratchet PFS</strong> uçtan uca şifreleme aktif
+      <div class="q-banner" id="room-quantum-banner" data-action="open-inspector">
+        🔒 <strong>Zero-Trust BFF + Kuantum RSA-4096 + PFS</strong> aktif
       </div>
       <div id="msg-search-bar" class="hidden" style="display:flex; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line); background:var(--panel);">
-        <input type="text" id="msg-search-input" placeholder="Bu sohbette ara..." oninput="handleMessageSearch()" style="flex:1; padding:9px 12px;">
-        <button type="button" class="icon-btn" aria-label="Aramayı kapat" onclick="toggleMessageSearch()">
+        <input type="text" id="msg-search-input" placeholder="Bu sohbette ara..." style="flex:1; padding:9px 12px;">
+        <button type="button" class="icon-btn" aria-label="Aramayı kapat" data-action="toggle-search">
           <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
@@ -170,34 +167,28 @@
       <div id="typing-indicator" class="typing-indicator hidden" aria-live="polite"></div>
 
       <div id="reply-preview-bar" class="composer-context-bar hidden">
-        <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px; stroke:var(--cyan); flex-shrink:0;"><path d="M9 17H4v-5"/><path d="M4 12a9 9 0 1 1 3 6.7"/></svg>
         <div style="flex:1; min-width:0;">
           <div style="font-size:11.5px; color:var(--cyan); font-weight:600;" id="reply-sender"></div>
           <div style="font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" id="reply-text"></div>
         </div>
-        <button type="button" class="icon-btn" style="width:26px;height:26px;" aria-label="Yanıtlamayı iptal et" onclick="cancelReply()">
-          <svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
-        </button>
+        <button type="button" class="icon-btn" style="width:26px;height:26px;" aria-label="Yanıtlamayı iptal et" data-action="cancel-reply">✕</button>
       </div>
       <div id="edit-indicator" class="composer-context-bar hidden">
-        <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px; stroke:var(--cyan); flex-shrink:0;"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
         <div style="flex:1; font-size:12px; color:var(--muted);">Mesaj düzenleniyor (yeniden şifrelenir)</div>
-        <button type="button" class="icon-btn" style="width:26px;height:26px;" aria-label="Düzenlemeyi iptal et" onclick="cancelEdit()">
-          <svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
-        </button>
+        <button type="button" class="icon-btn" style="width:26px;height:26px;" aria-label="Düzenlemeyi iptal et" data-action="cancel-edit">✕</button>
       </div>
 
-      <form class="composer" onsubmit="event.preventDefault(); if(!state.user || state.user.enter_to_send !== false) sendMessage();">
-        <input type="file" id="attachment-input" class="visually-hidden" onchange="handleAttachmentChange(event)" accept="image/*,video/*,.pdf,.doc,.docx,.zip,.txt">
-        <button type="button" class="icon-btn" aria-label="Şifreli dosya ekle" title="E2EE Şifreli Dosya/Medya Ekle" onclick="triggerAttachmentPicker()">
+      <form class="composer" id="composer-form">
+        <input type="file" id="attachment-input" class="visually-hidden" accept="image/*,video/*,.pdf,.doc,.docx,.zip,.txt">
+        <button type="button" class="icon-btn" aria-label="Şifreli dosya ekle" title="E2EE Şifreli Dosya Ekle" data-action="pick-attachment">
           <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
         </button>
-        <button type="button" class="icon-btn" aria-label="Şifreli anket oluştur" title="Anket Oluştur" onclick="openPollSheet()">
+        <button type="button" class="icon-btn" aria-label="Şifreli anket oluştur" title="Anket Oluştur" data-action="open-poll">
           <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
         </button>
         <label for="msg-input" class="visually-hidden" data-i18n="composerPlaceholder">Mesaj yaz</label>
-        <input type="text" id="msg-input" placeholder="Kuantum RSA şifreli mesaj yaz..." maxlength="1000" oninput="handleTypingInput()" data-i18n-placeholder="composerPlaceholder">
-        <button type="button" class="icon-btn" id="mic-btn" aria-label="Sesli mesaj kaydet" onclick="toggleVoiceRecording()">
+        <input type="text" id="msg-input" placeholder="Kuantum RSA şifreli mesaj yaz..." maxlength="1000" data-i18n-placeholder="composerPlaceholder">
+        <button type="button" class="icon-btn" id="mic-btn" aria-label="Sesli mesaj kaydet" data-action="toggle-voice">
           <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg>
         </button>
         <button type="submit" class="send-btn" id="send-btn" aria-label="Gönder">
@@ -221,32 +212,24 @@
     <video id="call-local-video" class="call-local-video hidden" autoplay playsinline muted></video>
   </div>
   <div class="call-controls">
-    <button type="button" class="call-btn accept hidden" id="call-accept-btn" aria-label="Aramayı kabul et" onclick="acceptIncomingCall()">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-    </button>
-    <button type="button" class="call-btn" id="call-mute-btn" aria-label="Mikrofonu kapat/aç" onclick="toggleCallMute()">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg>
-    </button>
-    <button type="button" class="call-btn" id="call-cam-btn" aria-label="Kamerayı kapat/aç" onclick="toggleCallCamera()">
-      <svg class="icon" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
-    </button>
-    <button type="button" class="call-btn danger" aria-label="Aramayı sonlandır" onclick="hangupCall()">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91"/></svg>
-    </button>
+    <button type="button" class="call-btn accept hidden" id="call-accept-btn" aria-label="Aramayı kabul et" data-action="call-accept">✓</button>
+    <button type="button" class="call-btn" id="call-mute-btn" aria-label="Mikrofonu kapat/aç" data-action="call-mute">🎤</button>
+    <button type="button" class="call-btn" id="call-cam-btn" aria-label="Kamerayı kapat/aç" data-action="call-cam">📹</button>
+    <button type="button" class="call-btn danger" aria-label="Aramayı sonlandır" data-action="call-hangup">✕</button>
   </div>
 </div>
 
 <!-- ======================= MEDIA LIGHTBOX ======================= -->
-<div id="lightbox-overlay" class="lightbox-overlay hidden" onclick="if(event.target===this) closeLightbox()">
+<div id="lightbox-overlay" class="lightbox-overlay hidden" data-backdrop="lightbox-overlay">
   <img id="lightbox-img" src="" alt="Önizleme">
   <div class="lightbox-bar">
     <a id="lightbox-download" class="q-pill" download="quantro-media">İndir</a>
-    <button type="button" class="q-pill violet" onclick="closeLightbox()">Kapat</button>
+    <button type="button" class="q-pill violet" data-action="close-overlay" data-arg="lightbox-overlay">Kapat</button>
   </div>
 </div>
 
 <!-- ======================= POLL CREATOR SHEET ======================= -->
-<div id="poll-overlay" class="overlay hidden" onclick="if(event.target===this) closePollSheet()">
+<div id="poll-overlay" class="overlay hidden" data-backdrop="poll-overlay">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-title">Şifreli Anket Oluştur</div>
@@ -259,52 +242,52 @@
     <input type="text" id="poll-opt-2" placeholder="Seçenek 2" maxlength="80">
     <label class="field-label" for="poll-opt-3">Seçenek 3 (opsiyonel)</label>
     <input type="text" id="poll-opt-3" placeholder="Seçenek 3" maxlength="80">
-    <button type="button" class="btn btn-primary" onclick="handleCreatePoll()">Anketi Gönder</button>
-    <button type="button" class="link-btn" onclick="closePollSheet()">Vazgeç</button>
+    <button type="button" class="btn btn-primary" data-action="create-poll">Anketi Gönder</button>
+    <button type="button" class="link-btn" data-action="close-overlay" data-arg="poll-overlay">Vazgeç</button>
   </div>
 </div>
 
 <!-- ======================= QUANTUM SECURITY INSPECTOR ======================= -->
-<div id="quantum-inspector-overlay" class="overlay hidden" onclick="if(event.target===this) closeQuantumInspector()">
+<div id="quantum-inspector-overlay" class="overlay hidden" data-backdrop="quantum-inspector-overlay">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-title" data-i18n="securityInspector">Kuantum RSA Güvenlik Denetimi</div>
-    <div class="sheet-sub">QRSA1 v5 — ANU QRNG + BB84 + Double Ratchet PFS + RSA-OAEP-4096 + E2EE Medya</div>
+    <div class="sheet-sub">QRSA1 v6 — Zero-Trust BFF + ANU QRNG + BB84 + Double Ratchet PFS + RSA-4096</div>
     <div id="quantum-inspector-body"></div>
-    <button type="button" class="link-btn" onclick="closeQuantumInspector()" data-i18n="closeBtn">Kapat</button>
+    <button type="button" class="link-btn" data-action="close-overlay" data-arg="quantum-inspector-overlay" data-i18n="closeBtn">Kapat</button>
   </div>
 </div>
 
 <!-- ======================= NEW CHAT SHEET ======================= -->
-<div id="new-chat-overlay" class="overlay hidden" onclick="if(event.target===this) closeNewChatSheet()">
+<div id="new-chat-overlay" class="overlay hidden" data-backdrop="new-chat-overlay">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-title" data-i18n="newChatTitle">Yeni sohbet</div>
     <div class="sheet-sub" data-i18n="newChatSubtitle">Bir telefon numarasıyla şifreli sohbet başlat ya da grup kur.</div>
     <div class="seg" role="tablist" aria-label="Sohbet türü">
-      <button type="button" id="nc-tab-direct" class="active" role="tab" aria-selected="true" onclick="setNewChatMode('direct')" data-i18n="tabPerson">Kişi</button>
-      <button type="button" id="nc-tab-group" role="tab" aria-selected="false" onclick="setNewChatMode('group')" data-i18n="tabGroup">Grup</button>
+      <button type="button" id="nc-tab-direct" class="active" role="tab" aria-selected="true" data-action="nc-mode" data-arg="direct" data-i18n="tabPerson">Kişi</button>
+      <button type="button" id="nc-tab-group" role="tab" aria-selected="false" data-action="nc-mode" data-arg="group" data-i18n="tabGroup">Grup</button>
     </div>
     <div id="nc-pane-direct">
       <label class="field-label" for="nc-phone" data-i18n="fieldPhone">Telefon numarası</label>
       <input type="tel" id="nc-phone" placeholder="5xx xxx xx xx" inputmode="numeric">
-      <button type="button" class="btn btn-primary" id="nc-direct-submit" onclick="handleStartDirect()" data-i18n="startChatBtn">Sohbeti Başlat</button>
-      <button type="button" class="link-btn" onclick="handleOpenSelfChat()">Kendimle şifreli sohbet et (notlarım)</button>
+      <button type="button" class="btn btn-primary" id="nc-direct-submit" data-action="start-direct" data-i18n="startChatBtn">Sohbeti Başlat</button>
+      <button type="button" class="link-btn" data-action="start-self-chat">Kendimle şifreli sohbet et (notlarım)</button>
     </div>
     <div id="nc-pane-group" class="hidden">
       <label class="field-label" for="nc-group-name" data-i18n="groupNameLabel">Grup adı</label>
       <input type="text" id="nc-group-name" placeholder="Örn: Proje Ekibi" maxlength="40">
       <label class="field-label" for="nc-group-phones" data-i18n="phonesLabel">Telefon numaraları</label>
       <input type="text" id="nc-group-phones" placeholder="Virgülle ayır: 5xx..., 5yy...">
-      <button type="button" class="btn btn-primary" id="nc-group-submit" onclick="handleStartGroup()" data-i18n="createGroupBtn">Grubu Oluştur</button>
+      <button type="button" class="btn btn-primary" id="nc-group-submit" data-action="start-group" data-i18n="createGroupBtn">Grubu Oluştur</button>
     </div>
     <div id="nc-error" class="hidden" role="alert"></div>
-    <button type="button" class="link-btn" onclick="closeNewChatSheet()" data-i18n="cancelBtn">Vazgeç</button>
+    <button type="button" class="link-btn" data-action="close-overlay" data-arg="new-chat-overlay" data-i18n="cancelBtn">Vazgeç</button>
   </div>
 </div>
 
 <!-- ======================= PROFILE SHEET ======================= -->
-<div id="profile-overlay" class="overlay hidden" onclick="if(event.target===this) closeProfileSheet()">
+<div id="profile-overlay" class="overlay hidden" data-backdrop="profile-overlay">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-title" data-i18n="profileTitle">Profilim</div>
@@ -313,77 +296,73 @@
     <input type="text" id="profile-name" maxlength="32">
     <div class="field-label" style="margin-top:14px;" data-i18n="fieldPhone">Telefon numarası</div>
     <div class="who-chip" id="profile-phone" style="margin-top:0;"></div>
-    <button type="button" class="btn btn-primary" id="profile-save" onclick="handleSaveProfile()" data-i18n="saveBtn">Kaydet</button>
+    <button type="button" class="btn btn-primary" id="profile-save" data-action="save-profile" data-i18n="saveBtn">Kaydet</button>
     <div id="profile-error" class="hidden" role="alert"></div>
-    <button type="button" class="link-btn" onclick="closeProfileSheet()" data-i18n="closeBtn">Kapat</button>
+    <button type="button" class="link-btn" data-action="close-overlay" data-arg="profile-overlay" data-i18n="closeBtn">Kapat</button>
   </div>
 </div>
 
 <!-- ======================= GROUP MANAGEMENT SHEET ======================= -->
-<div id="group-overlay" class="overlay hidden" onclick="if(event.target===this) closeGroupSheet()">
+<div id="group-overlay" class="overlay hidden" data-backdrop="group-overlay">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-title" data-i18n="groupInfoTitle">Grup bilgisi</div>
     <label class="field-label" for="group-name-input" data-i18n="groupNameLabel">Grup adı</label>
     <div style="display:flex; gap:8px;">
       <input type="text" id="group-name-input" maxlength="40" style="flex:1;">
-      <button type="button" class="icon-btn" aria-label="Adı kaydet" onclick="handleRenameGroup()">
-        <svg class="icon" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
-      </button>
+      <button type="button" class="icon-btn" aria-label="Adı kaydet" data-action="rename-group">✓</button>
     </div>
     <div class="field-label" style="margin-top:16px;" data-i18n="membersLabel">Üyeler</div>
     <div id="group-members-list" style="max-height:220px; overflow-y:auto; margin-top:4px;"></div>
     <label class="field-label" for="group-add-phone" data-i18n="addMemberLabel">Üye ekle (telefon numarası)</label>
     <div style="display:flex; gap:8px;">
       <input type="tel" id="group-add-phone" placeholder="5xx xxx xx xx" inputmode="numeric" style="flex:1;">
-      <button type="button" class="icon-btn" aria-label="Üye ekle" onclick="handleAddMember()">
-        <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-      </button>
+      <button type="button" class="icon-btn" aria-label="Üye ekle" data-action="add-member">+</button>
     </div>
     <div id="group-error" class="hidden" role="alert"></div>
-    <button type="button" class="btn" style="background:rgba(240,113,107,0.12); color:var(--danger); margin-top:18px;" onclick="handleLeaveGroup()" data-i18n="leaveGroupBtn">Gruptan Ayrıl</button>
-    <button type="button" class="link-btn" onclick="closeGroupSheet()" data-i18n="closeBtn">Kapat</button>
+    <button type="button" class="btn" style="background:rgba(240,113,107,0.12); color:var(--danger); margin-top:18px;" data-action="leave-group" data-i18n="leaveGroupBtn">Gruptan Ayrıl</button>
+    <button type="button" class="link-btn" data-action="close-overlay" data-arg="group-overlay" data-i18n="closeBtn">Kapat</button>
   </div>
 </div>
 
 <!-- ======================= ROOM QUICK ACTIONS ======================= -->
-<div id="room-quick-actions-overlay" class="overlay hidden" onclick="if(event.target===this) closeRoomQuickActions()">
+<div id="room-quick-actions-overlay" class="overlay hidden" data-backdrop="room-quick-actions-overlay">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="ma-actions" style="border-top:none; padding-top:0;">
-      <button type="button" class="ma-action" onclick="handleQuickPin()"><span id="qa-pin-label">Sohbeti sabitle</span></button>
-      <button type="button" class="ma-action" onclick="handleQuickMute()"><span id="qa-mute-label">Sessize al</span></button>
-      <button type="button" class="ma-action" onclick="handleQuickArchive()"><span id="qa-archive-label">Arşivle</span></button>
+      <button type="button" class="ma-action" data-action="qa-pin"><span id="qa-pin-label">Sohbeti sabitle</span></button>
+      <button type="button" class="ma-action" data-action="qa-mute"><span id="qa-mute-label">Sessize al</span></button>
+      <button type="button" class="ma-action" data-action="qa-archive"><span id="qa-archive-label">Arşivle</span></button>
     </div>
-    <button type="button" class="link-btn" onclick="closeRoomQuickActions()">Vazgeç</button>
+    <button type="button" class="link-btn" data-action="close-overlay" data-arg="room-quick-actions-overlay">Vazgeç</button>
   </div>
 </div>
 
 <!-- ======================= MESSAGE ACTIONS SHEET ======================= -->
-<div id="message-action-overlay" class="overlay hidden" onclick="if(event.target===this) closeMessageActions()">
+<div id="message-action-overlay" class="overlay hidden" data-backdrop="message-action-overlay">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div id="ma-reactions" style="display:flex; justify-content:space-between; padding:4px 4px 18px;"></div>
     <div class="ma-actions">
-      <button type="button" class="ma-action" onclick="handleReplyAction()">Yanıtla</button>
-      <button type="button" class="ma-action" onclick="handleStarAction()">★ Yıldızla / Kaldır</button>
-      <button type="button" class="ma-action" onclick="handleForwardAction()">İlet</button>
-      <button type="button" class="ma-action" id="ma-edit-btn" onclick="handleEditAction()">Düzenle</button>
-      <button type="button" class="ma-action" id="ma-delete-btn" style="color:var(--danger);" onclick="handleDeleteAction()">Sil</button>
+      <button type="button" class="ma-action" data-action="msg-reply">Yanıtla</button>
+      <button type="button" class="ma-action" data-action="msg-star">★ Yıldızla / Kaldır</button>
+      <button type="button" class="ma-action" data-action="msg-forward">İlet</button>
+      <button type="button" class="ma-action" id="ma-edit-btn" data-action="msg-edit">Düzenle</button>
+      <button type="button" class="ma-action" id="ma-delete-btn" style="color:var(--danger);" data-action="msg-delete">Sil</button>
     </div>
-    <button type="button" class="link-btn" onclick="closeMessageActions()">Vazgeç</button>
+    <button type="button" class="link-btn" data-action="close-overlay" data-arg="message-action-overlay">Vazgeç</button>
   </div>
 </div>
 
 <!-- ======================= FORWARD SHEET ======================= -->
-<div id="forward-overlay" class="overlay hidden" onclick="if(event.target===this) closeForwardSheet()">
+<div id="forward-overlay" class="overlay hidden" data-backdrop="forward-overlay">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-title">Mesajı ilet</div>
     <div class="sheet-sub">Göndermek istediğin sohbetleri seç (Kuantum RSA ile yeniden şifrelenir).</div>
     <div id="forward-room-list" style="max-height:280px; overflow-y:auto;"></div>
-    <button type="button" class="btn btn-primary" onclick="handleConfirmForward()">Gönder</button>
-    <button type="button" class="link-btn" onclick="closeForwardSheet()">Vazgeç</button>
+    <button type="button" class="btn btn-primary" data-action="confirm-forward">Gönder</button>
+    <button type="button" class="link-btn" data-action="close-overlay" data-arg="forward-overlay">Vazgeç</button>
   </div>
 </div>
 
@@ -392,17 +371,13 @@
   <div id="settings-list-view" class="settings-page">
     <div class="settings-topbar">
       <div class="settings-title" data-i18n="settingsTitle">Ayarlar</div>
-      <button type="button" class="icon-btn" aria-label="Ayarları kapat" onclick="closeSettings()">
-        <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
+      <button type="button" class="icon-btn" aria-label="Ayarları kapat" data-action="close-settings">✕</button>
     </div>
     <div class="settings-menu" id="settings-menu"></div>
   </div>
   <div id="settings-detail-view" class="settings-page hidden">
     <div class="settings-topbar">
-      <button type="button" class="icon-btn" aria-label="Ayarlar listesine dön" onclick="backToSettingsList()">
-        <svg class="icon" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-      </button>
+      <button type="button" class="icon-btn" aria-label="Ayarlar listesine dön" data-action="settings-back">←</button>
       <div class="settings-title" id="settings-detail-title"></div>
     </div>
     <div class="settings-detail-content" id="settings-detail-content"></div>

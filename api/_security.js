@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 
 export const SESSION_COOKIE_NAME = 'qrsa_sess';
 export const SESSION_TTL_SEC = 30 * 24 * 60 * 60; // 30 days
@@ -9,11 +9,19 @@ const ALLOWED_ORIGINS = new Set([
   'http://127.0.0.1:3000',
 ]);
 
+const ALLOWED_EMOJIS = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // Sliding-window in-memory IP rate limiter
 const rateBuckets = new Map();
 
-export function getSessionSecret() {
-  return process.env.QUANTRO_SESSION_SECRET || process.env.QUANTRO_OTP_SECRET || 'quantro-v5-dev-hmac-secret-change-in-vercel-env';
+function deriveCookieKey() {
+  const master = process.env.QUANTRO_SESSION_SECRET || process.env.QUANTRO_OTP_SECRET;
+  if (!master && process.env.VERCEL === '1') {
+    throw new Error('QUANTRO_SESSION_SECRET must be set in production environment');
+  }
+  const secret = master || 'quantro-v6-local-test-only-secret-do-not-use-in-prod';
+  return Buffer.from(hkdfSync('sha256', Buffer.from(secret, 'utf8'), Buffer.from('qrsa-v6-cookie-salt'), Buffer.from('aes-256-gcm-session'), 32));
 }
 
 export function getClientIp(req) {
@@ -22,7 +30,7 @@ export function getClientIp(req) {
   return req.socket?.remoteAddress || 'unknown';
 }
 
-export function checkRateLimit(req, bucket = 'default', maxRequests = 30, windowMs = 60_000) {
+export function checkRateLimit(req, bucket = 'default', maxRequests = 60, windowMs = 60_000) {
   const key = `${bucket}:${getClientIp(req)}`;
   const now = Date.now();
   const list = (rateBuckets.get(key) || []).filter((ts) => now - ts < windowMs);
@@ -50,13 +58,13 @@ export function applySecurityHeaders(req, res) {
 
 export function isTrustedOrigin(req) {
   const origin = req.headers?.origin;
-  if (!origin) return true; // Same-origin or direct server/curl call without Origin header
+  if (!origin) return true;
   if (ALLOWED_ORIGINS.has(origin)) return true;
   if (origin.endsWith('.vercel.app') && origin.startsWith('https://quantro-messenger')) return true;
   return false;
 }
 
-// ---------------- Strict Parameter Validation ----------------
+// ---------------- Strict Parameter Validators (Zero-Trust) ----------------
 
 export function validatePhone(raw) {
   const clean = String(raw || '').trim();
@@ -67,12 +75,33 @@ export function validatePhone(raw) {
 export function validateDisplayName(raw) {
   const clean = String(raw || '').trim();
   if (clean.length < 2 || clean.length > 32) return null;
-  // Block control chars & HTML tag injection characters
   if (/[<>`\\\x00-\x1f\x7f]/.test(clean)) return null;
   return clean;
 }
 
-export function parseJsonBody(req, maxBytes = 16384) {
+export function validateUuid(raw) {
+  const clean = String(raw || '').trim();
+  return UUID_RE.test(clean) ? clean : null;
+}
+
+export function validateEmoji(raw) {
+  const clean = String(raw || '').trim();
+  return ALLOWED_EMOJIS.has(clean) ? clean : null;
+}
+
+export function validateSafeText(raw, maxLen = 65536) {
+  if (typeof raw !== 'string') return null;
+  if (raw.length === 0 || raw.length > maxLen) return null;
+  if (/\x00/.test(raw)) return null;
+  return raw;
+}
+
+export function validateHexColor(raw) {
+  const clean = String(raw || '').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(clean) ? clean : null;
+}
+
+export function parseJsonBody(req, maxBytes = 65536) {
   if (req.body && typeof req.body === 'object') return req.body;
   if (typeof req.body === 'string') {
     if (Buffer.byteLength(req.body, 'utf8') > maxBytes) {
@@ -83,41 +112,48 @@ export function parseJsonBody(req, maxBytes = 16384) {
   return {};
 }
 
-// ---------------- HttpOnly Signed Session Cookie ----------------
+// ---------------- AES-256-GCM Authenticated Encrypted Session Cookie ----------------
+// Both CONFIDENTIAL (opaque to client/attacker) and AUTHENTICATED (GCM tag).
 
 export function signSessionToken(payload, nowSec = Math.floor(Date.now() / 1000)) {
+  const key = deriveCookieKey();
+  const iv = randomBytes(12);
   const body = {
-    v: 1,
+    v: 2,
     uid: String(payload.uid || ''),
     phone: String(payload.phone),
     name: String(payload.name),
     otp: Boolean(payload.otp),
+    sbAccess: payload.sbAccess ? String(payload.sbAccess) : null,
+    sbRefresh: payload.sbRefresh ? String(payload.sbRefresh) : null,
     iat: nowSec,
     exp: nowSec + SESSION_TTL_SEC,
   };
-  const encoded = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
-  const sig = createHmac('sha256', getSessionSecret())
-    .update(`QRSA-SESS-V1.${encoded}`)
-    .digest('base64url');
-  return `${encoded}.${sig}`;
+  const aad = Buffer.from('QRSA-V6-HTTPONLY-SESSION', 'utf8');
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(aad);
+  const ct = Buffer.concat([cipher.update(JSON.stringify(body), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${ct.toString('base64url')}`;
 }
 
 export function verifySessionToken(token, nowSec = Math.floor(Date.now() / 1000)) {
-  if (typeof token !== 'string' || !token.includes('.')) return null;
+  if (typeof token !== 'string') return null;
   const parts = token.split('.');
-  if (parts.length !== 2) return null;
-  const [encoded, providedSig] = parts;
-  const expectedSig = createHmac('sha256', getSessionSecret())
-    .update(`QRSA-SESS-V1.${encoded}`)
-    .digest('base64url');
-
-  const a = Buffer.from(providedSig, 'utf8');
-  const b = Buffer.from(expectedSig, 'utf8');
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-
+  if (parts.length !== 3) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
-    if (!parsed || parsed.v !== 1 || !parsed.phone || !parsed.exp || nowSec > parsed.exp) {
+    const key = deriveCookieKey();
+    const iv = Buffer.from(parts[0], 'base64url');
+    const tag = Buffer.from(parts[1], 'base64url');
+    const ct = Buffer.from(parts[2], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(Buffer.from('QRSA-V6-HTTPONLY-SESSION', 'utf8'));
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(plain);
+    if (!parsed || parsed.v !== 2 || !parsed.phone || !parsed.exp || nowSec > parsed.exp) {
       return null;
     }
     return parsed;
@@ -137,6 +173,11 @@ export function parseCookies(cookieHeader) {
     out[k] = decodeURIComponent(v);
   }
   return out;
+}
+
+export function getSessionFromRequest(req) {
+  const cookies = parseCookies(req.headers?.cookie || '');
+  return verifySessionToken(cookies[SESSION_COOKIE_NAME]);
 }
 
 export function buildSetCookieHeader(token, isSecure = true) {

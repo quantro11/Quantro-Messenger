@@ -1,0 +1,177 @@
+/**
+ * Server-Side ONLY Supabase Gateway (Zero-Trust BFF)
+ * Reads credentials EXCLUSIVELY from Vercel/OS Environment Variables.
+ * Frontend NEVER sees SUPABASE_URL, SUPABASE_ANON_KEY, or Supabase JWTs.
+ * Every database call uses typed JSON RPC payloads or strictly URL-encoded query params.
+ */
+
+export function getSupabaseConfig() {
+  const url = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
+  const apiKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || '';
+  return {
+    configured: Boolean(url && apiKey),
+    url,
+    apiKey,
+  };
+}
+
+function baseHeaders(apiKey, accessToken = null) {
+  const h = {
+    apikey: apiKey,
+    Authorization: `Bearer ${accessToken || apiKey}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  return h;
+}
+
+export async function createAnonymousSupabaseSession(fetchImpl = globalThis.fetch) {
+  const cfg = getSupabaseConfig();
+  if (!cfg.configured) throw new Error('SUPABASE_NOT_CONFIGURED');
+
+  const resp = await fetchImpl(`${cfg.url}/auth/v1/signup`, {
+    method: 'POST',
+    headers: baseHeaders(cfg.apiKey),
+    body: JSON.stringify({}),
+  });
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok || !json.access_token) {
+    throw new Error(json.msg || json.error_description || 'Supabase anonymous auth failed');
+  }
+  return {
+    accessToken: json.access_token,
+    refreshToken: json.refresh_token || null,
+    authUserId: json.user?.id || null,
+  };
+}
+
+export async function refreshSupabaseSession(refreshToken, fetchImpl = globalThis.fetch) {
+  const cfg = getSupabaseConfig();
+  if (!cfg.configured || !refreshToken) return null;
+
+  const resp = await fetchImpl(`${cfg.url}/auth/v1/token?grant_type=refresh_token`, {
+    method: 'POST',
+    headers: baseHeaders(cfg.apiKey),
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok || !json.access_token) return null;
+  return {
+    accessToken: json.access_token,
+    refreshToken: json.refresh_token || refreshToken,
+  };
+}
+
+export async function signOutSupabaseSession(accessToken, fetchImpl = globalThis.fetch) {
+  const cfg = getSupabaseConfig();
+  if (!cfg.configured || !accessToken) return;
+  try {
+    await fetchImpl(`${cfg.url}/auth/v1/logout`, {
+      method: 'POST',
+      headers: baseHeaders(cfg.apiKey, accessToken),
+    });
+  } catch { /* best-effort revocation */ }
+}
+
+/**
+ * Executes a 100% parameterized PostgreSQL RPC function via Supabase PostgREST.
+ */
+export async function callSupabaseRpc(fnName, params = {}, accessToken = null, fetchImpl = globalThis.fetch) {
+  const cfg = getSupabaseConfig();
+  if (!cfg.configured) throw new Error('SUPABASE_NOT_CONFIGURED');
+  if (!/^[a-z0-9_]+$/i.test(fnName)) throw new Error('Invalid RPC identifier');
+
+  const resp = await fetchImpl(`${cfg.url}/rest/v1/rpc/${fnName}`, {
+    method: 'POST',
+    headers: baseHeaders(cfg.apiKey, accessToken),
+    body: JSON.stringify(params || {}),
+  });
+  const text = await resp.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+
+  if (!resp.ok) {
+    const msg = (data && (data.message || data.error || data.hint)) || `RPC ${fnName} failed (${resp.status})`;
+    const err = new Error(msg);
+    err.status = resp.status;
+    throw err;
+  }
+  return data;
+}
+
+/**
+ * Executes a strictly parameterized PostgREST table query (URLSearchParams encoding).
+ */
+export async function querySupabaseTable(table, { method = 'GET', query = {}, body = null, single = false } = {}, accessToken = null, fetchImpl = globalThis.fetch) {
+  const cfg = getSupabaseConfig();
+  if (!cfg.configured) throw new Error('SUPABASE_NOT_CONFIGURED');
+  if (!/^[a-z0-9_]+$/i.test(table)) throw new Error('Invalid table identifier');
+
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(query || {})) {
+    if (v !== undefined && v !== null) qs.set(k, String(v));
+  }
+  const url = `${cfg.url}/rest/v1/${table}${qs.toString() ? '?' + qs.toString() : ''}`;
+  const headers = baseHeaders(cfg.apiKey, accessToken);
+  if (method === 'POST' || method === 'PATCH') {
+    headers.Prefer = 'return=representation';
+  }
+  if (single) {
+    headers.Accept = 'application/vnd.pgrst.object+json';
+  }
+
+  const resp = await fetchImpl(url, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await resp.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+
+  if (!resp.ok) {
+    const msg = (data && (data.message || data.error)) || `Query ${table} failed (${resp.status})`;
+    const err = new Error(msg);
+    err.status = resp.status;
+    throw err;
+  }
+  return data;
+}
+
+export async function uploadEncryptedBlob(bucket, storagePath, bytes, accessToken, fetchImpl = globalThis.fetch) {
+  const cfg = getSupabaseConfig();
+  if (!cfg.configured) throw new Error('SUPABASE_NOT_CONFIGURED');
+  const encodedPath = storagePath.split('/').map(encodeURIComponent).join('/');
+  const resp = await fetchImpl(`${cfg.url}/storage/v1/object/${encodeURIComponent(bucket)}/${encodedPath}`, {
+    method: 'POST',
+    headers: {
+      apikey: cfg.apiKey,
+      Authorization: `Bearer ${accessToken || cfg.apiKey}`,
+      'Content-Type': 'application/octet-stream',
+      'x-upsert': 'false',
+    },
+    body: bytes,
+  });
+  if (!resp.ok) {
+    const errText = await resp.text();
+    throw new Error(`Storage upload failed (${resp.status}): ${errText}`);
+  }
+  return { path: storagePath };
+}
+
+export async function downloadEncryptedBlob(bucket, storagePath, accessToken, fetchImpl = globalThis.fetch) {
+  const cfg = getSupabaseConfig();
+  if (!cfg.configured) throw new Error('SUPABASE_NOT_CONFIGURED');
+  const encodedPath = storagePath.split('/').map(encodeURIComponent).join('/');
+  const resp = await fetchImpl(`${cfg.url}/storage/v1/object/authenticated/${encodeURIComponent(bucket)}/${encodedPath}`, {
+    method: 'GET',
+    headers: {
+      apikey: cfg.apiKey,
+      Authorization: `Bearer ${accessToken || cfg.apiKey}`,
+    },
+  });
+  if (!resp.ok) {
+    throw new Error(`Storage download failed (${resp.status})`);
+  }
+  return new Uint8Array(await resp.arrayBuffer());
+}

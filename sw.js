@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quantro-messenger-v5.1.0';
+const CACHE_NAME = 'quantro-messenger-v6.0.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -30,9 +30,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.pathname.startsWith('/api/') || url.hostname.includes('supabase.co')) {
-    return;
-  }
+  if (url.pathname.startsWith('/api/')) return;
   event.respondWith(
     fetch(request)
       .then((res) => {

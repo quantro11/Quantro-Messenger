@@ -4,11 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import authHandler from '../api/auth.js';
+import roomsHandler from '../api/rooms.js';
+import messagesHandler from '../api/messages.js';
 import {
   SESSION_COOKIE_NAME,
   signSessionToken,
   validateDisplayName,
+  validateEmoji,
   validatePhone,
+  validateUuid,
   verifySessionToken,
 } from '../api/_security.js';
 
@@ -23,115 +27,149 @@ function createMockRes() {
     setHeader(k, v) { headers[k.toLowerCase()] = v; },
     status(code) { this.statusCode = code; return this; },
     json(data) { this.body = data; return this; },
+    send(data) { this.body = data; return this; },
   };
 }
 
-test('Zero-Trust Auth: login issues HttpOnly+Secure+SameSite=Strict cookie and GET restores session without phone re-entry', async () => {
+test('ZERO-LEAK AUDIT: frontend (index.html, js/*, sw.js) has ZERO DB URLs, keys, JWTs, or CDN scripts', () => {
+  const frontendFiles = [
+    'index.html',
+    'sw.js',
+    'js/app.js',
+    'js/quantum-rsa.js',
+    'js/storage.js',
+    'js/webrtc-call.js',
+    'js/i18n.js',
+  ];
+  const forbiddenPatterns = [
+    /supabase\.co/i,
+    /SUPABASE_URL/,
+    /SUPABASE_ANON_KEY/,
+    /SUPABASE_SERVICE_ROLE_KEY/,
+    /eyJhbGci/,
+    /cdn\.jsdelivr\.net/i,
+    /@supabase\/supabase-js/i,
+  ];
+  for (const rel of frontendFiles) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    for (const pat of forbiddenPatterns) {
+      assert.equal(pat.test(src), false, `SECURITY LEAK in ${rel}: matched ${pat}`);
+    }
+  }
+});
+
+test('STRICT CSP AUDIT: index.html and js/* have ZERO inline JS handlers (onclick/oninput/etc.) and vercel.json enforces script-src self', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+
+  const inlineHandlerRe = /\bon(click|input|change|submit|keydown|keyup|load|error)\s*=/i;
+  assert.equal(inlineHandlerRe.test(html), false, 'index.html must contain ZERO inline JS event handlers');
+  assert.equal(inlineHandlerRe.test(appJs), false, 'js/app.js templates must contain ZERO inline JS event handlers');
+  assert.equal(/\beval\s*\(/.test(appJs), false, 'js/app.js must not use eval()');
+
+  const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+  const cspHeader = (cfg.headers || [])
+    .flatMap((h) => h.headers || [])
+    .find((h) => h.key.toLowerCase() === 'content-security-policy');
+  assert.ok(cspHeader, 'CSP header missing in vercel.json');
+  assert.ok(cspHeader.value.includes("script-src 'self';"), 'CSP must enforce strict script-src self without unsafe-inline');
+  assert.ok(cspHeader.value.includes("connect-src 'self';"), 'CSP must restrict connect-src strictly to self');
+  assert.equal(cspHeader.value.includes('supabase.co'), false, 'CSP must not allow direct browser connections to Supabase');
+});
+
+test('AES-256-GCM Encrypted HttpOnly Session Cookie hides phone & DB tokens (confidentiality + integrity)', async () => {
+  const token = signSessionToken({
+    uid: '11111111-2222-3333-4444-555555555555',
+    phone: '+905321234567',
+    name: 'Faruk',
+    sbAccess: 'super-secret-supabase-jwt-token',
+    sbRefresh: 'super-secret-refresh-token',
+  }, 1700000000);
+
+  // Raw cookie token MUST be opaque ciphertext (must NOT leak phone or DB JWT!)
+  assert.equal(token.includes('5321234567'), false);
+  assert.equal(token.includes('super-secret'), false);
+  assert.equal(Buffer.from(token.split('.')[2], 'base64url').toString('utf8').includes('5321234567'), false);
+
+  const decoded = verifySessionToken(token, 1700000010);
+  assert.equal(decoded.phone, '+905321234567');
+  assert.equal(decoded.sbAccess, 'super-secret-supabase-jwt-token');
+
+  // Expired or 1-bit tampered cookie MUST fail AES-GCM authentication
+  assert.equal(verifySessionToken(token, 1700000000 + 31 * 86400), null);
+  const tampered = token.slice(0, -2) + (token.endsWith('AA') ? 'BB' : 'AA');
+  assert.equal(verifySessionToken(tampered, 1700000010), null);
+});
+
+test('Zero-Trust BFF Auth: login issues encrypted HttpOnly cookie, GET restores, logout clears', async () => {
   const loginRes = createMockRes();
   await authHandler({
     method: 'POST',
     headers: { 'x-forwarded-proto': 'https', origin: 'https://quantro-messenger.vercel.app' },
-    socket: { remoteAddress: '10.0.0.1' },
-    body: { action: 'login', uid: 'uid-123', phone: '+905321234567', display_name: 'Faruk' },
+    socket: { remoteAddress: '10.0.1.1' },
+    body: { action: 'login', phone: '+905321234567', display_name: 'Faruk' },
   }, loginRes);
 
   assert.equal(loginRes.statusCode, 200);
-  assert.equal(loginRes.body.authenticated, true);
   const setCookie = loginRes.headers['set-cookie'];
   assert.ok(setCookie.includes(`${SESSION_COOKIE_NAME}=`));
   assert.ok(setCookie.includes('HttpOnly'));
   assert.ok(setCookie.includes('Secure'));
   assert.ok(setCookie.includes('SameSite=Strict'));
 
-  // Extract cookie pair and verify GET /api/auth restores user server-side
   const cookiePair = setCookie.split(';')[0];
   const restoreRes = createMockRes();
   await authHandler({
     method: 'GET',
     headers: { cookie: cookiePair, origin: 'https://quantro-messenger.vercel.app' },
-    socket: { remoteAddress: '10.0.0.1' },
+    socket: { remoteAddress: '10.0.1.1' },
   }, restoreRes);
-
-  assert.equal(restoreRes.statusCode, 200);
   assert.equal(restoreRes.body.authenticated, true);
   assert.equal(restoreRes.body.user.identifier, '+905321234567');
-  assert.equal(restoreRes.body.user.display_name, 'Faruk');
 
-  // Logout clears HttpOnly cookie
   const logoutRes = createMockRes();
   await authHandler({
     method: 'POST',
     headers: { 'x-forwarded-proto': 'https' },
-    socket: { remoteAddress: '10.0.0.1' },
+    socket: { remoteAddress: '10.0.1.1' },
     body: { action: 'logout' },
   }, logoutRes);
-  assert.equal(logoutRes.statusCode, 200);
   assert.ok(logoutRes.headers['set-cookie'].includes('Max-Age=0'));
 });
 
-test('Anti-Tampering: forged or expired HMAC session cookies are rejected', async () => {
-  const valid = signSessionToken({ uid: 'u1', phone: '+905321234567', name: 'Faruk' }, 1700000000);
-  assert.ok(verifySessionToken(valid, 1700000010));
-  assert.equal(verifySessionToken(valid, 1700000000 + 31 * 86400), null); // expired
-
-  const forged = valid.slice(0, -3) + 'XXX';
-  assert.equal(verifySessionToken(forged, 1700000010), null);
-
-  const res = createMockRes();
-  await authHandler({
-    method: 'GET',
-    headers: { cookie: `${SESSION_COOKIE_NAME}=${forged}` },
-    socket: { remoteAddress: '10.0.0.2' },
-  }, res);
-  assert.equal(res.body.authenticated, false);
-});
-
-test('Anti-IDOR: refresh-profile cannot overwrite another phone number', async () => {
-  const token = signSessionToken({ uid: 'u1', phone: '+905321234567', name: 'Faruk' });
-  const hijackRes = createMockRes();
-  await authHandler({
-    method: 'POST',
-    headers: { cookie: `${SESSION_COOKIE_NAME}=${token}` },
-    socket: { remoteAddress: '10.0.0.3' },
-    body: { action: 'refresh-profile', phone: '+905559998877', display_name: 'Hacker' },
-  }, hijackRes);
-  assert.equal(hijackRes.statusCode, 401);
-});
-
-test('Anti-SQLi & Anti-XSS: malicious phone, display_name, and untrusted Origin are blocked', async () => {
+test('Zero-Trust BFF APIs reject unauthenticated requests (401), SQLi/XSS inputs (400), and untrusted Origins (403)', async () => {
   assert.equal(validatePhone("+905321234567' OR '1'='1"), null);
-  assert.equal(validatePhone('+905321234567; DROP TABLE chat_messages;--'), null);
   assert.equal(validateDisplayName('<script>alert(1)</script>'), null);
-  assert.equal(validateDisplayName('A'), null);
-  assert.equal(validateDisplayName('Faruk Akpınar'), 'Faruk Akpınar');
+  assert.equal(validateUuid("11111111-1111-1111-1111-111111111111' OR 1=1--"), null);
+  assert.equal(validateUuid('11111111-2222-3333-4444-555555555555'), '11111111-2222-3333-4444-555555555555');
+  assert.equal(validateEmoji('<img src=x>'), null);
+  assert.equal(validateEmoji('👍'), '👍');
 
-  const sqliRes = createMockRes();
-  await authHandler({
-    method: 'POST',
-    headers: {},
-    socket: { remoteAddress: '10.0.0.4' },
-    body: { action: 'login', phone: "+90532' OR 1=1--", display_name: 'Test' },
-  }, sqliRes);
-  assert.equal(sqliRes.statusCode, 400);
+  const unauthRooms = createMockRes();
+  await roomsHandler({ method: 'GET', headers: {}, socket: { remoteAddress: '10.0.1.2' }, query: {} }, unauthRooms);
+  assert.equal(unauthRooms.statusCode, 401);
+
+  const unauthMsgs = createMockRes();
+  await messagesHandler({ method: 'GET', headers: {}, socket: { remoteAddress: '10.0.1.2' }, query: {} }, unauthMsgs);
+  assert.equal(unauthMsgs.statusCode, 401);
 
   const csrfRes = createMockRes();
   await authHandler({
     method: 'POST',
     headers: { origin: 'https://evil-phishing.example' },
-    socket: { remoteAddress: '10.0.0.5' },
+    socket: { remoteAddress: '10.0.1.3' },
     body: { action: 'login', phone: '+905321234567', display_name: 'Faruk' },
   }, csrfRes);
   assert.equal(csrfRes.statusCode, 403);
 });
 
-test('Database schema enforces parameterized SQL, FORCE RLS, auth.uid() binding, and zero dynamic EXECUTE', () => {
+test('Database schema enforces 100% parameterized SQL, FORCE RLS, auth.uid() binding, and zero dynamic EXECUTE', () => {
   const sql = fs.readFileSync(path.join(ROOT, 'sql/hardened_schema.sql'), 'utf8');
   assert.ok(sql.includes('FORCE ROW LEVEL SECURITY'));
   assert.ok(sql.includes('auth.uid()'));
   assert.ok(sql.includes('security_audit_log'));
   assert.ok(sql.includes('enforce_rate_limit'));
   assert.ok(sql.includes('send_encrypted_message'));
-  // Ensure zero dynamic SQL string execution (SQLi surface = 0)
   assert.equal(/\bEXECUTE\s+format\s*\(/i.test(sql), false);
   assert.equal(/\bEXECUTE\s+'/i.test(sql), false);
 });

@@ -2,6 +2,15 @@
 
 Tüm önemli değişiklikler [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) ve [SemVer](https://semver.org/) standartlarına göre kaydedilir.
 
+## [6.0.0] — 2026-11-25 (Ultra-Hardened Zero-Trust BFF Architecture)
+
+### Security & Breaking Architecture Upgrade
+- **Sıfır Tarayıcı Anahtarı / Sıfır Veritabanı Kodu (Zero-Trust BFF):** `index.html`, `js/*` ve `sw.js` içindeki tüm `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `@supabase/supabase-js` CDN scriptleri ve doğrudan veritabanı çağrıları **tamamen kaldırıldı**.
+- **Sunucu Taraflı Supabase BFF Katmanı (`api/_supabase.js`, `api/auth.js`, `api/rooms.js`, `api/messages.js`, `api/attachments.js`):** Veritabanı erişimi yalnızca Vercel sunucu ortam değişkenleri (`SUPABASE_URL`, `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY`) üzerinden ve %100 parametreli RPC/sorgularla yapılır.
+- **AES-256-GCM Şifreli `HttpOnly` Oturum Çerezi (`api/_security.js`):** İçerideki Supabase erişim/yenileme token'ları dahil tüm oturum verisi sunucuda HKDF-SHA-256 + AES-256-GCM ile şifrelenip `HttpOnly; Secure; SameSite=Strict` çerezinde tutulur; tarayıcı JS bu veriyi asla okuyamaz.
+- **Sıkı CSP (`script-src 'self'; connect-src 'self'`):** Tüm inline `onclick`/`oninput`/`onsubmit` JS işleyicileri kaldırıldı (`data-action` delegasyonu); `'unsafe-inline'` `script-src` içinden tamamen silindi.
+- **Otomatik Sızma & Sızıntı Denetim Testleri:** 34/34 geçen test (`ZERO-LEAK AUDIT` ve `STRICT CSP AUDIT` dahil).
+
 ## [5.0.0] — 2026-11-25 (Full-Stack Quantum E2EE Suite)
 
 ### Added
