@@ -1,12 +1,12 @@
 {
   "name": "quantro-messenger",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "private": true,
-  "description": "Quantro Messenger — Kuantum entropi + RSA-OAEP-4096 + AES-256-GCM uçtan uca şifreli gerçek zamanlı mesajlaşma platformu.",
+  "description": "Quantro Messenger v5 — Kuantum entropi, Double Ratchet PFS, RSA-OAEP-4096, E2EE medya, WebRTC şifreli arama ve çevrimdışı kuyruk.",
   "type": "module",
   "scripts": {
     "dev": "npx serve -l 3000 .",
-    "test": "node --test test/quantum-rsa.test.js test/api.test.js test/app-integrity.test.js",
+    "test": "node --test test/quantum-rsa.test.js test/api.test.js test/app-integrity.test.js test/v5-features.test.js",
     "test:crypto": "node --test test/quantum-rsa.test.js",
     "test:api": "node --test test/api.test.js",
     "test:integrity": "node --test test/app-integrity.test.js",

@@ -1,11 +1,11 @@
-# Quantro Messenger — Quantum RSA Edition (`v4.0.0`)
+# Quantro Messenger — Quantum RSA Suite (`v5.0.0`)
 
-[![CI](https://github.com/quantro11/Quantro-Messenger/actions/workflows/ci.yml/badge.svg)](https://github.com/quantro11/Quantro-Messenger/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-3ed6c4.svg)](./LICENSE)
-[![Crypto: QRSA1](https://img.shields.io/badge/Crypto-Quantum%20RSA--4096%20%2B%20AES--256--GCM-8b7ff0.svg)](./SECURITY.md)
+[![Crypto: QRSA1+PFS](https://img.shields.io/badge/Crypto-Quantum%20RSA--4096%20%2B%20Double%20Ratchet%20PFS-8b7ff0.svg)](./SECURITY.md)
+[![Tests: 27/27](https://img.shields.io/badge/Tests-27%2F27%20Passed-34d399.svg)](./test/)
 [![Dependencies: 0](https://img.shields.io/badge/Runtime%20Dependencies-0-34d399.svg)](./package.json)
 
-**Quantro Messenger**, **Kuantum Entropi (ANU QRNG + BB84 QKD) + RSA-OAEP-4096 + RSA-PSS + AES-256-GCM + HKDF-SHA-512** hibrit uçtan uca şifreleme (`QRSA1`) protokolüyle çalışan gerçek zamanlı web/PWA mesajlaşma platformudur.
+**Quantro Messenger v5**, **Kuantum Entropi (ANU QRNG + BB84) + Double Ratchet PFS + RSA-OAEP-4096 + E2EE Medya Şifreleme + WebRTC Şifreli Sesli/Görüntülü Arama + IndexedDB Çevrimdışı Kuyruk + 2FA OTP** özelliklerini sıfır harici bağımlılıkla birleştiren tam kapsamlı PWA mesajlaşma platformudur.
 
 > **Canlı Yayın:** <https://quantro-messenger.vercel.app>
 

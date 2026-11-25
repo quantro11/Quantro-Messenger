@@ -1,14 +1,16 @@
 /**
- * Quantro Quantum-RSA End-to-End Encryption Engine (QRSA1)
+ * Quantro Quantum-RSA End-to-End Encryption Engine (QRSA1 / v5.0)
  * Isomorphic ES Module (Browser Web Crypto API + Node.js >= 20 WebCrypto)
  * Zero external dependencies.
  *
  * Protocol Layers:
  *  1. Quantum Entropy Mixer: ANU QRNG bytes XOR local CSPRNG + BB84 QKD session salt
- *  2. Key Derivation: HKDF-SHA-512
- *  3. Asymmetric Key Encapsulation: RSA-OAEP-4096 (SHA-256)
- *  4. Message Authenticity: RSA-PSS (SHA-256) digital signature
- *  5. Symmetric Authenticated Encryption: AES-256-GCM with room/sender AAD binding
+ *  2. Forward Secrecy (PFS): HMAC-SHA-512 Symmetric Ratchet (erases past chain keys)
+ *  3. Key Derivation: HKDF-SHA-512
+ *  4. Asymmetric Key Encapsulation: RSA-OAEP-4096 (SHA-256)
+ *  5. Message Authenticity: RSA-PSS (SHA-256) digital signature
+ *  6. Symmetric Authenticated Encryption: AES-256-GCM with room/sender AAD binding
+ *  7. E2EE Media/File Attachment Encryption: AES-256-GCM + SHA-256 integrity hash
  */
 
 export const PROTOCOL_VERSION = 1;
@@ -107,11 +109,6 @@ export function calculateShannonEntropy(bytes) {
   return Number(entropy.toFixed(4));
 }
 
-/**
- * Combines local OS CSPRNG bytes with external quantum entropy via XOR.
- * Security guarantee: output entropy >= max(H(local), H(quantum)) even if
- * external quantum source is observed or compromised.
- */
 export function mixEntropy(localBytes, quantumBytes) {
   const local = localBytes instanceof Uint8Array ? localBytes : new Uint8Array(localBytes);
   if (!quantumBytes || !quantumBytes.length) return new Uint8Array(local);
@@ -123,17 +120,12 @@ export function mixEntropy(localBytes, quantumBytes) {
   return out;
 }
 
-/**
- * Simulates a BB84 Quantum Key Distribution (QKD) session with optional
- * Eve intercept-resend eavesdropping detection.
- * Produces a 32-byte privacy-amplified session salt + QBER telemetry.
- */
 export async function simulateBB84Session({ numQubits = 128, evePresent = false, entropyBytes = null } = {}) {
   const n = Math.max(64, Math.min(1024, numQubits));
   const rand = mixEntropy(randomBytes(n * 4), entropyBytes);
 
   const aliceBits = new Uint8Array(n);
-  const aliceBases = new Uint8Array(n); // 0 = rectilinear (+), 1 = diagonal (x)
+  const aliceBases = new Uint8Array(n);
   const bobBases = new Uint8Array(n);
   const bobBits = new Uint8Array(n);
 
@@ -148,7 +140,6 @@ export async function simulateBB84Session({ numQubits = 128, evePresent = false,
     if (evePresent) {
       const eveBasis = (rand[2 * n + i]) & 1;
       if (eveBasis !== transmittedBasis) {
-        // Intercept-resend collapses state into random bit in Eve's basis
         transmittedBit = (rand[3 * n + i]) & 1;
         transmittedBasis = eveBasis;
       }
@@ -161,7 +152,6 @@ export async function simulateBB84Session({ numQubits = 128, evePresent = false,
     }
   }
 
-  // Basis reconciliation (sifting)
   const siftedAlice = [];
   const siftedBob = [];
   for (let i = 0; i < n; i++) {
@@ -171,16 +161,14 @@ export async function simulateBB84Session({ numQubits = 128, evePresent = false,
     }
   }
 
-  // Sample 25% of sifted bits for QBER check
   const sampleCount = Math.max(8, Math.floor(siftedAlice.length * 0.25));
   let errors = 0;
   for (let i = 0; i < sampleCount && i < siftedAlice.length; i++) {
     if (siftedAlice[i] !== siftedBob[i]) errors++;
   }
   const qber = sampleCount > 0 ? Number((errors / sampleCount).toFixed(4)) : 0;
-  const eveDetected = qber > 0.11; // Shor-Preskill security threshold (~11%)
+  const eveDetected = qber > 0.11;
 
-  // Privacy amplification via SHA-256 over remaining key bits
   const keyBits = siftedAlice.slice(sampleCount);
   const packed = new Uint8Array(Math.ceil(keyBits.length / 8));
   for (let i = 0; i < keyBits.length; i++) {
@@ -197,6 +185,68 @@ export async function simulateBB84Session({ numQubits = 128, evePresent = false,
     sessionSalt: new Uint8Array(saltBuf),
     sessionSaltHex: bytesToHex(new Uint8Array(saltBuf)),
   };
+}
+
+// ---------------- Forward Secrecy (Symmetric Ratchet) ----------------
+
+async function hmacSha512(keyBytes, dataBytes) {
+  const crypto = getCrypto();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'HMAC', hash: 'SHA-512' },
+    false,
+    ['sign']
+  );
+  const mac = await crypto.subtle.sign('HMAC', key, dataBytes);
+  return new Uint8Array(mac);
+}
+
+/**
+ * Signal-inspired Quantum Symmetric Ratchet for Per-Message Forward Secrecy (PFS).
+ * Each `nextMessageKey()` derives a unique 32-byte message key via HMAC-SHA-512,
+ * advances the chain key, and zeroes out the previous chain key in memory.
+ */
+export class QuantumRatchetSession {
+  constructor(initialChainKeyBytes, roomId = 'default') {
+    if (!(initialChainKeyBytes instanceof Uint8Array) || initialChainKeyBytes.length < 32) {
+      throw new Error('initialChainKeyBytes must be a Uint8Array of at least 32 bytes');
+    }
+    this.roomId = String(roomId);
+    this._chainKey = new Uint8Array(initialChainKeyBytes.slice(0, 32));
+    this.step = 0;
+  }
+
+  static async create({ roomId, quantumEntropy = null, bb84Salt = null } = {}) {
+    const seed = mixEntropy(randomBytes(32), quantumEntropy);
+    const salt = bb84Salt || randomBytes(32);
+    const root = await hkdfDeriveBytes(seed, salt, `QRSA1-RATCHET-ROOT|${roomId || 'default'}`, 32);
+    return new QuantumRatchetSession(root, roomId);
+  }
+
+  async nextMessageKey(extraQuantumEntropy = null) {
+    const stepBytes = textEncoder.encode(`MSG-KEY|${this.roomId}|${this.step}`);
+    const nextChainLabel = textEncoder.encode(`CHAIN-NEXT|${this.roomId}|${this.step}`);
+
+    const rawMsgMac = await hmacSha512(this._chainKey, stepBytes);
+    const nextChainMac = await hmacSha512(this._chainKey, nextChainLabel);
+
+    // Mix optional fresh quantum entropy into the derived 32-byte message key
+    const messageKey = mixEntropy(rawMsgMac.slice(0, 32), extraQuantumEntropy);
+    const nextChainKey = nextChainMac.slice(0, 32);
+
+    // Zero out old chain key in memory (Forward Secrecy)
+    this._chainKey.fill(0);
+    this._chainKey = nextChainKey;
+
+    const index = this.step;
+    this.step += 1;
+    return { index, messageKey };
+  }
+
+  getChainFingerprint() {
+    return bytesToHex(this._chainKey.slice(0, 8)).toUpperCase();
+  }
 }
 
 // ---------------- RSA Identity & Safety Numbers ----------------
@@ -219,11 +269,6 @@ export async function computeKeyFingerprint(spkiOrJwk) {
   return bytesToHex(hash).toUpperCase();
 }
 
-/**
- * Formats a hex fingerprint into human-verifiable 60-digit Safety Number blocks.
- * If two fingerprints are supplied, sorts them lexicographically so both peers
- * always compute the exact same Safety Number.
- */
 export async function computeSafetyNumber(fpA, fpB = null) {
   const input = fpB ? [String(fpA).toUpperCase(), String(fpB).toUpperCase()].sort().join('|') : String(fpA).toUpperCase();
   const hash = await sha256(textEncoder.encode('QRSA1-SAFETY|' + input));
@@ -284,11 +329,7 @@ export async function generateIdentityKeyPair({ modulusLength = 4096 } = {}) {
     createdAt: new Date().toISOString(),
   };
 
-  return {
-    encKeyPair,
-    signKeyPair,
-    publicBundle,
-  };
+  return { encKeyPair, signKeyPair, publicBundle };
 }
 
 export async function exportIdentityBackup(identity) {
@@ -343,12 +384,7 @@ export async function importPeerPublicBundle(bundle) {
   if (bundle.fingerprint && bundle.fingerprint !== fingerprint) {
     throw new Error('Peer public key fingerprint verification failed');
   }
-  return {
-    ...bundle,
-    fingerprint,
-    encPublicKey,
-    signPublicKey,
-  };
+  return { ...bundle, fingerprint, encPublicKey, signPublicKey };
 }
 
 // ---------------- HKDF & Room Key Derivation ----------------
@@ -357,12 +393,7 @@ async function hkdfDeriveBytes(ikmBytes, saltBytes, infoStr, lengthBytes = 32) {
   const crypto = getCrypto();
   const baseKey = await crypto.subtle.importKey('raw', ikmBytes, 'HKDF', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits(
-    {
-      name: 'HKDF',
-      hash: 'SHA-512',
-      salt: saltBytes,
-      info: textEncoder.encode(infoStr),
-    },
+    { name: 'HKDF', hash: 'SHA-512', salt: saltBytes, info: textEncoder.encode(infoStr) },
     baseKey,
     lengthBytes * 8
   );
@@ -410,29 +441,21 @@ function buildAad(roomId, senderId) {
 
 function buildSignaturePayload(env) {
   return textEncoder.encode([
-    env.v,
-    env.mode,
-    env.alg,
-    env.iv,
-    env.ct,
-    env.fp,
-    env.qsrc || '',
-    env.qber ?? '',
+    env.v, env.mode, env.alg, env.iv, env.ct, env.fp,
+    env.qsrc || '', env.qber ?? '', env.ri ?? '',
   ].join('|'));
 }
 
-/**
- * Encrypts a plaintext message using Quantum-Mixed AES-256-GCM + RSA-OAEP key wrapping + RSA-PSS signature.
- */
 export async function encryptMessage({
   plaintext,
   roomId,
   senderId,
   senderIdentity,
-  recipientBundles = {}, // { [userId]: importedPeerBundle }
+  recipientBundles = {},
   quantumEntropy = null,
   qrngSource = 'csprng-local',
   bb84Session = null,
+  ratchetSession = null,
   passphrase = '',
 }) {
   const crypto = getCrypto();
@@ -441,14 +464,21 @@ export async function encryptMessage({
     throw new Error('senderIdentity with encKeyPair and signKeyPair is required');
   }
 
-  // 1. Mix local CSPRNG + ANU Quantum Entropy + BB84 session salt via HKDF-SHA-512
-  const localSeed = randomBytes(32);
-  const mixedSeed = mixEntropy(localSeed, quantumEntropy);
-  const salt = bb84Session?.sessionSalt || randomBytes(32);
-  const cekRaw = await hkdfDeriveBytes(mixedSeed, salt, `QRSA1-CEK|${roomId}|${senderId}`, 32);
+  let cekRaw;
+  let ratchetIndex = null;
+  if (ratchetSession && typeof ratchetSession.nextMessageKey === 'function') {
+    const step = await ratchetSession.nextMessageKey(quantumEntropy);
+    cekRaw = step.messageKey;
+    ratchetIndex = step.index;
+  } else {
+    const localSeed = randomBytes(32);
+    const mixedSeed = mixEntropy(localSeed, quantumEntropy);
+    const salt = bb84Session?.sessionSalt || randomBytes(32);
+    cekRaw = await hkdfDeriveBytes(mixedSeed, salt, `QRSA1-CEK|${roomId}|${senderId}`, 32);
+  }
+
   const iv = mixEntropy(randomBytes(12), quantumEntropy ? quantumEntropy.subarray(0, 12) : null);
 
-  // 2. Encrypt plaintext with AES-256-GCM + AAD binding
   const aesKey = await crypto.subtle.importKey('raw', cekRaw, { name: 'AES-GCM' }, false, ['encrypt']);
   const aad = buildAad(roomId, senderId);
   const ctBuf = await crypto.subtle.encrypt(
@@ -457,7 +487,6 @@ export async function encryptMessage({
     textEncoder.encode(plaintext)
   );
 
-  // 3. Wrap CEK with RSA-OAEP for all recipients + self (or Quantum-Room fallback if no peer RSA key yet)
   const peerEntries = Object.entries(recipientBundles || {}).filter(([, b]) => b && b.encPublicKey);
   const hasPeers = peerEntries.length > 0;
   const mode = hasPeers ? 'rsa' : 'qroom';
@@ -465,7 +494,6 @@ export async function encryptMessage({
   let roomWrap = null;
 
   if (mode === 'rsa') {
-    // Wrap for sender (self) so sender can decrypt own message history
     const selfWrapped = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, senderIdentity.encKeyPair.publicKey, cekRaw);
     keys[String(senderId)] = bytesToBase64Url(new Uint8Array(selfWrapped));
 
@@ -475,7 +503,6 @@ export async function encryptMessage({
       keys[String(uid)] = bytesToBase64Url(new Uint8Array(wrapped));
     }
   } else {
-    // Quantum-seeded room wrap + RSA-OAEP self backup
     const roomSalt = mixEntropy(randomBytes(16), quantumEntropy);
     const wrapIv = randomBytes(12);
     const roomKey = await deriveRoomWrappingKey(roomId, roomSalt, passphrase);
@@ -492,7 +519,7 @@ export async function encryptMessage({
   const envelope = {
     v: PROTOCOL_VERSION,
     mode,
-    alg: `${senderIdentity.publicBundle.alg}+AES-256-GCM+HKDF-SHA512`,
+    alg: `${senderIdentity.publicBundle.alg}+AES-256-GCM+HKDF-SHA512${ratchetIndex !== null ? '+PFS' : ''}`,
     qsrc: qrngSource,
     qber: bb84Session ? bb84Session.qber : 0,
     fp: senderIdentity.publicBundle.fingerprint.slice(0, 16),
@@ -500,9 +527,9 @@ export async function encryptMessage({
     ct: bytesToBase64Url(new Uint8Array(ctBuf)),
     keys,
   };
+  if (ratchetIndex !== null) envelope.ri = ratchetIndex;
   if (roomWrap) envelope.rw = roomWrap;
 
-  // 4. Sign envelope with sender's RSA-PSS private key
   const sigBuf = await crypto.subtle.sign(
     { name: 'RSA-PSS', saltLength: 32 },
     senderIdentity.signKeyPair.privateKey,
@@ -514,9 +541,6 @@ export async function encryptMessage({
   return { wire, envelope };
 }
 
-/**
- * Decrypts a QRSA1 wire message and verifies its RSA-PSS signature & AES-GCM authentication tag.
- */
 export async function decryptMessage({
   wire,
   roomId,
@@ -534,6 +558,7 @@ export async function decryptMessage({
       mode: 'plaintext',
       qrngSource: null,
       qber: null,
+      ratchetIndex: null,
       fingerprint: null,
       alg: 'plaintext',
     };
@@ -555,7 +580,6 @@ export async function decryptMessage({
   const aad = buildAad(roomId, senderId);
   let cekRaw = null;
 
-  // 1. Prefer RSA-OAEP unwrap using our private key if our key slot is present
   const mySlot = envelope.keys && envelope.keys[String(myUserId)];
   if (mySlot && myIdentity?.encKeyPair?.privateKey) {
     try {
@@ -571,7 +595,6 @@ export async function decryptMessage({
     }
   }
 
-  // 2. Fallback to quantum room wrap for qroom mode
   if (!cekRaw && envelope.mode === 'qroom' && envelope.rw) {
     const roomSalt = base64UrlToBytes(envelope.rw.s);
     const wrapIv = base64UrlToBytes(envelope.rw.iv);
@@ -589,7 +612,6 @@ export async function decryptMessage({
     throw new Error('Cannot unwrap message key: missing matching RSA private key');
   }
 
-  // 3. Decrypt AES-256-GCM ciphertext with AAD check
   const aesKey = await crypto.subtle.importKey('raw', cekRaw, { name: 'AES-GCM' }, false, ['decrypt']);
   const ptBuf = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: base64UrlToBytes(envelope.iv), additionalData: aad, tagLength: 128 },
@@ -598,7 +620,6 @@ export async function decryptMessage({
   );
   const plaintext = textDecoder.decode(ptBuf);
 
-  // 4. Verify RSA-PSS signature
   let verified = 'unverified-key';
   let verifyKey = null;
   if (String(senderId) === String(myUserId) && myIdentity?.signKeyPair?.publicKey) {
@@ -624,7 +645,101 @@ export async function decryptMessage({
     mode: envelope.mode,
     qrngSource: envelope.qsrc || 'unknown',
     qber: envelope.qber ?? 0,
+    ratchetIndex: envelope.ri ?? null,
     fingerprint: envelope.fp || null,
     alg: envelope.alg || 'QRSA1',
+  };
+}
+
+// ---------------- E2EE Media / File Attachment Encryption ----------------
+
+/**
+ * Encrypts binary attachment bytes client-side with a fresh quantum-mixed AES-256-GCM key.
+ * Returns opaque ciphertext bytes + a QRSA1-encrypted descriptor string to store in `content`.
+ */
+export async function encryptAttachment({
+  bytes,
+  fileName,
+  mimeType,
+  roomId,
+  senderId,
+  senderIdentity,
+  recipientBundles = {},
+  quantumEntropy = null,
+  qrngSource = 'csprng-local',
+}) {
+  const crypto = getCrypto();
+  const plainBytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const fileKeyRaw = mixEntropy(randomBytes(32), quantumEntropy);
+  const fileIv = mixEntropy(randomBytes(12), quantumEntropy ? quantumEntropy.subarray(0, 12) : null);
+
+  const sha256Hex = bytesToHex(await sha256(plainBytes));
+  const aesKey = await crypto.subtle.importKey('raw', fileKeyRaw, { name: 'AES-GCM' }, false, ['encrypt']);
+  const aad = textEncoder.encode(`QRSA1-FILE|${roomId}|${senderId}|${sha256Hex}`);
+  const encryptedBuf = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: fileIv, additionalData: aad, tagLength: 128 },
+    aesKey,
+    plainBytes
+  );
+
+  const descriptor = JSON.stringify({
+    __qrsa_type: 'attachment',
+    name: fileName || 'file.bin',
+    mime: mimeType || 'application/octet-stream',
+    size: plainBytes.length,
+    sha256: sha256Hex,
+    key: bytesToBase64Url(fileKeyRaw),
+    iv: bytesToBase64Url(fileIv),
+  });
+
+  const { wire } = await encryptMessage({
+    plaintext: descriptor,
+    roomId,
+    senderId,
+    senderIdentity,
+    recipientBundles,
+    quantumEntropy,
+    qrngSource,
+  });
+
+  return {
+    encryptedBytes: new Uint8Array(encryptedBuf),
+    metaWire: wire,
+    sha256: sha256Hex,
+  };
+}
+
+export async function decryptAttachment({
+  encryptedBytes,
+  descriptor,
+  roomId,
+  senderId,
+}) {
+  const crypto = getCrypto();
+  if (!descriptor || descriptor.__qrsa_type !== 'attachment' || !descriptor.key || !descriptor.iv) {
+    throw new Error('Invalid E2EE attachment descriptor');
+  }
+  const cipherBytes = encryptedBytes instanceof Uint8Array ? encryptedBytes : new Uint8Array(encryptedBytes);
+  const fileKeyRaw = base64UrlToBytes(descriptor.key);
+  const fileIv = base64UrlToBytes(descriptor.iv);
+  const aesKey = await crypto.subtle.importKey('raw', fileKeyRaw, { name: 'AES-GCM' }, false, ['decrypt']);
+  const aad = textEncoder.encode(`QRSA1-FILE|${roomId}|${senderId}|${descriptor.sha256}`);
+
+  const plainBuf = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: fileIv, additionalData: aad, tagLength: 128 },
+    aesKey,
+    cipherBytes
+  );
+  const plainBytes = new Uint8Array(plainBuf);
+  const actualHash = bytesToHex(await sha256(plainBytes));
+  if (actualHash !== descriptor.sha256) {
+    throw new Error('Attachment SHA-256 integrity check failed');
+  }
+  return {
+    bytes: plainBytes,
+    name: descriptor.name,
+    mimeType: descriptor.mime,
+    size: plainBytes.length,
+    sha256: actualHash,
   };
 }

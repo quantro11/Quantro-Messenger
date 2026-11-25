@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-  <title>Quantro Messenger — Quantum RSA E2EE</title>
-  <meta name="description" content="Quantro Messenger — Kuantum entropi + RSA-OAEP-4096 + AES-256-GCM ile uçtan uca şifreli gerçek zamanlı mesajlaşma.">
+  <title>Quantro Messenger — Quantum RSA v5</title>
+  <meta name="description" content="Quantro Messenger v5 — Kuantum entropi, Double Ratchet PFS, RSA-OAEP-4096, AES-256-GCM medya şifreleme ve WebRTC şifreli arama.">
   <meta name="theme-color" content="#0a0e17">
   <meta name="color-scheme" content="dark light">
-  <meta property="og:title" content="Quantro Messenger — Quantum RSA">
-  <meta property="og:description" content="Kuantum entropi + RSA-OAEP-4096 + AES-256-GCM uçtan uca şifreli gerçek zamanlı mesajlaşma.">
+  <meta property="og:title" content="Quantro Messenger — Quantum RSA v5">
+  <meta property="og:description" content="Kuantum entropi + Double Ratchet PFS + RSA-OAEP-4096 + WebRTC şifreli iletişim.">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="manifest" href="/manifest.webmanifest">
@@ -20,6 +20,10 @@
 </head>
 <body>
 
+<div id="offline-bar" class="offline-bar hidden" role="status">
+  ⚡ Çevrimdışısın — Mesajlar IndexedDB kuyruğuna kaydedilecek ve bağlantı gelince otomatik gönderilecek.
+</div>
+
 <!-- ======================= AUTH SCREEN ======================= -->
 <div id="screen-auth" class="screen">
   <div class="brand">
@@ -27,7 +31,7 @@
       <svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
     </div>
     <div class="brand-name display">Quantro Messenger</div>
-    <div class="brand-sub mono">v4 · Q-RSA-4096</div>
+    <div class="brand-sub mono">v5 · Q-RSA-4096 + PFS</div>
   </div>
   <main class="content">
     <div class="stage">
@@ -49,7 +53,7 @@
       </div>
 
       <div style="margin-bottom:12px;">
-        <span class="q-pill">⚛ ANU QRNG · BB84 QKD · RSA-OAEP-4096 · AES-256-GCM</span>
+        <span class="q-pill">⚛ QRNG · BB84 · Double Ratchet PFS · RSA-4096 · WebRTC</span>
       </div>
 
       <h1 class="title display" data-i18n="authTitle">Bağlan</h1>
@@ -59,7 +63,15 @@
       <input type="text" id="auth-name" placeholder="Nasıl görünmek istersin?" maxlength="32" oninput="updateStepper()" data-i18n-placeholder="namePlaceholder">
 
       <label class="field-label" for="auth-id" data-i18n="fieldPhone">Telefon numarası</label>
-      <input type="tel" id="auth-id" placeholder="5xx xxx xx xx" inputmode="numeric" oninput="updateStepper()">
+      <div style="display:flex; gap:8px;">
+        <input type="tel" id="auth-id" placeholder="5xx xxx xx xx" inputmode="numeric" oninput="updateStepper()" style="flex:1;">
+        <button type="button" class="icon-btn" style="width:auto; padding:0 12px; font-size:12px; color:var(--cyan);" id="otp-req-btn" onclick="handleRequestOtp()">OTP Al</button>
+      </div>
+
+      <div id="otp-box" class="hidden" style="margin-top:10px;">
+        <label class="field-label" for="auth-otp">6 Haneli 2FA OTP Kodu <span id="otp-preview-hint" class="mono" style="color:var(--cyan);"></span></label>
+        <input type="text" id="auth-otp" placeholder="6 haneli doğrulama kodu" maxlength="6" inputmode="numeric">
+      </div>
 
       <button type="button" class="btn btn-primary" id="auth-submit" onclick="handleLogin()" data-i18n="continueBtn">Devam Et</button>
       <button type="button" class="btn btn-secondary" id="demo-submit" onclick="handleStartDemoMode()" data-i18n="demoBtn">Kuantum RSA Demo Modunu Dene (Çevrimdışı)</button>
@@ -125,7 +137,19 @@
           <div class="rname" id="room-name-label"></div>
           <div class="rsub mono" id="room-sub-label"></div>
         </div>
-        <button type="button" class="q-pill" id="room-quantum-pill" onclick="openQuantumInspector()">⚛ Q-RSA-4096</button>
+        <button type="button" class="q-pill" id="room-quantum-pill" onclick="openQuantumInspector()">⚛ Q-RSA·PFS</button>
+        <button type="button" class="icon-btn" aria-label="Şifreli sesli arama" title="Şifreli Sesli Arama (WebRTC)" onclick="startVoiceCall()">
+          <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+        </button>
+        <button type="button" class="icon-btn" aria-label="Şifreli görüntülü arama" title="Şifreli Görüntülü Arama (WebRTC)" onclick="startVideoCall()">
+          <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="ttl-btn" aria-label="Süreli mesajlar" title="Süreli Mesajlar" onclick="cycleDisappearingTimer()">
+          <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="star-filter-btn" aria-label="Yıldızlı mesajları filtrele" title="Yıldızlı Mesajlar" onclick="toggleStarredFilter()">
+          <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        </button>
         <div class="group-badge hidden" id="room-group-badge" role="button" tabindex="0" style="cursor:pointer;" onclick="openGroupSheet()" onkeydown="if(event.key==='Enter')openGroupSheet()" aria-label="Grup bilgisini aç">
           grup
         </div>
@@ -134,7 +158,7 @@
         </button>
       </header>
       <div class="q-banner" id="room-quantum-banner" onclick="openQuantumInspector()">
-        🔒 <strong>Kuantum RSA-4096 + AES-256-GCM</strong> uçtan uca şifreleme aktif
+        🔒 <strong>Kuantum RSA-4096 + Double Ratchet PFS</strong> uçtan uca şifreleme aktif
       </div>
       <div id="msg-search-bar" class="hidden" style="display:flex; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line); background:var(--panel);">
         <input type="text" id="msg-search-input" placeholder="Bu sohbette ara..." oninput="handleMessageSearch()" style="flex:1; padding:9px 12px;">
@@ -165,8 +189,11 @@
 
       <form class="composer" onsubmit="event.preventDefault(); if(!state.user || state.user.enter_to_send !== false) sendMessage();">
         <input type="file" id="attachment-input" class="visually-hidden" onchange="handleAttachmentChange(event)" accept="image/*,video/*,.pdf,.doc,.docx,.zip,.txt">
-        <button type="button" class="icon-btn" aria-label="Dosya ekle" onclick="triggerAttachmentPicker()">
+        <button type="button" class="icon-btn" aria-label="Şifreli dosya ekle" title="E2EE Şifreli Dosya/Medya Ekle" onclick="triggerAttachmentPicker()">
           <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+        </button>
+        <button type="button" class="icon-btn" aria-label="Şifreli anket oluştur" title="Anket Oluştur" onclick="openPollSheet()">
+          <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
         </button>
         <label for="msg-input" class="visually-hidden" data-i18n="composerPlaceholder">Mesaj yaz</label>
         <input type="text" id="msg-input" placeholder="Kuantum RSA şifreli mesaj yaz..." maxlength="1000" oninput="handleTypingInput()" data-i18n-placeholder="composerPlaceholder">
@@ -181,12 +208,68 @@
   </section>
 </div>
 
+<!-- ======================= WEBRTC CALL OVERLAY ======================= -->
+<div id="call-overlay" class="call-overlay hidden" role="dialog" aria-label="Şifreli Arama">
+  <div style="text-align:center;">
+    <span class="q-pill">🔒 DTLS-SRTP + Kuantum RSA Uçtan Uca Şifreli Arama</span>
+    <h2 id="call-peer-name" class="display" style="margin:12px 0 4px; font-size:22px;"></h2>
+    <div id="call-status-text" class="mono" style="color:var(--cyan); font-size:13px;">Bağlanıyor...</div>
+  </div>
+  <div class="call-stage">
+    <div id="call-avatar" class="call-avatar-lg">?</div>
+    <video id="call-remote-video" class="call-remote-video hidden" autoplay playsinline></video>
+    <video id="call-local-video" class="call-local-video hidden" autoplay playsinline muted></video>
+  </div>
+  <div class="call-controls">
+    <button type="button" class="call-btn accept hidden" id="call-accept-btn" aria-label="Aramayı kabul et" onclick="acceptIncomingCall()">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+    </button>
+    <button type="button" class="call-btn" id="call-mute-btn" aria-label="Mikrofonu kapat/aç" onclick="toggleCallMute()">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg>
+    </button>
+    <button type="button" class="call-btn" id="call-cam-btn" aria-label="Kamerayı kapat/aç" onclick="toggleCallCamera()">
+      <svg class="icon" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+    </button>
+    <button type="button" class="call-btn danger" aria-label="Aramayı sonlandır" onclick="hangupCall()">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91"/></svg>
+    </button>
+  </div>
+</div>
+
+<!-- ======================= MEDIA LIGHTBOX ======================= -->
+<div id="lightbox-overlay" class="lightbox-overlay hidden" onclick="if(event.target===this) closeLightbox()">
+  <img id="lightbox-img" src="" alt="Önizleme">
+  <div class="lightbox-bar">
+    <a id="lightbox-download" class="q-pill" download="quantro-media">İndir</a>
+    <button type="button" class="q-pill violet" onclick="closeLightbox()">Kapat</button>
+  </div>
+</div>
+
+<!-- ======================= POLL CREATOR SHEET ======================= -->
+<div id="poll-overlay" class="overlay hidden" onclick="if(event.target===this) closePollSheet()">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title">Şifreli Anket Oluştur</div>
+    <div class="sheet-sub">Anket sorusu ve seçenekler Kuantum RSA ile uçtan uca şifrelenir.</div>
+    <label class="field-label" for="poll-question">Soru</label>
+    <input type="text" id="poll-question" placeholder="Örn: Toplantı saat kaçta olsun?" maxlength="160">
+    <label class="field-label" for="poll-opt-1">Seçenek 1</label>
+    <input type="text" id="poll-opt-1" placeholder="Seçenek 1" maxlength="80">
+    <label class="field-label" for="poll-opt-2">Seçenek 2</label>
+    <input type="text" id="poll-opt-2" placeholder="Seçenek 2" maxlength="80">
+    <label class="field-label" for="poll-opt-3">Seçenek 3 (opsiyonel)</label>
+    <input type="text" id="poll-opt-3" placeholder="Seçenek 3" maxlength="80">
+    <button type="button" class="btn btn-primary" onclick="handleCreatePoll()">Anketi Gönder</button>
+    <button type="button" class="link-btn" onclick="closePollSheet()">Vazgeç</button>
+  </div>
+</div>
+
 <!-- ======================= QUANTUM SECURITY INSPECTOR ======================= -->
 <div id="quantum-inspector-overlay" class="overlay hidden" onclick="if(event.target===this) closeQuantumInspector()">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-title" data-i18n="securityInspector">Kuantum RSA Güvenlik Denetimi</div>
-    <div class="sheet-sub">QRSA1 — ANU QRNG + BB84 QKD + RSA-OAEP-4096 + RSA-PSS + AES-256-GCM</div>
+    <div class="sheet-sub">QRSA1 v5 — ANU QRNG + BB84 + Double Ratchet PFS + RSA-OAEP-4096 + E2EE Medya</div>
     <div id="quantum-inspector-body"></div>
     <button type="button" class="link-btn" onclick="closeQuantumInspector()" data-i18n="closeBtn">Kapat</button>
   </div>
@@ -283,6 +366,7 @@
     <div id="ma-reactions" style="display:flex; justify-content:space-between; padding:4px 4px 18px;"></div>
     <div class="ma-actions">
       <button type="button" class="ma-action" onclick="handleReplyAction()">Yanıtla</button>
+      <button type="button" class="ma-action" onclick="handleStarAction()">★ Yıldızla / Kaldır</button>
       <button type="button" class="ma-action" onclick="handleForwardAction()">İlet</button>
       <button type="button" class="ma-action" id="ma-edit-btn" onclick="handleEditAction()">Düzenle</button>
       <button type="button" class="ma-action" id="ma-delete-btn" style="color:var(--danger);" onclick="handleDeleteAction()">Sil</button>

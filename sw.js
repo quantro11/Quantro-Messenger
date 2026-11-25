@@ -1,9 +1,11 @@
-const CACHE_NAME = 'quantro-messenger-v4.0.0';
+const CACHE_NAME = 'quantro-messenger-v5.0.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/css/styles.css',
   '/js/quantum-rsa.js',
+  '/js/storage.js',
+  '/js/webrtc-call.js',
   '/js/i18n.js',
   '/js/app.js',
   '/assets/icon.svg',
@@ -41,5 +43,36 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() => caches.match(request).then((cached) => cached || caches.match('/index.html')))
+  );
+});
+
+self.addEventListener('push', (event) => {
+  let payload = { title: 'Quantro Messenger', body: 'Yeni Kuantum RSA şifreli mesajınız var.' };
+  try {
+    if (event.data) payload = { ...payload, ...event.data.json() };
+  } catch {
+    if (event.data) payload.body = event.data.text();
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: '/assets/icon.svg',
+      badge: '/assets/icon.svg',
+      tag: payload.tag || 'quantro-msg',
+      data: { url: payload.url || '/' },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = event.notification.data?.url || '/';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const c of clients) {
+        if (c.url.includes(self.location.origin) && 'focus' in c) return c.focus();
+      }
+      return self.clients.openWindow(targetUrl);
+    })
   );
 });

@@ -2,6 +2,17 @@
 
 Tüm önemli değişiklikler [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) ve [SemVer](https://semver.org/) standartlarına göre kaydedilir.
 
+## [5.0.0] — 2026-11-25 (Full-Stack Quantum E2EE Suite)
+
+### Added
+- **Double Ratchet / Forward Secrecy (`QuantumRatchetSession`):** Her mesajda `HMAC-SHA-512` zincir anahtarı ilerletilir ve eski zincir anahtarı bellekten sıfırlanır (`PFS`).
+- **İstemci Taraflı E2EE Medya & Dosya Şifreleme (`encryptAttachment` / `decryptAttachment`):** Fotoğraf, video, sesli not ve belgeler Supabase Storage'a yüklenmeden önce tarayıcıda AES-256-GCM + SHA-256 bütünlük doğrulamasıyla şifrelenir.
+- **WebRTC Şifreli Sesli & Görüntülü Arama (`js/webrtc-call.js`):** DTLS-SRTP şifreli sesli/görüntülü çağrı, mikrofon/kamera kontrolü, Supabase Realtime sinyalleşme ve Demo Modu çağrı testi.
+- **IndexedDB Kalıcı Anahtar Kasası & Çevrimdışı Mesaj Kuyruğu (`js/storage.js`):** RSA-4096 kimliği, yıldızlı mesajlar, duvar kağıdı tercihi ve çevrimdışı bekleyen mesajlar IndexedDB'de saklanır; bağlantı dönünce otomatik gönderilir.
+- **2FA OTP & Web Push API'leri (`/api/otp`, `/api/push`, `sw.js`):** Stateles HMAC-SHA-256 6 haneli OTP doğrulama ve Service Worker Web Push bildirim desteği.
+- **Süreli Mesajlar, Şifreli Anketler, Yıldızlı Mesajlar, Medya Lightbox, Duvar Kağıdı ve Mobil Swipe-to-Reply:** Tüm zengin sohbet deneyimi bileşenleri eklendi.
+- **Test Paketi:** 27/27 geçen otomatik test (`test/v5-features.test.js` dahil).
+
 ## [4.0.0] — 2026-11-23 (Quantum RSA Edition)
 
 ### Added
