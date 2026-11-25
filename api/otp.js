@@ -1,4 +1,5 @@
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { applySecurityHeaders, checkRateLimit, isTrustedOrigin, parseJsonBody } from './_security.js';
 
 const OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -45,14 +46,27 @@ export function verifyOtpChallenge({ phone, code, token, nowMs = Date.now() }) {
 }
 
 export default async function handler(req, res) {
+  applySecurityHeaders(req, res);
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
-  res.setHeader('Cache-Control', 'no-store');
+  if (!isTrustedOrigin(req)) {
+    return res.status(403).json({ ok: false, error: 'Untrusted origin' });
+  }
+  const rl = checkRateLimit(req, 'otp', 15, 60_000);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSec));
+    return res.status(429).json({ ok: false, error: 'Too many OTP requests' });
+  }
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
-  const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+  let body;
+  try {
+    body = parseJsonBody(req, 4096);
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message });
+  }
   const { action, phone, code, token } = body;
 
   if (action === 'request') {

@@ -250,24 +250,9 @@ test('WebRtcCallManager state machine handles outgoing offer, incoming ringing, 
   assert.equal(sig.type, 'ice');
 });
 
-test('Persistent DB session saves, restores without re-asking phone number, and clears on logout', async () => {
-  await clearPersistedSession();
-  assert.equal(await loadPersistedSession(), null);
-
-  const saved = await savePersistedSession({
-    id: 'user-db-99',
-    display_name: 'Faruk',
-    identifier: '+905321234567',
-    theme: 'dark',
-    app_language: 'tr',
-  });
-  assert.equal(saved.identifier, '+905321234567');
-
+test('Zero-Trust session helpers never trust IndexedDB for identity without server', async () => {
+  // Without a live /api/auth server (or when fetch fails), loadPersistedSession must fail closed (null)
   const restored = await loadPersistedSession();
-  assert.equal(restored.id, 'user-db-99');
-  assert.equal(restored.display_name, 'Faruk');
-  assert.equal(restored.identifier, '+905321234567');
-
+  assert.equal(restored, null);
   await clearPersistedSession();
-  assert.equal(await loadPersistedSession(), null);
 });

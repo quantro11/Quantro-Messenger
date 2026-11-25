@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quantro-messenger-v5.0.1';
+const CACHE_NAME = 'quantro-messenger-v5.1.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

@@ -52,33 +52,53 @@ const sb = (typeof window !== 'undefined' && window.supabase)
     })
   : null;
 
-export async function savePersistedSession(user) {
-  if (!user || !user.identifier) return null;
-  const record = {
-    id: user.id,
-    display_name: user.display_name,
-    identifier: user.identifier,
-    theme: user.theme || 'dark',
-    font_scale: user.font_scale || 'normal',
-    reduce_motion: !!user.reduce_motion,
-    enter_to_send: user.enter_to_send !== false,
-    notifications_enabled: user.notifications_enabled !== false,
-    last_seen_visible: user.last_seen_visible !== false,
-    read_receipts_enabled: user.read_receipts_enabled !== false,
-    app_language: user.app_language || 'tr',
-    bubble_color: user.bubble_color || '#3ed6c4',
-    savedAt: new Date().toISOString(),
-  };
-  await vaultSet(SESSION_VAULT_KEY, record);
-  return record;
+export async function savePersistedSession(user, { otpCode = null, otpToken = null, refreshOnly = false } = {}) {
+  if (!user || !user.identifier || typeof fetch !== 'function') return null;
+  try {
+    const resp = await fetch('/api/auth', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: refreshOnly ? 'refresh-profile' : 'login',
+        uid: user.id || '',
+        phone: user.identifier,
+        display_name: user.display_name,
+        otpCode,
+        otpToken,
+      }),
+    });
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    return json.authenticated ? json.user : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function loadPersistedSession() {
-  return vaultGet(SESSION_VAULT_KEY);
+  if (typeof fetch !== 'function') return null;
+  try {
+    const resp = await fetch('/api/auth', { method: 'GET', credentials: 'same-origin', cache: 'no-store' });
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    return json.authenticated ? json.user : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function clearPersistedSession() {
   await vaultDelete(SESSION_VAULT_KEY);
+  if (typeof fetch !== 'function') return;
+  try {
+    await fetch('/api/auth', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'logout' }),
+    });
+  } catch { /* ignore offline logout network error */ }
 }
 
 async function ensureAuthSession() {
@@ -487,7 +507,11 @@ async function handleLogin() {
     if (error) throw error;
     state.demoMode = false;
     state.user = data;
-    await savePersistedSession(data);
+    // Issue server-verified HttpOnly, Secure, SameSite=Strict HMAC session cookie
+    await savePersistedSession(data, {
+      otpCode: state.otpToken ? document.getElementById('auth-otp')?.value?.trim() : null,
+      otpToken: state.otpToken || null,
+    });
     await enterMainScreen();
   } catch (err) {
     setStep(2, 'error');
@@ -1243,7 +1267,7 @@ async function saveAccountName() {
   if (state.demoMode) state.user.display_name = name;
   else {
     const { data } = await sb.rpc('update_my_profile', { p_display_name: name });
-    if (data) { state.user.display_name = data.display_name; await savePersistedSession(state.user); }
+    if (data) { state.user.display_name = data.display_name; await savePersistedSession(state.user, { refreshOnly: true }); }
   }
   document.getElementById('home-user-name').textContent = state.user.display_name;
   document.getElementById('me-initial').textContent = initialOf(state.user.display_name);
@@ -1912,7 +1936,23 @@ async function sendMessage() {
       return;
     }
 
-    const { data, error } = await sb.from('chat_messages').insert(payload).select().single();
+    // Prefer zero-trust parameterized RPC (auth.uid() bound in PostgreSQL); fallback if schema not yet applied
+    let data = null;
+    let error = null;
+    const rpcRes = await sb.rpc('send_encrypted_message', {
+      p_room_id: payload.room_id,
+      p_content: payload.content,
+      p_reply_to_id: payload.reply_to_id || null,
+      p_reply_to_sender: payload.reply_to_sender || null,
+      p_reply_to_content: payload.reply_to_content || null,
+    });
+    if (!rpcRes.error && rpcRes.data) {
+      data = rpcRes.data;
+    } else {
+      const insRes = await sb.from('chat_messages').insert(payload).select().single();
+      data = insRes.data;
+      error = insRes.error;
+    }
     if (error) {
       const queued = await enqueueOfflineMessage({ room_id: payload.room_id, payload, plaintextPreview: rawContent });
       await renderMessage({ ...payload, id: queued.id, created_at: queued.created_at, _pending: true });

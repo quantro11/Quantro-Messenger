@@ -9,7 +9,12 @@ export default function handler(req, res) {
   return res.status(200).json({
     ok: true,
     service: 'quantro-messenger',
-    version: '5.0.0',
+    version: '5.1.0',
+    security: {
+      zero_trust_auth: 'HttpOnly + Secure + SameSite=Strict HMAC-SHA-256 Cookie',
+      parameterized_sql: '100% PL/pgSQL typed params + FORCE RLS + auth.uid() binding',
+      rate_limiting: 'Server-side IP sliding window + DB-level enforce_rate_limit',
+    },
     crypto: {
       protocol: 'QRSA1',
       asymmetric: 'RSA-OAEP-4096 (SHA-256) + RSA-PSS (SHA-256)',

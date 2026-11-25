@@ -1,6 +1,17 @@
+import { applySecurityHeaders, checkRateLimit, isTrustedOrigin, parseJsonBody } from './_security.js';
+
 export default function handler(req, res) {
-  res.setHeader('Cache-Control', 'no-store');
+  applySecurityHeaders(req, res);
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+  if (!isTrustedOrigin(req)) {
+    return res.status(403).json({ ok: false, error: 'Untrusted origin' });
+  }
+  const rl = checkRateLimit(req, 'push', 30, 60_000);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSec));
+    return res.status(429).json({ ok: false, error: 'Too many requests' });
+  }
 
   if (req.method === 'GET') {
     const vapidPublicKey = process.env.VAPID_PUBLIC_KEY || null;
