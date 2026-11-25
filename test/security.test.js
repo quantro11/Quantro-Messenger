@@ -163,13 +163,15 @@ test('Zero-Trust BFF APIs reject unauthenticated requests (401), SQLi/XSS inputs
   assert.equal(csrfRes.statusCode, 403);
 });
 
-test('Database schema enforces 100% parameterized SQL, FORCE RLS, auth.uid() binding, and zero dynamic EXECUTE', () => {
-  const sql = fs.readFileSync(path.join(ROOT, 'sql/hardened_schema.sql'), 'utf8');
-  assert.ok(sql.includes('FORCE ROW LEVEL SECURITY'));
-  assert.ok(sql.includes('auth.uid()'));
-  assert.ok(sql.includes('security_audit_log'));
-  assert.ok(sql.includes('enforce_rate_limit'));
-  assert.ok(sql.includes('send_encrypted_message'));
-  assert.equal(/\bEXECUTE\s+format\s*\(/i.test(sql), false);
-  assert.equal(/\bEXECUTE\s+'/i.test(sql), false);
+test('Database schemas enforce 100% parameterized SQL, FORCE RLS, auth.uid() binding, and zero dynamic EXECUTE', () => {
+  for (const rel of ['sql/hardened_schema.sql', 'sql/full_bootstrap.sql']) {
+    const sql = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.ok(sql.includes('FORCE ROW LEVEL SECURITY'), `${rel} missing FORCE RLS`);
+    assert.ok(sql.includes('auth.uid()'), `${rel} missing auth.uid() binding`);
+    assert.ok(sql.includes('security_audit_log'), `${rel} missing audit log`);
+    assert.ok(sql.includes('enforce_rate_limit'), `${rel} missing rate limit`);
+    assert.ok(sql.includes('send_encrypted_message'), `${rel} missing send_encrypted_message`);
+    assert.equal(/\bEXECUTE\s+format\s*\(/i.test(sql), false, `${rel} must not use dynamic EXECUTE format`);
+    assert.equal(/\bEXECUTE\s+'/i.test(sql), false, `${rel} must not use dynamic EXECUTE string`);
+  }
 });
