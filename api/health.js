@@ -19,7 +19,7 @@ export default function handler(req, res) {
       has_supabase_url: db.hasUrl,
       supabase_url_valid_https: db.urlValidHttps,
       supabase_url_is_postgres_uri: db.urlIsPostgresUri,
-      supabase_host_hint: db.hostHint,
+      supabase_url_is_placeholder: db.urlIsPlaceholder,
       has_supabase_key: db.hasKey,
       has_dedicated_session_secret: Boolean(process.env.QUANTRO_SESSION_SECRET),
     },

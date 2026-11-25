@@ -6,7 +6,8 @@ import path from 'node:path';
 import authHandler from '../api/auth.js';
 import roomsHandler from '../api/rooms.js';
 import messagesHandler from '../api/messages.js';
-import { buildSupabaseHeaders } from '../api/_supabase.js';
+import healthHandler from '../api/health.js';
+import { buildSupabaseHeaders, getSupabaseConfig } from '../api/_supabase.js';
 import {
   SESSION_COOKIE_NAME,
   signSessionToken,
@@ -188,4 +189,31 @@ test('Supabase header builder handles new sb_publishable_ keys without invalid B
 
   const legacyHeaders = buildSupabaseHeaders('eyJhbGciOiJIUzI1NiJ9.anon.sig', null);
   assert.equal(legacyHeaders.Authorization, 'Bearer eyJhbGciOiJIUzI1NiJ9.anon.sig');
+});
+
+test('Supabase config rejects placeholder URLs and /api/health leaks zero hostname characters', () => {
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevKey = process.env.SUPABASE_ANON_KEY;
+  try {
+    process.env.SUPABASE_URL = 'https://your_project_ref.supabase.co';
+    process.env.SUPABASE_ANON_KEY = 'sb_publishable_demo_key_123';
+    const placeholderCfg = getSupabaseConfig();
+    assert.equal(placeholderCfg.urlIsPlaceholder, true);
+    assert.equal(placeholderCfg.configured, false);
+
+    process.env.SUPABASE_URL = 'https://abcdefghij1234567890.supabase.co';
+    const realCfg = getSupabaseConfig();
+    assert.equal(realCfg.urlIsPlaceholder, false);
+    assert.equal(realCfg.configured, true);
+
+    const healthRes = createMockRes();
+    healthHandler({ method: 'GET' }, healthRes);
+    const serialized = JSON.stringify(healthRes.body);
+    assert.equal(serialized.includes('abcdefghij'), false, '/api/health must never leak any part of SUPABASE_URL');
+    assert.equal(healthRes.body.env_diagnostics.supabase_host_hint, undefined);
+    assert.equal(healthRes.body.env_diagnostics.supabase_url_is_placeholder, false);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL; else process.env.SUPABASE_URL = prevUrl;
+    if (prevKey === undefined) delete process.env.SUPABASE_ANON_KEY; else process.env.SUPABASE_ANON_KEY = prevKey;
+  }
 });

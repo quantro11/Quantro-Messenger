@@ -24,21 +24,22 @@ export function getSupabaseConfig() {
   ).trim();
 
   let urlValidHttps = false;
-  let hostHint = null;
+  let urlIsPlaceholder = false;
   if (url.startsWith('https://')) {
     try {
       const u = new URL(url);
       urlValidHttps = u.protocol === 'https:' && u.hostname.includes('.');
-      hostHint = u.hostname.slice(0, 6) + '...' + u.hostname.slice(-12);
+      urlIsPlaceholder = /^(your[_-]|example|placeholder)/i.test(u.hostname)
+        || /(your[_-]project|project[_-](ref|id))/i.test(u.hostname);
     } catch { urlValidHttps = false; }
   }
 
   return {
-    configured: Boolean(urlValidHttps && apiKey),
+    configured: Boolean(urlValidHttps && !urlIsPlaceholder && apiKey),
     hasUrl: Boolean(url),
     urlValidHttps,
     urlIsPostgresUri: url.startsWith('postgres'),
-    hostHint,
+    urlIsPlaceholder,
     hasKey: Boolean(apiKey),
     url,
     apiKey,

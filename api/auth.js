@@ -178,10 +178,12 @@ export default async function handler(req, res) {
     if (!dbCfg.configured) {
       // Fail-closed in production if DB env vars are missing (except local unit tests without VERCEL=1)
       if (process.env.VERCEL === '1') {
-        return res.status(503).json({
-          ok: false,
-          error: 'Sunucu veritabanı ayarları (SUPABASE_URL, SUPABASE_ANON_KEY) Vercel Environment Variables bölümünde tanımlı değil.',
-        });
+        const reason = dbCfg.urlIsPlaceholder
+          ? 'SUPABASE_URL hâlâ örnek (placeholder) adres içeriyor. Vercel Environment Variables bölümüne gerçek https://<project-ref>.supabase.co adresini girip Redeploy yapın.'
+          : dbCfg.urlIsPostgresUri
+            ? 'SUPABASE_URL postgresql:// bağlantı dizesi olamaz; https://<project-ref>.supabase.co HTTPS API adresini girin.'
+            : 'Sunucu veritabanı ayarları (SUPABASE_URL, SUPABASE_ANON_KEY) Vercel Environment Variables bölümünde tanımlı değil.';
+        return res.status(503).json({ ok: false, error: reason });
       }
       const token = signSessionToken({ uid: 'local-test-uid', phone, name, otp: otpVerified });
       res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
