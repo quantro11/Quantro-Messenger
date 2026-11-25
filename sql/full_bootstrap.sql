@@ -366,7 +366,7 @@ RETURNS TABLE (
   LEFT JOIN LATERAL (
     SELECT u.* FROM public.room_members rm2
     JOIN public.chat_users u ON u.id = rm2.user_id
-    WHERE rm2.room_id = r.id AND (rm2.user_id <> auth.uid() OR (SELECT count(*) FROM public.room_members WHERE room_id = r.id) = 1)
+    WHERE rm2.room_id = r.id AND (rm2.user_id <> auth.uid() OR (SELECT count(*) FROM public.room_members rm3 WHERE rm3.room_id = r.id) = 1)
     LIMIT 1
   ) ou ON r.is_direct
   LEFT JOIN public.user_contacts uc ON uc.owner_id = auth.uid() AND uc.phone = ou.identifier
@@ -397,7 +397,7 @@ BEGIN
     FROM public.chat_rooms r
     JOIN public.room_members rm ON rm.room_id = r.id
     WHERE r.is_direct = true AND rm.user_id = v_me
-      AND (SELECT count(*) FROM public.room_members WHERE room_id = r.id) = 1
+      AND (SELECT count(*) FROM public.room_members rm_cnt WHERE rm_cnt.room_id = r.id) = 1
     LIMIT 1;
     IF v_room_id IS NULL THEN
       INSERT INTO public.chat_rooms (name, is_direct, created_by) VALUES ('Kişisel Notlarım', true, v_me) RETURNING id INTO v_room_id;
