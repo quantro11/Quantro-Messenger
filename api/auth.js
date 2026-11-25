@@ -215,7 +215,11 @@ export default async function handler(req, res) {
         user: { ...userRow, otp_verified: otpVerified },
       });
     } catch (err) {
-      return res.status(502).json({ ok: false, error: 'Veritabanı doğrulama hatası: ' + err.message });
+      const causeDetail = err.cause?.code || err.cause?.message || '';
+      return res.status(502).json({
+        ok: false,
+        error: `Veritabanı doğrulama hatası: ${err.message}${causeDetail ? ` (${causeDetail})` : ''}`,
+      });
     }
   }
 

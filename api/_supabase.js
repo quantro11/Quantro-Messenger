@@ -22,9 +22,23 @@ export function getSupabaseConfig() {
     process.env.SUPABASE_KEY ||
     ''
   ).trim();
+
+  let urlValidHttps = false;
+  let hostHint = null;
+  if (url.startsWith('https://')) {
+    try {
+      const u = new URL(url);
+      urlValidHttps = u.protocol === 'https:' && u.hostname.includes('.');
+      hostHint = u.hostname.slice(0, 6) + '...' + u.hostname.slice(-12);
+    } catch { urlValidHttps = false; }
+  }
+
   return {
-    configured: Boolean(url && apiKey),
+    configured: Boolean(urlValidHttps && apiKey),
     hasUrl: Boolean(url),
+    urlValidHttps,
+    urlIsPostgresUri: url.startsWith('postgres'),
+    hostHint,
     hasKey: Boolean(apiKey),
     url,
     apiKey,
