@@ -23,6 +23,7 @@ import {
   enqueueOfflineMessage,
   flushOfflineOutbox,
   listOfflineMessages,
+  vaultDelete,
   vaultGet,
   vaultSet,
 } from './storage.js';
@@ -31,7 +32,12 @@ import { CALL_STATES, WebRtcCallManager } from './webrtc-call.js';
 const SUPABASE_URL = 'https://mzlludkzkddxbbcrjmfu.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im16bGx1ZGt6a2RkeGJiY3JqbWZ1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI4MTIxOTIsImV4cCI6MjA5ODM4ODE5Mn0.yVTaHxu08RsLAt9cIRIHM9S8nPORr-WVuQhABL00a6s';
 
-const memoryStorage = (() => {
+const SESSION_VAULT_KEY = 'saved_session_v5';
+
+const persistentAuthStorage = (() => {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    return window.localStorage;
+  }
   const store = {};
   return {
     getItem: (k) => (k in store ? store[k] : null),
@@ -42,9 +48,38 @@ const memoryStorage = (() => {
 
 const sb = (typeof window !== 'undefined' && window.supabase)
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-      auth: { storage: memoryStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+      auth: { storage: persistentAuthStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
     })
   : null;
+
+export async function savePersistedSession(user) {
+  if (!user || !user.identifier) return null;
+  const record = {
+    id: user.id,
+    display_name: user.display_name,
+    identifier: user.identifier,
+    theme: user.theme || 'dark',
+    font_scale: user.font_scale || 'normal',
+    reduce_motion: !!user.reduce_motion,
+    enter_to_send: user.enter_to_send !== false,
+    notifications_enabled: user.notifications_enabled !== false,
+    last_seen_visible: user.last_seen_visible !== false,
+    read_receipts_enabled: user.read_receipts_enabled !== false,
+    app_language: user.app_language || 'tr',
+    bubble_color: user.bubble_color || '#3ed6c4',
+    savedAt: new Date().toISOString(),
+  };
+  await vaultSet(SESSION_VAULT_KEY, record);
+  return record;
+}
+
+export async function loadPersistedSession() {
+  return vaultGet(SESSION_VAULT_KEY);
+}
+
+export async function clearPersistedSession() {
+  await vaultDelete(SESSION_VAULT_KEY);
+}
 
 async function ensureAuthSession() {
   if (!sb) return false;
@@ -452,6 +487,7 @@ async function handleLogin() {
     if (error) throw error;
     state.demoMode = false;
     state.user = data;
+    await savePersistedSession(data);
     await enterMainScreen();
   } catch (err) {
     setStep(2, 'error');
@@ -652,13 +688,14 @@ function startDisappearingWatcher() {
   }, 2000);
 }
 
-function logout() {
+async function logout() {
   if (!state.demoMode && sb) {
     if (state.channel) sb.removeChannel(state.channel);
     if (state.roomsChannel) sb.removeChannel(state.roomsChannel);
     if (state.presenceChannel) sb.removeChannel(state.presenceChannel);
     sb.auth.signOut();
   }
+  await clearPersistedSession();
   if (state.heartbeatInterval) clearInterval(state.heartbeatInterval);
   if (expiryInterval) clearInterval(expiryInterval);
   state = createInitialState();
@@ -1174,7 +1211,10 @@ async function saveSettings(patch) {
     p_app_language: patch.app_language ?? null, p_bubble_color: patch.bubble_color ?? null,
   };
   const { data } = await sb.rpc('update_my_settings', params);
-  if (data) Object.assign(state.user, data);
+  if (data) {
+    Object.assign(state.user, data);
+    await savePersistedSession(state.user);
+  }
   applyUserPreferences(); applyLanguage();
 }
 function applyUserPreferences() {
@@ -1201,7 +1241,10 @@ async function saveAccountName() {
   const name = document.getElementById('acc-name').value.trim();
   if (name.length < 2) return;
   if (state.demoMode) state.user.display_name = name;
-  else { const { data } = await sb.rpc('update_my_profile', { p_display_name: name }); if (data) state.user.display_name = data.display_name; }
+  else {
+    const { data } = await sb.rpc('update_my_profile', { p_display_name: name });
+    if (data) { state.user.display_name = data.display_name; await savePersistedSession(state.user); }
+  }
   document.getElementById('home-user-name').textContent = state.user.display_name;
   document.getElementById('me-initial').textContent = initialOf(state.user.display_name);
 }
@@ -1949,6 +1992,50 @@ async function toggleVoiceRecording() {
   } catch { alert('Mikrofon erişimi alınamadı.'); }
 }
 
+async function tryAutoRestoreSession() {
+  if (typeof window === 'undefined' || !sb) return false;
+  const saved = await loadPersistedSession();
+  if (!saved || !saved.identifier || !saved.display_name) return false;
+
+  const btn = document.getElementById('auth-submit');
+  const nameInput = document.getElementById('auth-name');
+  const idInput = document.getElementById('auth-id');
+  if (nameInput) nameInput.value = saved.display_name;
+  if (idInput) idInput.value = saved.identifier;
+  setStep(1, 'done'); setLine('1-2', true); setStep(2, 'active');
+  if (btn) { btn.disabled = true; btn.textContent = 'Veritabanı oturumu geri yükleniyor...'; }
+
+  try {
+    await initQuantumIdentity(4096);
+    if (navigator.onLine) {
+      const ok = await ensureAuthSession();
+      if (ok) {
+        const { data, error } = await sb.rpc('chat_login', {
+          p_display_name: saved.display_name,
+          p_identifier: saved.identifier,
+          p_identifier_type: 'phone',
+        });
+        if (!error && data) {
+          state.demoMode = false;
+          state.user = data;
+          await savePersistedSession(data);
+          await enterMainScreen();
+          return true;
+        }
+      }
+    }
+    // Offline fallback: open directly with cached DB profile so user can queue messages
+    state.demoMode = false;
+    state.user = saved;
+    await enterMainScreen();
+    return true;
+  } catch (err) {
+    console.warn('Auto session restore failed:', err);
+    if (btn) { btn.disabled = false; btn.textContent = t('continueBtn'); }
+    return false;
+  }
+}
+
 if (typeof window !== 'undefined') {
   const syncOnlineBanner = () => {
     const bar = document.getElementById('offline-bar');
@@ -1966,6 +2053,12 @@ if (typeof window !== 'undefined') {
   });
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+  }
+  // Automatically restore saved database session without asking for phone number again
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', () => { tryAutoRestoreSession(); });
+  } else {
+    tryAutoRestoreSession();
   }
 
   Object.assign(window, {

@@ -20,6 +20,7 @@ import {
   vaultSet,
 } from '../js/storage.js';
 import { CALL_STATES, WebRtcCallManager, createSignalPayload } from '../js/webrtc-call.js';
+import { clearPersistedSession, loadPersistedSession, savePersistedSession } from '../js/app.js';
 import otpHandler, { createOtpChallenge, verifyOtpChallenge } from '../api/otp.js';
 import pushHandler from '../api/push.js';
 
@@ -247,4 +248,26 @@ test('WebRtcCallManager state machine handles outgoing offer, incoming ringing, 
 
   const sig = createSignalPayload('ice', { callId: 'c1', fromId: 'u1', fromName: 'Alice', candidate: { candidate: 'a' } });
   assert.equal(sig.type, 'ice');
+});
+
+test('Persistent DB session saves, restores without re-asking phone number, and clears on logout', async () => {
+  await clearPersistedSession();
+  assert.equal(await loadPersistedSession(), null);
+
+  const saved = await savePersistedSession({
+    id: 'user-db-99',
+    display_name: 'Faruk',
+    identifier: '+905321234567',
+    theme: 'dark',
+    app_language: 'tr',
+  });
+  assert.equal(saved.identifier, '+905321234567');
+
+  const restored = await loadPersistedSession();
+  assert.equal(restored.id, 'user-db-99');
+  assert.equal(restored.display_name, 'Faruk');
+  assert.equal(restored.identifier, '+905321234567');
+
+  await clearPersistedSession();
+  assert.equal(await loadPersistedSession(), null);
 });
