@@ -19,9 +19,12 @@ function deriveCookieKey() {
   const master =
     process.env.QUANTRO_SESSION_SECRET ||
     process.env.QUANTRO_OTP_SECRET ||
+    process.env.SUPABASE_SECRET_KEY ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY ||
     process.env.SUPABASE_KEY;
   if (!master && process.env.VERCEL === '1') {
     throw new Error('Server encryption secret is not configured in Vercel Environment Variables');

@@ -13,10 +13,12 @@ export function getSupabaseConfig() {
     ''
   ).trim().replace(/\/+$/, '');
   const apiKey = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
     process.env.SUPABASE_KEY ||
     ''
   ).trim();
@@ -29,14 +31,24 @@ export function getSupabaseConfig() {
   };
 }
 
-function baseHeaders(apiKey, accessToken = null) {
+export function buildSupabaseHeaders(apiKey, accessToken = null) {
   const h = {
     apikey: apiKey,
-    Authorization: `Bearer ${accessToken || apiKey}`,
     'Content-Type': 'application/json',
     Accept: 'application/json',
   };
+  // New Supabase sb_publishable_* / sb_secret_* keys are NOT JWTs and must NOT be sent as Bearer tokens.
+  // Always send Bearer when we have a user session JWT (accessToken) or a legacy JWT key (eyJ...).
+  if (accessToken) {
+    h.Authorization = `Bearer ${accessToken}`;
+  } else if (typeof apiKey === 'string' && apiKey.startsWith('eyJ')) {
+    h.Authorization = `Bearer ${apiKey}`;
+  }
   return h;
+}
+
+function baseHeaders(apiKey, accessToken = null) {
+  return buildSupabaseHeaders(apiKey, accessToken);
 }
 
 export async function createAnonymousSupabaseSession(fetchImpl = globalThis.fetch) {
@@ -156,14 +168,16 @@ export async function uploadEncryptedBlob(bucket, storagePath, bytes, accessToke
   const cfg = getSupabaseConfig();
   if (!cfg.configured) throw new Error('SUPABASE_NOT_CONFIGURED');
   const encodedPath = storagePath.split('/').map(encodeURIComponent).join('/');
+  const headers = {
+    apikey: cfg.apiKey,
+    'Content-Type': 'application/octet-stream',
+    'x-upsert': 'false',
+  };
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  else if (cfg.apiKey.startsWith('eyJ')) headers.Authorization = `Bearer ${cfg.apiKey}`;
   const resp = await fetchImpl(`${cfg.url}/storage/v1/object/${encodeURIComponent(bucket)}/${encodedPath}`, {
     method: 'POST',
-    headers: {
-      apikey: cfg.apiKey,
-      Authorization: `Bearer ${accessToken || cfg.apiKey}`,
-      'Content-Type': 'application/octet-stream',
-      'x-upsert': 'false',
-    },
+    headers,
     body: bytes,
   });
   if (!resp.ok) {
@@ -177,12 +191,12 @@ export async function downloadEncryptedBlob(bucket, storagePath, accessToken, fe
   const cfg = getSupabaseConfig();
   if (!cfg.configured) throw new Error('SUPABASE_NOT_CONFIGURED');
   const encodedPath = storagePath.split('/').map(encodeURIComponent).join('/');
+  const headers = { apikey: cfg.apiKey };
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  else if (cfg.apiKey.startsWith('eyJ')) headers.Authorization = `Bearer ${cfg.apiKey}`;
   const resp = await fetchImpl(`${cfg.url}/storage/v1/object/authenticated/${encodeURIComponent(bucket)}/${encodedPath}`, {
     method: 'GET',
-    headers: {
-      apikey: cfg.apiKey,
-      Authorization: `Bearer ${accessToken || cfg.apiKey}`,
-    },
+    headers,
   });
   if (!resp.ok) {
     throw new Error(`Storage download failed (${resp.status})`);

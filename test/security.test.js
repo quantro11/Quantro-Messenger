@@ -6,6 +6,7 @@ import path from 'node:path';
 import authHandler from '../api/auth.js';
 import roomsHandler from '../api/rooms.js';
 import messagesHandler from '../api/messages.js';
+import { buildSupabaseHeaders } from '../api/_supabase.js';
 import {
   SESSION_COOKIE_NAME,
   signSessionToken,
@@ -174,4 +175,17 @@ test('Database schemas enforce 100% parameterized SQL, FORCE RLS, auth.uid() bin
     assert.equal(/\bEXECUTE\s+format\s*\(/i.test(sql), false, `${rel} must not use dynamic EXECUTE format`);
     assert.equal(/\bEXECUTE\s+'/i.test(sql), false, `${rel} must not use dynamic EXECUTE string`);
   }
+});
+
+test('Supabase header builder handles new sb_publishable_ keys without invalid Bearer header', () => {
+  const pubHeaders = buildSupabaseHeaders('sb_publishable_demo_key_123', null);
+  assert.equal(pubHeaders.apikey, 'sb_publishable_demo_key_123');
+  assert.equal(pubHeaders.Authorization, undefined);
+
+  const authedHeaders = buildSupabaseHeaders('sb_publishable_demo_key_123', 'eyJhbGciOiJIUzI1NiJ9.payload.sig');
+  assert.equal(authedHeaders.apikey, 'sb_publishable_demo_key_123');
+  assert.equal(authedHeaders.Authorization, 'Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig');
+
+  const legacyHeaders = buildSupabaseHeaders('eyJhbGciOiJIUzI1NiJ9.anon.sig', null);
+  assert.equal(legacyHeaders.Authorization, 'Bearer eyJhbGciOiJIUzI1NiJ9.anon.sig');
 });
