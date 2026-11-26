@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import settingsHandler from '../api/settings.js';
+import authHandler from '../api/auth.js';
 import { validateEmail, validatePinHash, validateUsername } from '../api/_security.js';
 import {
   APP_ICONS,
@@ -126,6 +127,48 @@ test('sql/v7_whatsapp_parity.sql enforces FORCE RLS, auth.uid() binding, and zer
   assert.ok(sql.includes('support_feedback'));
   assert.ok(sql.includes('change_my_phone'));
   assert.ok(sql.includes('export_my_account_info'));
+  assert.ok(sql.includes('chat_login_existing'));
   assert.equal(/\bEXECUTE\s+format\s*\(/i.test(sql), false);
   assert.equal(/\bEXECUTE\s+'/i.test(sql), false);
+});
+
+test('WhatsApp onboarding: register saves profile + 365-day HttpOnly cookie and login_phone restores without re-entering info', async () => {
+  const regRes = createMockRes();
+  await authHandler({
+    method: 'POST',
+    headers: { 'x-forwarded-proto': 'https', origin: 'https://quantro-messenger.vercel.app' },
+    socket: { remoteAddress: '10.0.3.1' },
+    body: {
+      action: 'register',
+      display_name: 'Faruk Yılmaz',
+      username: '@Farukk_3840',
+      phone: '+905321234567',
+      about: 'Quantum aktif',
+      avatar_data: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==',
+    },
+  }, regRes);
+  assert.equal(regRes.statusCode, 200);
+  assert.equal(regRes.body.user.username, 'farukk_3840');
+  assert.equal(regRes.body.user.display_name, 'Faruk Yılmaz');
+  assert.ok(regRes.headers['set-cookie'].includes('Max-Age=31536000'), 'Persistent cookie must last 365 days');
+  assert.ok(regRes.headers['set-cookie'].includes('HttpOnly'));
+
+  const badReg = createMockRes();
+  await authHandler({
+    method: 'POST',
+    headers: { 'x-forwarded-proto': 'https', origin: 'https://quantro-messenger.vercel.app' },
+    socket: { remoteAddress: '10.0.3.1' },
+    body: { action: 'register', display_name: 'Faruk', username: 'ab', phone: '+905321234567' },
+  }, badReg);
+  assert.equal(badReg.statusCode, 400);
+
+  const phoneRes = createMockRes();
+  await authHandler({
+    method: 'POST',
+    headers: { 'x-forwarded-proto': 'https', origin: 'https://quantro-messenger.vercel.app' },
+    socket: { remoteAddress: '10.0.3.2' },
+    body: { action: 'login_phone', phone: '+905321234567' },
+  }, phoneRes);
+  assert.equal(phoneRes.statusCode, 200);
+  assert.ok(phoneRes.headers['set-cookie'].includes('Max-Age=31536000'));
 });

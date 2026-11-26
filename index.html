@@ -23,8 +23,23 @@
   ⚡ Çevrimdışısın — Mesajlar IndexedDB kuyruğuna kaydedilecek ve bağlantı gelince otomatik gönderilecek.
 </div>
 
-<!-- ======================= AUTH SCREEN ======================= -->
-<div id="screen-auth" class="screen">
+<!-- ======================= WHATSAPP-STYLE INSTANT SPLASH ======================= -->
+<div id="screen-splash" class="screen wp-splash-screen" role="status" aria-label="Oturum kontrol ediliyor">
+  <div class="wp-splash-center">
+    <div class="wp-splash-logo">
+      <svg class="icon" viewBox="0 0 24 24" style="width:42px;height:42px;stroke:var(--cyan);"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+    </div>
+    <div class="display" style="font-size:22px; font-weight:700; margin-top:14px;">Quantro Messenger</div>
+    <div id="splash-status" class="hint" style="margin-top:6px;">Şifreli oturum doğrulanıyor...</div>
+    <div class="wp-splash-bar"><div class="wp-splash-bar-inner"></div></div>
+  </div>
+  <div class="wp-splash-footer">
+    <span>🔒 Uçtan uca Kuantum RSA-4096 · Zero-Trust</span>
+  </div>
+</div>
+
+<!-- ======================= AUTH / FIRST-TIME ONBOARDING SCREEN ======================= -->
+<div id="screen-auth" class="screen hidden">
   <div class="brand">
     <div class="brand-mark">
       <svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
@@ -51,28 +66,77 @@
         </div>
       </div>
 
-      <div style="margin-bottom:12px;">
-        <span class="q-pill">🛡 Zero-Trust BFF · HttpOnly AES-GCM · RSA-4096 · PFS</span>
+      <div class="seg" role="tablist" aria-label="Kayıt veya giriş" style="margin-bottom:14px;">
+        <button type="button" id="auth-tab-register" class="active" role="tab" aria-selected="true" data-action="auth-mode" data-arg="register">İlk Kez Kayıt Ol</button>
+        <button type="button" id="auth-tab-signin" role="tab" aria-selected="false" data-action="auth-mode" data-arg="signin">Hesabım Var</button>
       </div>
 
-      <h1 class="title display" data-i18n="authTitle">Bağlan</h1>
-      <p class="subtitle" data-i18n="authSubtitle">Telefon numaranla giriş yap; tüm veritabanı sorguları sunucuda parametreli ve korumalı çalışır.</p>
+      <!-- TAB 1: TEK SEFERLİK KAYIT EKRANI -->
+      <div id="auth-pane-register">
+        <div class="reg-avatar-wrap">
+          <label class="reg-avatar-picker" for="auth-avatar-input" title="Profil fotoğrafı ekle">
+            <div id="reg-avatar-preview" class="reg-avatar-circle">
+              <svg class="icon" viewBox="0 0 24 24" style="width:30px;height:30px;stroke:var(--cyan);"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            </div>
+            <span class="reg-avatar-cam">+</span>
+          </label>
+          <input type="file" id="auth-avatar-input" class="visually-hidden" accept="image/png,image/jpeg,image/webp">
+          <div class="reg-avatar-hint" id="reg-avatar-hint">Profil Fotoğrafı Ekle (isteğe bağlı)</div>
+        </div>
 
-      <label class="field-label" for="auth-name" data-i18n="fieldName">Görünen ad</label>
-      <input type="text" id="auth-name" placeholder="Nasıl görünmek istersin?" maxlength="32" data-i18n-placeholder="namePlaceholder">
+        <label class="field-label" for="auth-name">İsim Soyisim</label>
+        <input type="text" id="auth-name" placeholder="Örn: Faruk Yılmaz" maxlength="32" autocomplete="name">
 
-      <label class="field-label" for="auth-id" data-i18n="fieldPhone">Telefon numarası</label>
-      <div style="display:flex; gap:8px;">
-        <input type="tel" id="auth-id" placeholder="5xx xxx xx xx" inputmode="numeric" style="flex:1;">
-        <button type="button" class="icon-btn" style="width:auto; padding:0 12px; font-size:12px; color:var(--cyan);" id="otp-req-btn" data-action="request-otp">OTP Al</button>
+        <label class="field-label" for="auth-username">Kullanıcı Adı</label>
+        <div class="input-prefix-wrap">
+          <span class="input-prefix">@</span>
+          <input type="text" id="auth-username" placeholder="farukk_3840" maxlength="24" autocomplete="username">
+        </div>
+
+        <label class="field-label" for="auth-id">Telefon Numarası</label>
+        <div style="display:flex; gap:8px;">
+          <div class="input-prefix-wrap" style="flex:1;">
+            <span class="input-prefix">+90</span>
+            <input type="tel" id="auth-id" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
+          </div>
+          <button type="button" class="icon-btn" style="width:auto; padding:0 12px; font-size:12px; color:var(--cyan);" id="otp-req-btn" data-action="request-otp" title="İsteğe bağlı 2FA OTP doğrulaması">OTP Al</button>
+        </div>
+
+        <label class="field-label" for="auth-about">Hakkımda (isteğe bağlı)</label>
+        <input type="text" id="auth-about" placeholder="Müsait — Quantum RSA aktif" maxlength="140">
+
+        <div id="otp-box" class="hidden" style="margin-top:10px;">
+          <label class="field-label" for="auth-otp">6 Haneli 2FA OTP Kodu <span id="otp-preview-hint" class="mono" style="color:var(--cyan);"></span></label>
+          <input type="text" id="auth-otp" placeholder="6 haneli doğrulama kodu" maxlength="6" inputmode="numeric">
+        </div>
+
+        <div class="remember-device-note">
+          <span>🔒</span>
+          <span>Bilgilerini yalnızca <b>1 kez</b> girersin. Bu cihaz güvenli HttpOnly çereziyle 1 yıl boyunca otomatik hatırlanır — sonraki girişlerde doğrudan sohbetlere geçersin.</span>
+        </div>
+
+        <button type="button" class="btn btn-primary" id="auth-submit" data-action="register">Kayıt Ol ve Sohbete Başla</button>
       </div>
 
-      <div id="otp-box" class="hidden" style="margin-top:10px;">
-        <label class="field-label" for="auth-otp">6 Haneli 2FA OTP Kodu <span id="otp-preview-hint" class="mono" style="color:var(--cyan);"></span></label>
-        <input type="text" id="auth-otp" placeholder="6 haneli doğrulama kodu" maxlength="6" inputmode="numeric">
+      <!-- TAB 2: KAYITLI HESAP (SADECE TELEFON NUMARASIYLA DİREKT GİRİŞ) -->
+      <div id="auth-pane-signin" class="hidden">
+        <h1 class="title display" style="margin-top:4px;">Tekrar Hoş Geldin</h1>
+        <p class="subtitle">Kayıtlı telefon numaranı gir — profil fotoğrafın, @kullanıcı adın ve sohbetlerin anında geri yüklensin.</p>
+
+        <label class="field-label" for="signin-phone">Kayıtlı Telefon Numarası</label>
+        <div class="input-prefix-wrap">
+          <span class="input-prefix">+90</span>
+          <input type="tel" id="signin-phone" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
+        </div>
+
+        <div class="remember-device-note">
+          <span>✓</span>
+          <span>Giriş yaptıktan sonra bu cihaz seni hatırlar, tekrar numara sormaz.</span>
+        </div>
+
+        <button type="button" class="btn btn-primary" id="signin-submit" data-action="login-phone">Direkt Giriş Yap</button>
       </div>
 
-      <button type="button" class="btn btn-primary" id="auth-submit" data-action="login" data-i18n="continueBtn">Devam Et</button>
       <button type="button" class="btn btn-secondary" id="demo-submit" data-action="demo-login" data-i18n="demoBtn">Kuantum RSA Demo Modunu Dene (Çevrimdışı)</button>
       <div id="auth-error" class="hidden" role="alert"></div>
     </div>

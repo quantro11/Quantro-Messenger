@@ -500,3 +500,37 @@ BEGIN
   RETURN v_id;
 END;
 $$;
+
+
+-- 8. Mevcut Hesap Tek Tık / Sadece Numara Girişi ve Otomatik Oturum Geri Yükleme RPC'si
+CREATE OR REPLACE FUNCTION public.chat_login_existing(p_identifier text)
+RETURNS public.chat_users
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_existing public.chat_users;
+  v_row public.chat_users;
+BEGIN
+  IF v_uid IS NULL THEN RAISE EXCEPTION 'unauthenticated'; END IF;
+  PERFORM public.enforce_rate_limit('chat_login', 40);
+  IF p_identifier !~ '^\+905[0-9]{9}$' THEN RAISE EXCEPTION 'invalid_phone'; END IF;
+
+  SELECT * INTO v_existing FROM public.chat_users WHERE identifier = p_identifier;
+  IF v_existing.id IS NULL THEN
+    RAISE EXCEPTION 'account_not_found';
+  END IF;
+
+  IF v_existing.id <> v_uid THEN
+    UPDATE public.chat_users SET id = v_uid, last_seen = now()
+    WHERE identifier = p_identifier
+    RETURNING * INTO v_row;
+  ELSE
+    UPDATE public.chat_users SET last_seen = now()
+    WHERE id = v_uid
+    RETURNING * INTO v_row;
+  END IF;
+
+  INSERT INTO public.security_audit_log (actor_uid, action) VALUES (v_uid, 'session_restored');
+  RETURN v_row;
+END;
+$$;

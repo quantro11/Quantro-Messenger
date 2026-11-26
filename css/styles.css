@@ -848,3 +848,65 @@ body.large-targets .room-item {
   border-radius: 999px; padding: 2px 8px; font-size: 11px; cursor: pointer; font-family: inherit;
 }
 #view-once-btn.active { background: var(--cyan); color: #04211d; border-color: var(--cyan); }
+
+
+/* ---------------- v7.1: WhatsApp-Style Splash Screen & One-Time Onboarding ---------------- */
+.wp-splash-screen {
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  padding: 40px 24px calc(32px + env(safe-area-inset-bottom)); text-align: center;
+  background: radial-gradient(circle at 50% 35%, rgba(62, 214, 196, 0.1), var(--bg) 62%);
+}
+.wp-splash-center { margin: auto; display: flex; flex-direction: column; align-items: center; }
+.wp-splash-logo {
+  width: 84px; height: 84px; border-radius: 26px; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, rgba(62, 214, 196, 0.16), rgba(139, 127, 240, 0.16));
+  border: 1px solid rgba(62, 214, 196, 0.35); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+}
+.wp-splash-bar {
+  width: 170px; height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.1);
+  overflow: hidden; margin-top: 18px;
+}
+.wp-splash-bar-inner {
+  width: 45%; height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, var(--cyan), var(--violet));
+  animation: splashSlide 1.1s ease-in-out infinite alternate;
+}
+@keyframes splashSlide { from { transform: translateX(-15%); } to { transform: translateX(140%); } }
+.wp-splash-footer { font-size: 12px; color: var(--muted); }
+
+.reg-avatar-wrap { display: flex; flex-direction: column; align-items: center; margin: 4px 0 14px; }
+.reg-avatar-picker { position: relative; cursor: pointer; display: inline-block; }
+.reg-avatar-circle {
+  width: 84px; height: 84px; border-radius: 50%; border: 2px dashed rgba(62, 214, 196, 0.55);
+  background: var(--panel-2); display: flex; align-items: center; justify-content: center;
+  overflow: hidden; transition: border-color .2s;
+}
+.reg-avatar-circle:hover { border-color: var(--cyan); }
+.reg-avatar-circle img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.reg-avatar-cam {
+  position: absolute; right: 0; bottom: 0; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--cyan); color: #04211d; font-weight: 700; font-size: 16px;
+  display: flex; align-items: center; justify-content: center; border: 2px solid var(--panel);
+}
+.reg-avatar-hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+.input-prefix-wrap {
+  display: flex; align-items: center; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--panel-2); overflow: hidden;
+}
+.input-prefix-wrap:focus-within { border-color: var(--cyan); }
+.input-prefix {
+  padding: 0 10px 0 13px; color: var(--cyan); font-weight: 600; font-size: 14px;
+  font-family: 'IBM Plex Mono', monospace; user-select: none;
+}
+.input-prefix-wrap input {
+  border: 0 !important; background: transparent !important; box-shadow: none !important;
+  flex: 1; padding-left: 2px;
+}
+
+.remember-device-note {
+  display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 10px 12px;
+  border-radius: 12px; font-size: 12px; line-height: 1.45; color: var(--muted);
+  background: rgba(62, 214, 196, 0.08); border: 1px solid rgba(62, 214, 196, 0.25);
+}
+.who-avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }

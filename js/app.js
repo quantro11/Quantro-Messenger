@@ -29,6 +29,7 @@ import {
 import { CALL_STATES, WebRtcCallManager } from './webrtc-call.js';
 import {
   applyDynamicAppIcon,
+  detectDeviceInfo,
   mergeWpPrefs,
   playSynthTone,
   verifyPinPBKDF2,
@@ -94,6 +95,7 @@ function createInitialState() {
     pinnedByRoom: {},
     statusBgColor: '#134e4a',
     lockedUnlocked: false,
+    pendingAvatarData: null,
     wallpaper: 'default',
     pollVotes: {},
     renderedMsgSig: '',
@@ -167,7 +169,42 @@ function applyLanguage() {
 }
 
 function show(id) {
-  ['screen-auth', 'screen-main'].forEach((s) => document.getElementById(s)?.classList.toggle('hidden', s !== id));
+  ['screen-splash', 'screen-auth', 'screen-main'].forEach((s) => document.getElementById(s)?.classList.toggle('hidden', s !== id));
+}
+function renderHeaderAvatar() {
+  const el = document.getElementById('me-initial');
+  if (!el || !state.user) return;
+  if (state.user.avatar_data) {
+    el.innerHTML = `<img src="${escapeHtml(state.user.avatar_data)}" alt="${escapeHtml(state.user.display_name)}">`;
+  } else {
+    el.textContent = initialOf(state.user.display_name);
+  }
+}
+function compressAvatarFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener('load', () => {
+      const img = new Image();
+      img.addEventListener('load', () => {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const minSide = Math.min(img.width, img.height);
+        const sx = Math.floor((img.width - minSide) / 2);
+        const sy = Math.floor((img.height - minSide) / 2);
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        let dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        if (dataUrl.length > 90_000) dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+        resolve(dataUrl);
+      });
+      img.addEventListener('error', () => reject(new Error('Fotoğraf okunamadı.')));
+      img.src = String(reader.result || '');
+    });
+    reader.addEventListener('error', () => reject(new Error('Dosya okunamadı.')));
+    reader.readAsDataURL(file);
+  });
 }
 function showError(elId, message) {
   const el = document.getElementById(elId);
@@ -362,11 +399,24 @@ function setStep(n, mode) {
   if (mode !== 'pending') step.classList.add(mode);
 }
 function setLine(pair, done) { document.getElementById('line-' + pair)?.classList.toggle('done', !!done); }
+function setAuthMode(mode) {
+  clearError('auth-error');
+  const isReg = mode !== 'signin';
+  document.getElementById('auth-tab-register')?.classList.toggle('active', isReg);
+  document.getElementById('auth-tab-signin')?.classList.toggle('active', !isReg);
+  document.getElementById('auth-tab-register')?.setAttribute('aria-selected', String(isReg));
+  document.getElementById('auth-tab-signin')?.setAttribute('aria-selected', String(!isReg));
+  document.getElementById('auth-pane-register')?.classList.toggle('hidden', !isReg);
+  document.getElementById('auth-pane-signin')?.classList.toggle('hidden', isReg);
+}
+
 function updateStepper() {
   const nameOk = (document.getElementById('auth-name')?.value.trim().length || 0) >= 2;
+  const userRaw = (document.getElementById('auth-username')?.value.trim() || '').replace(/^@+/, '').toLowerCase();
+  const userOk = /^[a-z0-9_]{3,24}$/.test(userRaw);
   const phoneOk = !!normalizeTrPhone(document.getElementById('auth-id')?.value.trim());
-  if (nameOk && phoneOk) { setStep(1, 'done'); setLine('1-2', true); setStep(2, 'pending'); }
-  else if (nameOk || phoneOk) { setStep(1, 'active'); setLine('1-2', false); setStep(2, 'pending'); }
+  if (nameOk && userOk && phoneOk) { setStep(1, 'done'); setLine('1-2', true); setStep(2, 'pending'); }
+  else if (nameOk || userOk || phoneOk) { setStep(1, 'active'); setLine('1-2', false); setStep(2, 'pending'); }
   else { setStep(1, 'pending'); setLine('1-2', false); setStep(2, 'pending'); }
 }
 
@@ -394,43 +444,97 @@ async function handleRequestOtp() {
   }
 }
 
-async function handleLogin() {
+async function handleRegister() {
   clearError('auth-error');
   const name = document.getElementById('auth-name').value.trim();
+  const username = (document.getElementById('auth-username')?.value.trim() || '').replace(/^@+/, '').toLowerCase();
   const phone = normalizeTrPhone(document.getElementById('auth-id').value.trim());
+  const about = document.getElementById('auth-about')?.value.trim() || 'Müsait — Quantum RSA aktif';
   const btn = document.getElementById('auth-submit');
-  if (name.length < 2) { showError('auth-error', 'Lütfen bir görünen ad gir.'); setStep(1, 'error'); return; }
-  if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir (05xx xxx xx xx).'); setStep(1, 'error'); return; }
+
+  if (name.length < 2) { showError('auth-error', 'Lütfen isim soyisim gir (en az 2 karakter).'); setStep(1, 'error'); return; }
+  if (!/^[a-z0-9_]{3,24}$/.test(username)) { showError('auth-error', 'Kullanıcı adı 3-24 karakter olmalı ve sadece küçük harf, rakam veya _ içermelidir.'); setStep(1, 'error'); return; }
+  if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).'); setStep(1, 'error'); return; }
 
   setStep(1, 'done'); setLine('1-2', true); setStep(2, 'active');
-  btn.disabled = true; btn.textContent = 'Kuantum RSA-4096 & sunucu doğrulaması...';
+  btn.disabled = true; btn.textContent = 'Kuantum RSA-4096 & kayıt oluşturuluyor...';
   try {
     await initQuantumIdentity(4096);
     const otpCode = state.otpToken ? document.getElementById('auth-otp').value.trim() : null;
     const res = await apiFetch('/api/auth', {
       method: 'POST',
-      body: { action: 'login', phone, display_name: name, otpCode, otpToken: state.otpToken },
+      body: {
+        action: 'register',
+        phone,
+        display_name: name,
+        username,
+        about,
+        avatar_data: state.pendingAvatarData || undefined,
+        otpCode,
+        otpToken: state.otpToken,
+      },
     });
+    state.demoMode = false;
+    state.user = res.user;
+    state.otpVerified = !!res.user?.otp_verified;
+    // Register this device in Linked Devices automatically (best-effort)
+    const dev = detectDeviceInfo();
+    apiFetch('/api/settings', {
+      method: 'POST',
+      body: { action: 'link_device', device_name: dev.name, platform: dev.platform, fingerprint: state.qrsa.identity?.publicBundle?.fingerprint || '' },
+    }).catch(() => {});
+    await enterMainScreen();
+  } catch (err) {
+    setStep(2, 'error');
+    showError('auth-error', err.message || 'Kayıt başarısız.');
+  } finally {
+    btn.disabled = false; btn.textContent = 'Kayıt Ol ve Sohbete Başla';
+  }
+}
+
+async function handlePhoneSignIn() {
+  clearError('auth-error');
+  const rawPhone = document.getElementById('signin-phone')?.value.trim() || '';
+  const phone = normalizeTrPhone(rawPhone);
+  const btn = document.getElementById('signin-submit');
+  if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).'); setStep(1, 'error'); return; }
+
+  setStep(1, 'done'); setLine('1-2', true); setStep(2, 'active');
+  btn.disabled = true; btn.textContent = 'Hesabın doğrulanıyor...';
+  try {
+    const [, res] = await Promise.all([
+      initQuantumIdentity(4096),
+      apiFetch('/api/auth', { method: 'POST', body: { action: 'login_phone', phone } }),
+    ]);
     state.demoMode = false;
     state.user = res.user;
     state.otpVerified = !!res.user?.otp_verified;
     await enterMainScreen();
   } catch (err) {
     setStep(2, 'error');
-    showError('auth-error', err.message || 'Sunucu doğrulaması başarısız.');
+    if (err.status === 404) {
+      showError('auth-error', err.message);
+      const regPhone = document.getElementById('auth-id');
+      if (regPhone) regPhone.value = rawPhone;
+      setAuthMode('register');
+    } else {
+      showError('auth-error', err.message || 'Giriş başarısız.');
+    }
   } finally {
-    btn.disabled = false; btn.textContent = t('continueBtn');
+    btn.disabled = false; btn.textContent = 'Direkt Giriş Yap';
   }
 }
 
 async function tryAutoRestoreSession() {
   if (typeof window === 'undefined') return false;
-  const user = await loadPersistedSession();
-  if (!user || !user.identifier) return false;
+  const splashStatus = document.getElementById('splash-status');
+  let user = await loadPersistedSession();
+  if (!user) {
+    show('screen-auth');
+    return false;
+  }
 
-  const btn = document.getElementById('auth-submit');
-  setStep(1, 'done'); setLine('1-2', true); setStep(2, 'active');
-  if (btn) { btn.disabled = true; btn.textContent = 'Güvenli HttpOnly oturum geri yükleniyor...'; }
+  if (splashStatus) splashStatus.textContent = `Hoş geldin, ${user.display_name}! Sohbetler açılıyor...`;
   try {
     await initQuantumIdentity(4096);
     state.demoMode = false;
@@ -439,7 +543,7 @@ async function tryAutoRestoreSession() {
     await enterMainScreen();
     return true;
   } catch {
-    if (btn) { btn.disabled = false; btn.textContent = t('continueBtn'); }
+    show('screen-auth');
     return false;
   }
 }
@@ -552,7 +656,7 @@ async function enterMainScreen() {
   }
 
   document.getElementById('home-user-name').textContent = state.user.display_name;
-  document.getElementById('me-initial').textContent = initialOf(state.user.display_name);
+  renderHeaderAvatar();
   initCallManager();
   initWhatsAppSettings();
   setStep(2, 'done'); setLine('2-3', true); setStep(3, 'active');
@@ -1125,7 +1229,7 @@ function initWhatsAppSettings() {
           }
         }
         document.getElementById('home-user-name').textContent = state.user.display_name;
-        document.getElementById('me-initial').textContent = initialOf(state.user.display_name);
+        renderHeaderAvatar();
       },
       setSubscriptionPlan: async (plan) => {
         if (state.demoMode) { state.user.subscription_plan = plan; return; }
@@ -1405,7 +1509,26 @@ function cancelEdit() { state.editingMessageId = null; document.getElementById('
 // ---------------- Single Delegated Event Router (Zero Inline JS!) ----------------
 function setupEventDelegation() {
   document.getElementById('auth-name')?.addEventListener('input', updateStepper);
+  document.getElementById('auth-username')?.addEventListener('input', updateStepper);
   document.getElementById('auth-id')?.addEventListener('input', updateStepper);
+  document.getElementById('signin-phone')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); handlePhoneSignIn(); }
+  });
+  document.getElementById('auth-avatar-input')?.addEventListener('change', async (ev) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await compressAvatarFile(file);
+      state.pendingAvatarData = dataUrl;
+      const prev = document.getElementById('reg-avatar-preview');
+      if (prev) prev.innerHTML = `<img src="${escapeHtml(dataUrl)}" alt="Profil fotoğrafı">`;
+      const hint = document.getElementById('reg-avatar-hint');
+      if (hint) hint.textContent = 'Profil fotoğrafı hazır ✓ (değiştirmek için dokun)';
+    } catch (err) {
+      showError('auth-error', err.message || 'Fotoğraf işlenemedi.');
+    }
+  });
   document.getElementById('composer-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     if (!state.user || state.user.enter_to_send !== false) sendMessage();
@@ -1437,8 +1560,10 @@ function setupEventDelegation() {
     const arg = el.dataset.arg || '';
 
     switch (action) {
+      case 'auth-mode': return setAuthMode(arg);
       case 'request-otp': return handleRequestOtp();
-      case 'login': return handleLogin();
+      case 'register': case 'login': return handleRegister();
+      case 'login-phone': return handlePhoneSignIn();
       case 'demo-login': return handleStartDemoMode();
       case 'logout': return logout();
       case 'close-overlay': return closeOverlay(arg);

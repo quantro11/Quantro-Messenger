@@ -9,6 +9,8 @@ import {
   signSessionToken,
   validateDisplayName,
   validatePhone,
+  validateSafeText,
+  validateUsername,
 } from './_security.js';
 import {
   callSupabaseRpc,
@@ -23,27 +25,109 @@ function isHttpsRequest(req) {
   return req.headers?.['x-forwarded-proto'] === 'https' || process.env.VERCEL === '1';
 }
 
+function validateAvatarData(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const s = String(raw);
+  if (/^data:image\/(png|jpeg|webp|svg\+xml);base64,/i.test(s) && s.length <= 120_000) return s;
+  return false;
+}
+
+/**
+ * Restores a verified user row from Supabase using the cryptographically authenticated
+ * HttpOnly AES-256-GCM cookie. Transparently refreshes or re-mints expired Supabase JWTs
+ * so the user stays logged in seamlessly across browser restarts & multi-tab sessions.
+ */
+async function restoreVerifiedDbUser(session, req, res) {
+  const isHttps = isHttpsRequest(req);
+  const tryLoad = async (accessToken) => {
+    try {
+      return await callSupabaseRpc('chat_login_existing', { p_identifier: session.phone }, accessToken);
+    } catch (err) {
+      const msg = String(err?.message || '').toLowerCase();
+      if (msg.includes('could not find the function') || msg.includes('pgrst202')) {
+        return callSupabaseRpc('chat_login', {
+          p_display_name: session.name || 'Kullanıcı',
+          p_identifier: session.phone,
+          p_identifier_type: 'phone',
+        }, accessToken);
+      }
+      throw err;
+    }
+  };
+
+  // 1. Try existing Supabase JWT
+  if (session.sbAccess) {
+    try {
+      const userRow = await tryLoad(session.sbAccess);
+      // Sliding 365-day renewal if cookie is older than 24h
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (!session.iat || nowSec - session.iat > 86400) {
+        const renewed = signSessionToken({
+          uid: userRow.id || session.uid,
+          phone: userRow.identifier || session.phone,
+          name: userRow.display_name || session.name,
+          otp: session.otp,
+          sbAccess: session.sbAccess,
+          sbRefresh: session.sbRefresh,
+        });
+        res.setHeader('Set-Cookie', buildSetCookieHeader(renewed, isHttps));
+      }
+      return { userRow, accessToken: session.sbAccess, refreshToken: session.sbRefresh };
+    } catch (err) {
+      if (String(err?.message || '').includes('account_not_found')) throw err;
+    }
+  }
+
+  // 2. Try Supabase refresh token
+  if (session.sbRefresh) {
+    const refreshed = await refreshSupabaseSession(session.sbRefresh).catch(() => null);
+    if (refreshed?.accessToken) {
+      try {
+        const userRow = await tryLoad(refreshed.accessToken);
+        const rotated = signSessionToken({
+          uid: userRow.id || session.uid,
+          phone: userRow.identifier || session.phone,
+          name: userRow.display_name || session.name,
+          otp: session.otp,
+          sbAccess: refreshed.accessToken,
+          sbRefresh: refreshed.refreshToken,
+        });
+        res.setHeader('Set-Cookie', buildSetCookieHeader(rotated, isHttps));
+        return { userRow, accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken };
+      } catch (err) {
+        if (String(err?.message || '').includes('account_not_found')) throw err;
+      }
+    }
+  }
+
+  // 3. Cookie was already AES-256-GCM authenticated by OUR server — mint fresh Supabase JWT
+  //    so expired/rotated Supabase anon tokens NEVER force the user back to the login screen!
+  const freshAuth = await createAnonymousSupabaseSession();
+  const userRow = await tryLoad(freshAuth.accessToken);
+  const rotated = signSessionToken({
+    uid: userRow.id || session.uid,
+    phone: userRow.identifier || session.phone,
+    name: userRow.display_name || session.name,
+    otp: session.otp,
+    sbAccess: freshAuth.accessToken,
+    sbRefresh: freshAuth.refreshToken,
+  });
+  res.setHeader('Set-Cookie', buildSetCookieHeader(rotated, isHttps));
+  return { userRow, accessToken: freshAuth.accessToken, refreshToken: freshAuth.refreshToken };
+}
+
 export async function ensureFreshDbSession(req, res) {
   const session = getSessionFromRequest(req);
   if (!session) return null;
   if (!getSupabaseConfig().configured) return session;
 
-  // Test or refresh Supabase JWT transparently on the server if needed
-  if (!session.sbAccess && session.sbRefresh) {
-    const refreshed = await refreshSupabaseSession(session.sbRefresh);
-    if (refreshed) {
-      session.sbAccess = refreshed.accessToken;
-      session.sbRefresh = refreshed.refreshToken;
-      const newToken = signSessionToken({
-        uid: session.uid,
-        phone: session.phone,
-        name: session.name,
-        otp: session.otp,
-        sbAccess: session.sbAccess,
-        sbRefresh: session.sbRefresh,
-      });
-      res.setHeader('Set-Cookie', buildSetCookieHeader(newToken, isHttpsRequest(req)));
-    }
+  if (!session.sbAccess) {
+    try {
+      const restored = await restoreVerifiedDbUser(session, req, res);
+      session.sbAccess = restored.accessToken;
+      session.sbRefresh = restored.refreshToken;
+      session.uid = restored.userRow?.id || session.uid;
+    } catch { /* let caller handle */ }
   }
   return session;
 }
@@ -56,7 +140,7 @@ export default async function handler(req, res) {
     return res.status(403).json({ ok: false, error: 'Untrusted origin' });
   }
 
-  const rl = checkRateLimit(req, 'auth', 30, 60_000);
+  const rl = checkRateLimit(req, 'auth', 40, 60_000);
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfterSec));
     return res.status(429).json({ ok: false, error: 'Too many requests' });
@@ -65,20 +149,16 @@ export default async function handler(req, res) {
   const isHttps = isHttpsRequest(req);
   const dbCfg = getSupabaseConfig();
 
-  // GET /api/auth -> Decrypt & verify HttpOnly AES-256-GCM session cookie server-side
+  // GET /api/auth -> Decrypt & verify 365-day HttpOnly AES-256-GCM cookie & silently auto-login
   if (req.method === 'GET') {
-    const session = await ensureFreshDbSession(req, res);
+    const session = getSessionFromRequest(req);
     if (!session) {
       return res.status(200).json({ ok: true, authenticated: false, dbConfigured: dbCfg.configured, user: null });
     }
 
-    if (dbCfg.configured && session.sbAccess) {
+    if (dbCfg.configured) {
       try {
-        const userRow = await callSupabaseRpc('chat_login', {
-          p_display_name: session.name,
-          p_identifier: session.phone,
-          p_identifier_type: 'phone',
-        }, session.sbAccess);
+        const { userRow } = await restoreVerifiedDbUser(session, req, res);
         return res.status(200).json({
           ok: true,
           authenticated: true,
@@ -86,30 +166,11 @@ export default async function handler(req, res) {
           user: userRow,
         });
       } catch (err) {
-        // Attempt token refresh once if JWT expired
-        if (session.sbRefresh) {
-          const refreshed = await refreshSupabaseSession(session.sbRefresh);
-          if (refreshed) {
-            try {
-              const userRow = await callSupabaseRpc('chat_login', {
-                p_display_name: session.name,
-                p_identifier: session.phone,
-                p_identifier_type: 'phone',
-              }, refreshed.accessToken);
-              const rotated = signSessionToken({
-                uid: userRow.id || session.uid,
-                phone: session.phone,
-                name: userRow.display_name || session.name,
-                otp: session.otp,
-                sbAccess: refreshed.accessToken,
-                sbRefresh: refreshed.refreshToken,
-              });
-              res.setHeader('Set-Cookie', buildSetCookieHeader(rotated, isHttps));
-              return res.status(200).json({ ok: true, authenticated: true, dbConfigured: true, user: userRow });
-            } catch { /* fall through */ }
-          }
+        if (String(err?.message || '').includes('account_not_found')) {
+          res.setHeader('Set-Cookie', buildClearCookieHeader(isHttps));
+          return res.status(200).json({ ok: true, authenticated: false, dbConfigured: true, user: null });
         }
-        return res.status(401).json({ ok: false, authenticated: false, error: err.message });
+        return res.status(503).json({ ok: false, authenticated: false, transient: true, error: err.message });
       }
     }
 
@@ -133,7 +194,7 @@ export default async function handler(req, res) {
 
   let body;
   try {
-    body = parseJsonBody(req, 8192);
+    body = parseJsonBody(req, 160_000);
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message });
   }
@@ -160,11 +221,10 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true, deleted: true });
   }
 
-  if (action === 'login') {
+  // Phone-only sign-in for existing registered users (WhatsApp returning device login)
+  if (action === 'login_phone') {
     const phone = validatePhone(body.phone);
-    const name = validateDisplayName(body.display_name);
     if (!phone) return res.status(400).json({ ok: false, error: 'Geçersiz telefon numarası formatı (+905xxxxxxxxx)' });
-    if (!name) return res.status(400).json({ ok: false, error: 'Görünen ad 2-32 karakter olmalı ve zararlı karakter içermemelidir' });
 
     let otpVerified = false;
     if (body.otpToken || process.env.REQUIRE_OTP === '1') {
@@ -176,7 +236,83 @@ export default async function handler(req, res) {
     }
 
     if (!dbCfg.configured) {
-      // Fail-closed in production if DB env vars are missing (except local unit tests without VERCEL=1)
+      if (process.env.VERCEL === '1') {
+        return res.status(503).json({ ok: false, error: 'Sunucu veritabanı yapılandırılmadı.' });
+      }
+      const token = signSessionToken({ uid: 'local-test-uid', phone, name: 'Kayıtlı Kullanıcı', otp: otpVerified });
+      res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
+      return res.status(200).json({
+        ok: true,
+        authenticated: true,
+        user: { id: 'local-test-uid', display_name: 'Kayıtlı Kullanıcı', identifier: phone, otp_verified: otpVerified },
+      });
+    }
+
+    try {
+      const sbAuth = await createAnonymousSupabaseSession();
+      const userRow = await callSupabaseRpc('chat_login_existing', { p_identifier: phone }, sbAuth.accessToken);
+      const cookieToken = signSessionToken({
+        uid: userRow.id,
+        phone: userRow.identifier || phone,
+        name: userRow.display_name,
+        otp: otpVerified,
+        sbAccess: sbAuth.accessToken,
+        sbRefresh: sbAuth.refreshToken,
+      });
+      res.setHeader('Set-Cookie', buildSetCookieHeader(cookieToken, isHttps));
+      return res.status(200).json({
+        ok: true,
+        authenticated: true,
+        user: { ...userRow, otp_verified: otpVerified },
+      });
+    } catch (err) {
+      if (String(err?.message || '').includes('account_not_found')) {
+        return res.status(404).json({
+          ok: false,
+          code: 'ACCOUNT_NOT_FOUND',
+          error: 'Bu numara henüz kayıtlı değil. Lütfen "İlk Kez Kayıt Ol" sekmesinden tek seferlik kaydınızı oluşturun.',
+        });
+      }
+      const causeDetail = err.cause?.code || err.cause?.message || '';
+      return res.status(502).json({
+        ok: false,
+        error: `Veritabanı doğrulama hatası: ${err.message}${causeDetail ? ` (${causeDetail})` : ''}`,
+      });
+    }
+  }
+
+  // First-time WhatsApp-style registration OR legacy login
+  if (action === 'register' || action === 'login') {
+    const phone = validatePhone(body.phone);
+    const name = validateDisplayName(body.display_name);
+    if (!phone) return res.status(400).json({ ok: false, error: 'Geçersiz telefon numarası formatı (+905xxxxxxxxx)' });
+    if (!name) return res.status(400).json({ ok: false, error: 'İsim soyisim 2-32 karakter olmalı ve zararlı karakter içermemelidir' });
+
+    const username = body.username !== undefined ? validateUsername(body.username) : null;
+    if (action === 'register' && (!username || username === '')) {
+      return res.status(400).json({ ok: false, error: 'Kullanıcı adı 3-24 karakter (sadece küçük harf, rakam ve _) olmalıdır' });
+    }
+    if (body.username !== undefined && username === null) {
+      return res.status(400).json({ ok: false, error: 'Geçersiz kullanıcı adı formatı (a-z, 0-9, _)' });
+    }
+
+    const avatarData = validateAvatarData(body.avatar_data);
+    if (avatarData === false) {
+      return res.status(400).json({ ok: false, error: 'Geçersiz profil fotoğrafı (maks. 90KB PNG/JPEG/WebP)' });
+    }
+
+    const about = body.about !== undefined ? (validateSafeText(String(body.about).trim() || ' ', 140) || null) : null;
+
+    let otpVerified = false;
+    if (body.otpToken || process.env.REQUIRE_OTP === '1') {
+      const check = verifyOtpChallenge({ phone, code: body.otpCode, token: body.otpToken });
+      if (!check.valid) {
+        return res.status(401).json({ ok: false, error: 'OTP doğrulaması başarısız', reason: check.reason });
+      }
+      otpVerified = true;
+    }
+
+    if (!dbCfg.configured) {
       if (process.env.VERCEL === '1') {
         const reason = dbCfg.urlIsPlaceholder
           ? 'SUPABASE_URL hâlâ örnek (placeholder) adres içeriyor. Vercel Environment Variables bölümüne gerçek https://<project-ref>.supabase.co adresini girip Redeploy yapın.'
@@ -190,17 +326,43 @@ export default async function handler(req, res) {
       return res.status(200).json({
         ok: true,
         authenticated: true,
-        user: { id: 'local-test-uid', display_name: name, identifier: phone, otp_verified: otpVerified },
+        user: {
+          id: 'local-test-uid',
+          display_name: name,
+          username: username || null,
+          about: about || 'Müsait — Quantum RSA aktif',
+          avatar_data: avatarData || null,
+          identifier: phone,
+          otp_verified: otpVerified,
+        },
       });
     }
 
     try {
       const sbAuth = await createAnonymousSupabaseSession();
-      const userRow = await callSupabaseRpc('chat_login', {
+      let userRow = await callSupabaseRpc('chat_login', {
         p_display_name: name,
         p_identifier: phone,
         p_identifier_type: 'phone',
       }, sbAuth.accessToken);
+
+      // Save first-time profile details (@username, avatar, about) atomically
+      if (username || avatarData || about) {
+        try {
+          userRow = await callSupabaseRpc('update_my_profile_ext', {
+            p_display_name: name,
+            p_username: username || null,
+            p_about: about || null,
+            p_avatar_data: avatarData || null,
+            p_recovery_email: null,
+          }, sbAuth.accessToken);
+        } catch (profErr) {
+          if (String(profErr?.message || '').toLowerCase().includes('duplicate') || String(profErr?.message || '').toLowerCase().includes('unique')) {
+            return res.status(409).json({ ok: false, error: 'Bu @kullanıcı_adı zaten alınmış. Başka bir kullanıcı adı seçin.' });
+          }
+          // Non-fatal if older schema
+        }
+      }
 
       const cookieToken = signSessionToken({
         uid: userRow.id,

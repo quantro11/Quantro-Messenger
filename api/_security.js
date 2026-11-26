@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 
 export const SESSION_COOKIE_NAME = 'qrsa_sess';
-export const SESSION_TTL_SEC = 30 * 24 * 60 * 60; // 30 days
+export const SESSION_TTL_SEC = 365 * 24 * 60 * 60; // 365 days sliding persistent session (WhatsApp-like)
 
 const ALLOWED_ORIGINS = new Set([
   'https://quantro-messenger.vercel.app',

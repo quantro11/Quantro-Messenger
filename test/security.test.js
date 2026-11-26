@@ -98,8 +98,8 @@ test('AES-256-GCM Encrypted HttpOnly Session Cookie hides phone & DB tokens (con
   assert.equal(decoded.phone, '+905321234567');
   assert.equal(decoded.sbAccess, 'super-secret-supabase-jwt-token');
 
-  // Expired or 1-bit tampered cookie MUST fail AES-GCM authentication
-  assert.equal(verifySessionToken(token, 1700000000 + 31 * 86400), null);
+  // Expired (> 365 days) or 1-bit tampered cookie MUST fail AES-GCM authentication
+  assert.equal(verifySessionToken(token, 1700000000 + 366 * 86400), null);
   const tampered = token.slice(0, -2) + (token.endsWith('AA') ? 'BB' : 'AA');
   assert.equal(verifySessionToken(tampered, 1700000010), null);
 });
