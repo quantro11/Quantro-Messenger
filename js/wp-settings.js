@@ -451,7 +451,7 @@ export function createWhatsAppSettingsController(ctx) {
         <h3>Bu Cihaz (Aktif Oturum)</h3>
         <div class="wp-device-row current">
           <div>
-            <div class="wp-t-title">💻 ${esc(thisDev.name)}</div>
+            <div class="wp-t-title">${esc(thisDev.name)}</div>
             <div class="wp-t-sub mono">Parmak İzi: ${esc(myFp.slice(0, 22))}… · Şimdi aktif</div>
           </div>
           <span class="wp-badge ok">Aktif</span>
@@ -460,7 +460,7 @@ export function createWhatsAppSettingsController(ctx) {
         ${devices.length ? devices.map((d) => `
           <div class="wp-device-row">
             <div>
-              <div class="wp-t-title">🖥 ${esc(d.device_name)}</div>
+              <div class="wp-t-title">${esc(d.device_name)}</div>
               <div class="wp-t-sub">${esc(d.platform)} · Son görülme: ${fmtDate(d.last_active)}</div>
             </div>
             <button type="button" class="wp-pill-btn danger" data-wp-action="revoke-device" data-arg="${esc(d.id)}">Çıkış Yap</button>
@@ -620,7 +620,7 @@ export function createWhatsAppSettingsController(ctx) {
       box.innerHTML = `
         <div class="wp-checkup-banner" role="button" tabindex="0" data-wp-action="nav" data-arg="privacy:checkup">
           <div>
-            <div class="wp-t-title">🛡 Gizlilik Kontrolü</div>
+            <div class="wp-t-title">Gizlilik Kontrolü</div>
             <div class="wp-t-sub">Güvenlik skorunuz: <b>${score}/100</b> — Adım adım güçlendirin</div>
           </div>
           <span class="wp-chev">›</span>
@@ -652,10 +652,10 @@ export function createWhatsAppSettingsController(ctx) {
         ${checks.map((c) => `
           <div class="wp-device-row">
             <div>
-              <div class="wp-t-title">${c.ok ? '✅' : '⚠️'} ${esc(c.label)}</div>
+              <div class="wp-t-title">${esc(c.label)}</div>
               <div class="wp-t-sub">+${c.points} puan</div>
             </div>
-            ${!c.ok && c.jump ? `<button type="button" class="wp-pill-btn" data-wp-action="nav" data-arg="${c.jump}">Aç</button>` : '<span class="wp-badge ok">Tamam</span>'}
+            ${!c.ok && c.jump ? `<button type="button" class="wp-pill-btn" data-wp-action="nav" data-arg="${c.jump}">Aç</button>` : '<span class="wp-badge ok">Aktif</span>'}
           </div>`).join('')}`;
       return;
     }
@@ -952,25 +952,25 @@ export function createWhatsAppSettingsController(ctx) {
       box.innerHTML = `
         <div class="wp-sub-row" tabindex="0" role="button" data-wp-action="export-active-chat">
           <div class="wp-set-body">
-            <div class="wp-set-title">📤 Sohbeti dışa aktar (.txt)</div>
+            <div class="wp-set-title">Sohbeti dışa aktar (.txt)</div>
             <div class="wp-t-sub">Aktif veya tüm sohbet listesini metin olarak indir</div>
           </div>
         </div>
         <div class="wp-sub-row" tabindex="0" role="button" data-wp-action="archive-all-chats">
           <div class="wp-set-body">
-            <div class="wp-set-title">📦 Tüm sohbetleri arşivle</div>
+            <div class="wp-set-title">Tüm sohbetleri arşivle</div>
             <div class="wp-t-sub">Ana sohbet listesini temizle, sohbetler arşivde kalsın</div>
           </div>
         </div>
         <div class="wp-sub-row" tabindex="0" role="button" data-wp-action="clear-all-chats">
           <div class="wp-set-body">
-            <div class="wp-set-title" style="color:var(--amber);">🧹 Tüm mesajlarımı temizle</div>
+            <div class="wp-set-title" style="color:var(--amber);">Tüm mesajlarımı temizle</div>
             <div class="wp-t-sub">Gönderdiğiniz mesaj içeriklerini temizler, odalar kalır</div>
           </div>
         </div>
         <div class="wp-sub-row" tabindex="0" role="button" data-wp-action="delete-all-chats">
           <div class="wp-set-body">
-            <div class="wp-set-title" style="color:var(--danger);">🗑 Tüm sohbetleri sil</div>
+            <div class="wp-set-title" style="color:var(--danger);">Tüm sohbetleri sil</div>
             <div class="wp-t-sub">Tüm sohbet odalarından ayrılır ve geçmişi temizler</div>
           </div>
         </div>`;

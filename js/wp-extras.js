@@ -106,20 +106,22 @@ export const APP_ICONS = [
   { id: 'emerald', label: 'Zümrüt WP', bg1: '#06201a', bg2: '#0f3d33', fg: '#25d366', ring: '#6ee7b7' },
 ];
 
-export function buildAppIconSvg(iconId = 'classic') {
+export function buildAppIconSvg(iconId = 'classic', hasUnread = false) {
   const ic = APP_ICONS.find((x) => x.id === iconId) || APP_ICONS[0];
+  const badge = hasUnread ? '<circle cx="102" cy="26" r="20" fill="#00a884" stroke="#0b141a" stroke-width="6"/>' : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
     <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${ic.bg1}"/><stop offset="100%" stop-color="${ic.bg2}"/></linearGradient></defs>
     <rect width="128" height="128" rx="30" fill="url(#g)"/>
     <ellipse cx="64" cy="64" rx="46" ry="18" transform="rotate(-24 64 64)" fill="none" stroke="${ic.ring}" stroke-width="6"/>
     <circle cx="64" cy="64" r="28" fill="none" stroke="${ic.fg}" stroke-width="11"/>
     <path d="M77 77 L96 96" stroke="${ic.fg}" stroke-width="11" stroke-linecap="round"/>
+    ${badge}
   </svg>`;
 }
 
-export function applyDynamicAppIcon(iconId = 'classic') {
+export function applyDynamicAppIcon(iconId = 'classic', hasUnread = false) {
   if (typeof document === 'undefined') return;
-  const svg = buildAppIconSvg(iconId);
+  const svg = buildAppIconSvg(iconId, hasUnread);
   const dataUri = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   let link = document.querySelector('link[rel="icon"]');
   if (!link) {
@@ -133,14 +135,14 @@ export function applyDynamicAppIcon(iconId = 'classic') {
 
 // ---------------- Chat Theme Presets ----------------
 export const CHAT_THEMES = [
-  { id: 'quantum', label: 'Quantum Teal', bubble: '#3ed6c4', accent: '#3ed6c4', bg: 'default' },
-  { id: 'emerald', label: 'WhatsApp Zümrüt', bubble: '#25d366', accent: '#25d366', bg: 'matte' },
-  { id: 'sapphire', label: 'Safir Mavi', bubble: '#3b82f6', accent: '#60a5fa', bg: 'grid' },
-  { id: 'amethyst', label: 'Ametist Mor', bubble: '#8b7ff0', accent: '#a78bfa', bg: 'nebula' },
-  { id: 'crimson', label: 'Yakut Kırmızı', bubble: '#f43f5e', accent: '#fb7185', bg: 'matte' },
-  { id: 'amber', label: 'Kehribar Altın', bubble: '#f59e0b', accent: '#fbbf24', bg: 'default' },
-  { id: 'rose', label: 'Gül Pembesi', bubble: '#ec4899', accent: '#f472b6', bg: 'nebula' },
-  { id: 'monochrome', label: 'Monokrom', bubble: '#cbd5e1', accent: '#94a3b8', bg: 'matte' },
+  { id: 'emerald', label: 'Zümrüt (Varsayılan)', bubble: '#005c4b', accent: '#00a884', bg: 'default' },
+  { id: 'ocean', label: 'Derin Okyanus', bubble: '#124e66', accent: '#2596be', bg: 'matte' },
+  { id: 'slate', label: 'Grafit Koyu', bubble: '#2d3748', accent: '#94a3b8', bg: 'matte' },
+  { id: 'indigo', label: 'Gece İndigo', bubble: '#312e81', accent: '#818cf8', bg: 'grid' },
+  { id: 'plum', label: 'Bordo Erik', bubble: '#581c4f', accent: '#c084fc', bg: 'matte' },
+  { id: 'forest', label: 'Orman Yeşili', bubble: '#14532d', accent: '#34d399', bg: 'default' },
+  { id: 'terracotta', label: 'Sıcak Bakır', bubble: '#7c2d12', accent: '#fb923c', bg: 'matte' },
+  { id: 'quantum', label: 'Klasik Turkuaz', bubble: '#0f766e', accent: '#2dd4bf', bg: 'grid' },
 ];
 
 // ---------------- Offline Deterministic QR SVG Matrix (Zero External CDN!) ----------------

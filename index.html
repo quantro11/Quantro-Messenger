@@ -3,70 +3,68 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-  <title>Quantro Messenger — Zero-Trust Quantum RSA</title>
-  <meta name="description" content="Quantro Messenger v6 — Sıfır Güven (Zero-Trust BFF), Kuantum Entropi, Double Ratchet PFS ve RSA-OAEP-4096 uçtan uca şifreli mesajlaşma.">
-  <meta name="theme-color" content="#0a0e17">
+  <title>Quantro Messenger</title>
+  <meta name="description" content="Quantro Messenger — Uçtan uca Kuantum RSA-4096 ve Double Ratchet PFS ile güvenli mesajlaşma.">
+  <meta name="theme-color" content="#111b21">
   <meta name="color-scheme" content="dark light">
-  <meta property="og:title" content="Quantro Messenger — Zero-Trust Quantum RSA">
-  <meta property="og:description" content="Sıfır Güven BFF + Kuantum Entropi + Double Ratchet PFS + RSA-OAEP-4096.">
+  <meta property="og:title" content="Quantro Messenger">
+  <meta property="og:description" content="Uçtan uca Kuantum RSA-4096 şifreli güvenli mesajlaşma.">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/styles.css">
 </head>
 <body>
 
 <div id="offline-bar" class="offline-bar hidden" role="status">
-  ⚡ Çevrimdışısın — Mesajlar IndexedDB kuyruğuna kaydedilecek ve bağlantı gelince otomatik gönderilecek.
+  Çevrimdışısın — Mesajlar yerel kuyruğa alınır ve bağlantı geldiğinde gönderilir.
 </div>
 
-<!-- ======================= WHATSAPP-STYLE INSTANT SPLASH ======================= -->
+<!-- ======================= INCOMING MESSAGE FLOATING BANNER ======================= -->
+<div id="incoming-msg-toast" class="incoming-toast hidden" role="button" tabindex="0" data-action="open-incoming-toast" aria-live="polite">
+  <div id="incoming-toast-avatar" class="incoming-toast-avatar"></div>
+  <div class="incoming-toast-body">
+    <div class="incoming-toast-top">
+      <span id="incoming-toast-name" class="incoming-toast-name"></span>
+      <span class="incoming-toast-time">şimdi</span>
+    </div>
+    <div id="incoming-toast-preview" class="incoming-toast-preview"></div>
+  </div>
+  <button type="button" class="incoming-toast-close" aria-label="Bildirimi kapat" data-action="dismiss-incoming-toast">
+    <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
+  </button>
+</div>
+
+<!-- ======================= INSTANT SPLASH SCREEN ======================= -->
 <div id="screen-splash" class="screen wp-splash-screen" role="status" aria-label="Oturum kontrol ediliyor">
   <div class="wp-splash-center">
     <div class="wp-splash-logo">
-      <svg class="icon" viewBox="0 0 24 24" style="width:42px;height:42px;stroke:var(--cyan);"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+      <svg class="icon" viewBox="0 0 24 24" style="width:38px;height:38px;stroke:var(--cyan);"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
     </div>
-    <div class="display" style="font-size:22px; font-weight:700; margin-top:14px;">Quantro Messenger</div>
-    <div id="splash-status" class="hint" style="margin-top:6px;">Şifreli oturum doğrulanıyor...</div>
+    <div class="splash-brand">Quantro Messenger</div>
+    <div id="splash-status" class="splash-sub">Oturum açılıyor...</div>
     <div class="wp-splash-bar"><div class="wp-splash-bar-inner"></div></div>
   </div>
   <div class="wp-splash-footer">
-    <span>🔒 Uçtan uca Kuantum RSA-4096 · Zero-Trust</span>
+    <svg class="icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+    <span>Uçtan uca şifreli</span>
   </div>
 </div>
 
 <!-- ======================= AUTH / FIRST-TIME ONBOARDING SCREEN ======================= -->
 <div id="screen-auth" class="screen hidden">
-  <div class="brand">
+  <header class="brand">
     <div class="brand-mark">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+      <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
     </div>
-    <div class="brand-name display">Quantro Messenger</div>
-    <div class="brand-sub mono">v7 · Zero-Trust Q-RSA</div>
-  </div>
+    <div class="brand-name">Quantro Messenger</div>
+  </header>
   <main class="content">
-    <div class="stage">
-      <div class="stepper" id="auth-stepper" aria-label="Bağlantı adımları">
-        <div class="step" id="step-1">
-          <div class="step-circle"><span class="step-num">1</span><svg class="icon step-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></div>
-          <div class="step-label" data-i18n="step1">Kimlik</div>
-        </div>
-        <div class="step-line" id="line-1-2"></div>
-        <div class="step" id="step-2">
-          <div class="step-circle"><span class="step-num">2</span><svg class="icon step-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></div>
-          <div class="step-label" data-i18n="step2">Kuantum Anahtar</div>
-        </div>
-        <div class="step-line" id="line-2-3"></div>
-        <div class="step" id="step-3">
-          <div class="step-circle"><span class="step-num">3</span><svg class="icon step-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></div>
-          <div class="step-label" data-i18n="step3">Sohbetler</div>
-        </div>
-      </div>
-
-      <div class="seg" role="tablist" aria-label="Kayıt veya giriş" style="margin-bottom:14px;">
+    <div class="stage auth-card">
+      <div class="seg" role="tablist" aria-label="Kayıt veya giriş" style="margin-bottom:18px;">
         <button type="button" id="auth-tab-register" class="active" role="tab" aria-selected="true" data-action="auth-mode" data-arg="register">İlk Kez Kayıt Ol</button>
         <button type="button" id="auth-tab-signin" role="tab" aria-selected="false" data-action="auth-mode" data-arg="signin">Hesabım Var</button>
       </div>
@@ -76,12 +74,12 @@
         <div class="reg-avatar-wrap">
           <label class="reg-avatar-picker" for="auth-avatar-input" title="Profil fotoğrafı ekle">
             <div id="reg-avatar-preview" class="reg-avatar-circle">
-              <svg class="icon" viewBox="0 0 24 24" style="width:30px;height:30px;stroke:var(--cyan);"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <svg class="icon" viewBox="0 0 24 24" style="width:28px;height:28px;stroke:var(--muted);"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
             </div>
             <span class="reg-avatar-cam">+</span>
           </label>
           <input type="file" id="auth-avatar-input" class="visually-hidden" accept="image/png,image/jpeg,image/webp">
-          <div class="reg-avatar-hint" id="reg-avatar-hint">Profil Fotoğrafı Ekle (isteğe bağlı)</div>
+          <div class="reg-avatar-hint" id="reg-avatar-hint">Profil fotoğrafı ekle (isteğe bağlı)</div>
         </div>
 
         <label class="field-label" for="auth-name">İsim Soyisim</label>
@@ -99,11 +97,11 @@
             <span class="input-prefix">+90</span>
             <input type="tel" id="auth-id" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
           </div>
-          <button type="button" class="icon-btn" style="width:auto; padding:0 12px; font-size:12px; color:var(--cyan);" id="otp-req-btn" data-action="request-otp" title="İsteğe bağlı 2FA OTP doğrulaması">OTP Al</button>
+          <button type="button" class="subtle-pill-btn" id="otp-req-btn" data-action="request-otp" title="İsteğe bağlı 2FA OTP kodu">OTP Al</button>
         </div>
 
         <label class="field-label" for="auth-about">Hakkımda (isteğe bağlı)</label>
-        <input type="text" id="auth-about" placeholder="Müsait — Quantum RSA aktif" maxlength="140">
+        <input type="text" id="auth-about" placeholder="Müsait" maxlength="140">
 
         <div id="otp-box" class="hidden" style="margin-top:10px;">
           <label class="field-label" for="auth-otp">6 Haneli 2FA OTP Kodu <span id="otp-preview-hint" class="mono" style="color:var(--cyan);"></span></label>
@@ -111,33 +109,28 @@
         </div>
 
         <div class="remember-device-note">
-          <span>🔒</span>
-          <span>Bilgilerini yalnızca <b>1 kez</b> girersin. Bu cihaz güvenli HttpOnly çereziyle 1 yıl boyunca otomatik hatırlanır — sonraki girişlerde doğrudan sohbetlere geçersin.</span>
+          <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;stroke:var(--cyan);margin-top:1px;"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          <span>Bilgilerini yalnızca bir kez girersin. Bu cihaz otomatik hatırlanır, sonraki girişlerde doğrudan sohbetlerin açılır.</span>
         </div>
 
-        <button type="button" class="btn btn-primary" id="auth-submit" data-action="register">Kayıt Ol ve Sohbete Başla</button>
+        <button type="button" class="btn btn-primary" id="auth-submit" data-action="register">Kayıt Ol ve Başla</button>
       </div>
 
       <!-- TAB 2: KAYITLI HESAP (SADECE TELEFON NUMARASIYLA DİREKT GİRİŞ) -->
       <div id="auth-pane-signin" class="hidden">
-        <h1 class="title display" style="margin-top:4px;">Tekrar Hoş Geldin</h1>
-        <p class="subtitle">Kayıtlı telefon numaranı gir — profil fotoğrafın, @kullanıcı adın ve sohbetlerin anında geri yüklensin.</p>
+        <h1 class="title" style="margin-top:4px;">Tekrar hoş geldin</h1>
+        <p class="subtitle">Kayıtlı telefon numaranı gir — profilin ve sohbetlerin otomatik yüklensin.</p>
 
-        <label class="field-label" for="signin-phone">Kayıtlı Telefon Numarası</label>
+        <label class="field-label" for="signin-phone">Telefon Numarası</label>
         <div class="input-prefix-wrap">
           <span class="input-prefix">+90</span>
           <input type="tel" id="signin-phone" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
         </div>
 
-        <div class="remember-device-note">
-          <span>✓</span>
-          <span>Giriş yaptıktan sonra bu cihaz seni hatırlar, tekrar numara sormaz.</span>
-        </div>
-
-        <button type="button" class="btn btn-primary" id="signin-submit" data-action="login-phone">Direkt Giriş Yap</button>
+        <button type="button" class="btn btn-primary" id="signin-submit" data-action="login-phone">Giriş Yap</button>
       </div>
 
-      <button type="button" class="btn btn-secondary" id="demo-submit" data-action="demo-login" data-i18n="demoBtn">Kuantum RSA Demo Modunu Dene (Çevrimdışı)</button>
+      <button type="button" class="link-btn subtle-demo-link" id="demo-submit" data-action="demo-login" data-i18n="demoBtn">Çevrimdışı demo modunu dene</button>
       <div id="auth-error" class="hidden" role="alert"></div>
     </div>
   </main>
@@ -147,29 +140,37 @@
 <div id="screen-main" class="screen hidden">
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-header">
-      <div class="who-chip" role="button" tabindex="0" style="cursor:pointer;" data-action="open-profile" aria-label="Profili düzenle">
+      <div class="who-chip" role="button" tabindex="0" data-action="open-profile" aria-label="Profili düzenle">
         <span class="who-avatar" id="me-initial"></span>
         <b id="home-user-name"></b>
       </div>
-      <div class="sidebar-title" style="flex:none;"></div>
-      <button type="button" class="icon-btn" aria-label="Durumlar ve Güncellemeler" data-action="open-status" title="Durumlar (24 Saat)">
-        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="14 5"/><circle cx="12" cy="12" r="3"/></svg>
+      <div class="sidebar-spacer"></div>
+      <button type="button" class="icon-btn ghost" aria-label="Durumlar" data-action="open-status" title="Durumlar">
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="14 5"/><circle cx="12" cy="12" r="2.5"/></svg>
       </button>
-      <button type="button" class="icon-btn" aria-label="Kuantum RSA Güvenlik Denetimi" data-action="open-inspector" title="Kuantum RSA Güvenlik Denetimi">
-        <svg class="icon" viewBox="0 0 24 24" style="stroke:var(--cyan);"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+      <button type="button" class="icon-btn ghost" aria-label="Güvenlik Denetimi" data-action="open-inspector" title="Şifreleme ve Güvenlik">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
       </button>
-      <button type="button" class="icon-btn desktop-only" id="new-chat-btn" aria-label="Yeni sohbet" data-action="open-new-chat">
+      <button type="button" class="icon-btn ghost desktop-only" id="new-chat-btn" aria-label="Yeni sohbet" data-action="open-new-chat" title="Yeni sohbet">
         <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </button>
-      <button type="button" class="icon-btn desktop-only" aria-label="Ayarlar" data-action="open-settings">
+      <button type="button" class="icon-btn ghost desktop-only" aria-label="Ayarlar" data-action="open-settings" title="Ayarlar">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
     </div>
+
+    <div class="sidebar-search-wrap">
+      <div class="sidebar-search-box">
+        <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;color:var(--muted);"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="search" id="sidebar-search-input" placeholder="Sohbetlerde ara...">
+      </div>
+    </div>
+
     <div class="list-filter-row" id="list-filter-row"></div>
     <div class="room-list" id="room-list"></div>
 
     <button type="button" class="fab mobile-only" aria-label="Yeni sohbet" data-action="open-new-chat">
-      <svg class="icon" viewBox="0 0 24 24" style="width:22px;height:22px; stroke:#04211d;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <svg class="icon" viewBox="0 0 24 24" style="width:22px;height:22px; stroke:#0b141a;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
     </button>
 
     <nav class="bottom-nav mobile-only" aria-label="Ana gezinme">
@@ -178,7 +179,7 @@
         <span>Sohbetler</span>
       </button>
       <button type="button" class="bn-item" id="bn-status" data-action="bottom-tab" data-arg="status">
-        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="14 5"/><circle cx="12" cy="12" r="3"/></svg>
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="14 5"/><circle cx="12" cy="12" r="2.5"/></svg>
         <span>Durum</span>
       </button>
       <button type="button" class="bn-item" id="bn-contacts" data-action="bottom-tab" data-arg="contacts">
@@ -194,84 +195,104 @@
 
   <section class="chat-pane mobile-hidden" id="chat-pane">
     <div class="chat-empty" id="chat-empty">
-      <svg class="icon" viewBox="0 0 24 24" style="stroke:var(--cyan);"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
-      <p>Soldan bir sohbet seç ya da yeni bir Kuantum RSA şifreli sohbet başlat.</p>
+      <div class="chat-empty-mark">
+        <svg class="icon" viewBox="0 0 24 24" style="width:32px;height:32px;stroke:var(--muted);"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5A8.5 8.5 0 1 1 21 11.5z"/></svg>
+      </div>
+      <h2>Quantro Messenger</h2>
+      <p>Soldan bir sohbet seç ya da yeni bir konuşma başlat.</p>
+      <div class="chat-empty-e2ee">
+        <svg class="icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        <span>Kişisel mesajların uçtan uca şifrelenir</span>
+      </div>
     </div>
 
-    <div id="chat-active" class="hidden" style="display:flex; flex-direction:column; height:100%;">
+    <div id="chat-active" class="hidden" style="display:flex; flex-direction:column; height:100%; position:relative;">
       <header class="room-header">
-        <button type="button" class="back" data-action="close-room" aria-label="Sohbet listesine dön">
-          <svg class="icon" viewBox="0 0 24 24" style="width:17px;height:17px;"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        <button type="button" class="icon-btn ghost back" data-action="close-room" aria-label="Sohbet listesine dön">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
         </button>
+        <div id="room-header-avatar" class="room-avatar small"></div>
         <div class="room-meta">
           <div class="rname" id="room-name-label"></div>
-          <div class="rsub mono" id="room-sub-label"></div>
+          <div class="rsub" id="room-sub-label"></div>
         </div>
-        <button type="button" class="q-pill" id="room-quantum-pill" data-action="open-inspector">⚛ Q-RSA·PFS</button>
-        <button type="button" class="icon-btn" aria-label="Şifreli sesli arama" title="Şifreli Sesli Arama" data-action="call-audio">
-          <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+        <button type="button" class="icon-btn ghost" id="room-quantum-pill" aria-label="Uçtan uca şifreleme bilgisi" title="Uçtan uca şifreleme doğrulaması" data-action="open-inspector">
+          <svg class="icon" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
         </button>
-        <button type="button" class="icon-btn" aria-label="Şifreli görüntülü arama" title="Şifreli Görüntülü Arama" data-action="call-video">
-          <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+        <button type="button" class="icon-btn ghost" aria-label="Sesli arama" title="Sesli arama" data-action="call-audio">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
         </button>
-        <button type="button" class="icon-btn" id="ttl-btn" aria-label="Süreli mesajlar" title="Süreli Mesajlar" data-action="cycle-ttl">
-          <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <button type="button" class="icon-btn ghost" aria-label="Görüntülü arama" title="Görüntülü arama" data-action="call-video">
+          <svg class="icon" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
         </button>
-        <button type="button" class="icon-btn" id="star-filter-btn" aria-label="Yıldızlı mesajlar" title="Yıldızlı Mesajlar" data-action="toggle-star-filter">
-          <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        <button type="button" class="icon-btn ghost" id="ttl-btn" aria-label="Süreli mesajlar" title="Süreli mesajlar" data-action="cycle-ttl">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
         </button>
-        <div class="group-badge hidden" id="room-group-badge" role="button" tabindex="0" style="cursor:pointer;" data-action="open-group" aria-label="Grup bilgisini aç">grup</div>
-        <button type="button" class="icon-btn" aria-label="Sohbette ara" data-action="toggle-search">
-          <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <button type="button" class="icon-btn ghost" id="star-filter-btn" aria-label="Yıldızlı mesajlar" title="Yıldızlı mesajlar" data-action="toggle-star-filter">
+          <svg class="icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        </button>
+        <button type="button" class="group-badge hidden" id="room-group-badge" data-action="open-group" aria-label="Grup bilgisi">Grup</button>
+        <button type="button" class="icon-btn ghost" aria-label="Sohbette ara" title="Sohbette ara" data-action="toggle-search">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
         </button>
       </header>
-      <div class="q-banner" id="room-quantum-banner" data-action="open-inspector">
-        🔒 <strong>Zero-Trust BFF + Kuantum RSA-4096 + PFS</strong> aktif
-      </div>
+
       <div id="pinned-msg-bar" class="pinned-msg-bar hidden" data-action="jump-pinned">
-        <span>📌</span>
+        <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;color:var(--cyan);"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
         <span id="pinned-msg-text" class="pinned-msg-text"></span>
-        <button type="button" class="icon-btn" style="width:24px;height:24px;" aria-label="Sabiti kaldır" data-action="unpin-msg">✕</button>
-      </div>
-      <div id="msg-search-bar" class="hidden" style="display:flex; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line); background:var(--panel);">
-        <input type="text" id="msg-search-input" placeholder="Bu sohbette ara..." style="flex:1; padding:9px 12px;">
-        <button type="button" class="icon-btn" aria-label="Aramayı kapat" data-action="toggle-search">
+        <button type="button" class="icon-btn ghost" style="width:26px;height:26px;" aria-label="Sabiti kaldır" data-action="unpin-msg">
           <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
+
+      <div id="msg-search-bar" class="hidden" style="display:flex; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line); background:var(--panel);">
+        <input type="text" id="msg-search-input" placeholder="Bu sohbette ara..." style="flex:1; padding:9px 12px;">
+        <button type="button" class="icon-btn ghost" aria-label="Aramayı kapat" data-action="toggle-search">
+          <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
       <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Sohbet mesajları"></div>
+      <button type="button" id="scroll-new-pill" class="scroll-new-pill hidden" data-action="scroll-to-bottom">
+        <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>
+        <span id="scroll-new-label">Yeni mesaj</span>
+      </button>
       <div id="typing-indicator" class="typing-indicator hidden" aria-live="polite"></div>
 
       <div id="reply-preview-bar" class="composer-context-bar hidden">
         <div style="flex:1; min-width:0;">
-          <div style="font-size:11.5px; color:var(--cyan); font-weight:600;" id="reply-sender"></div>
-          <div style="font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" id="reply-text"></div>
+          <div style="font-size:12px; color:var(--cyan); font-weight:600;" id="reply-sender"></div>
+          <div style="font-size:12.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" id="reply-text"></div>
         </div>
-        <button type="button" class="icon-btn" style="width:26px;height:26px;" aria-label="Yanıtlamayı iptal et" data-action="cancel-reply">✕</button>
+        <button type="button" class="icon-btn ghost" style="width:28px;height:28px;" aria-label="Yanıtlamayı iptal et" data-action="cancel-reply">
+          <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
       </div>
       <div id="edit-indicator" class="composer-context-bar hidden">
-        <div style="flex:1; font-size:12px; color:var(--muted);">Mesaj düzenleniyor (yeniden şifrelenir)</div>
-        <button type="button" class="icon-btn" style="width:26px;height:26px;" aria-label="Düzenlemeyi iptal et" data-action="cancel-edit">✕</button>
+        <div style="flex:1; font-size:12.5px; color:var(--muted);">Mesaj düzenleniyor</div>
+        <button type="button" class="icon-btn ghost" style="width:28px;height:28px;" aria-label="Düzenlemeyi iptal et" data-action="cancel-edit">
+          <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
       </div>
 
       <form class="composer" id="composer-form">
         <input type="file" id="attachment-input" class="visually-hidden" accept="image/*,video/*,.pdf,.doc,.docx,.zip,.txt">
-        <button type="button" class="icon-btn" aria-label="Şifreli dosya ekle" title="E2EE Şifreli Dosya Ekle" data-action="pick-attachment">
-          <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+        <button type="button" class="icon-btn ghost" aria-label="Dosya ekle" title="Dosya ekle" data-action="pick-attachment">
+          <svg class="icon" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
         </button>
-        <button type="button" class="icon-btn" aria-label="Şifreli anket oluştur" title="Anket Oluştur" data-action="open-poll">
-          <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+        <button type="button" class="icon-btn ghost" aria-label="Anket oluştur" title="Anket oluştur" data-action="open-poll">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
         </button>
-        <button type="button" class="icon-btn" id="view-once-btn" aria-label="Tek seferlik görüntüleme" title="Tek Seferlik Mesaj (View Once)" data-action="toggle-view-once">
-          <span class="mono" style="font-size:13px; font-weight:700;">①</span>
+        <button type="button" class="icon-btn ghost" id="view-once-btn" aria-label="Tek seferlik görüntüleme" title="Tek seferlik mesaj" data-action="toggle-view-once">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="18 5"/><path d="M12 8v8M10 10l2-2"/></svg>
         </button>
         <label for="msg-input" class="visually-hidden" data-i18n="composerPlaceholder">Mesaj yaz</label>
-        <input type="text" id="msg-input" placeholder="Kuantum RSA şifreli mesaj yaz..." maxlength="1000" data-i18n-placeholder="composerPlaceholder">
-        <button type="button" class="icon-btn" id="mic-btn" aria-label="Sesli mesaj kaydet" data-action="toggle-voice">
-          <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg>
+        <input type="text" id="msg-input" placeholder="Mesaj yazın..." maxlength="1000" data-i18n-placeholder="composerPlaceholder">
+        <button type="button" class="icon-btn ghost" id="mic-btn" aria-label="Sesli mesaj kaydet" title="Sesli mesaj" data-action="toggle-voice">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg>
         </button>
         <button type="submit" class="send-btn" id="send-btn" aria-label="Gönder">
-          <svg class="icon" viewBox="0 0 24 24" style="stroke:#04211d;"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+          <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;stroke:#0b141a;"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
         </button>
       </form>
     </div>
@@ -279,11 +300,11 @@
 </div>
 
 <!-- ======================= WEBRTC CALL OVERLAY ======================= -->
-<div id="call-overlay" class="call-overlay hidden" role="dialog" aria-label="Şifreli Arama">
+<div id="call-overlay" class="call-overlay hidden" role="dialog" aria-label="Arama">
   <div style="text-align:center;">
-    <span class="q-pill">🔒 DTLS-SRTP + Kuantum RSA Uçtan Uca Şifreli Arama</span>
-    <h2 id="call-peer-name" class="display" style="margin:12px 0 4px; font-size:22px;"></h2>
-    <div id="call-status-text" class="mono" style="color:var(--cyan); font-size:13px;">Bağlanıyor...</div>
+    <div class="call-e2ee-label">Uçtan uca şifreli arama</div>
+    <h2 id="call-peer-name" style="margin:8px 0 4px; font-size:22px; font-weight:600;"></h2>
+    <div id="call-status-text" style="color:var(--cyan); font-size:13px;">Bağlanıyor...</div>
   </div>
   <div class="call-stage">
     <div id="call-avatar" class="call-avatar-lg">?</div>
@@ -291,10 +312,18 @@
     <video id="call-local-video" class="call-local-video hidden" autoplay playsinline muted></video>
   </div>
   <div class="call-controls">
-    <button type="button" class="call-btn accept hidden" id="call-accept-btn" aria-label="Aramayı kabul et" data-action="call-accept">✓</button>
-    <button type="button" class="call-btn" id="call-mute-btn" aria-label="Mikrofonu kapat/aç" data-action="call-mute">🎤</button>
-    <button type="button" class="call-btn" id="call-cam-btn" aria-label="Kamerayı kapat/aç" data-action="call-cam">📹</button>
-    <button type="button" class="call-btn danger" aria-label="Aramayı sonlandır" data-action="call-hangup">✕</button>
+    <button type="button" class="call-btn accept hidden" id="call-accept-btn" aria-label="Aramayı kabul et" data-action="call-accept">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+    </button>
+    <button type="button" class="call-btn" id="call-mute-btn" aria-label="Mikrofonu kapat/aç" data-action="call-mute">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg>
+    </button>
+    <button type="button" class="call-btn" id="call-cam-btn" aria-label="Kamerayı kapat/aç" data-action="call-cam">
+      <svg class="icon" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+    </button>
+    <button type="button" class="call-btn danger" aria-label="Aramayı sonlandır" data-action="call-hangup">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
   </div>
 </div>
 
@@ -302,8 +331,8 @@
 <div id="lightbox-overlay" class="lightbox-overlay hidden" data-backdrop="lightbox-overlay">
   <img id="lightbox-img" src="" alt="Önizleme">
   <div class="lightbox-bar">
-    <a id="lightbox-download" class="q-pill" download="quantro-media">İndir</a>
-    <button type="button" class="q-pill violet" data-action="close-overlay" data-arg="lightbox-overlay">Kapat</button>
+    <a id="lightbox-download" class="wp-pill-btn active" download="quantro-media">İndir</a>
+    <button type="button" class="wp-pill-btn" data-action="close-overlay" data-arg="lightbox-overlay">Kapat</button>
   </div>
 </div>
 
@@ -311,15 +340,15 @@
 <div id="poll-overlay" class="overlay hidden" data-backdrop="poll-overlay">
   <div class="sheet">
     <div class="sheet-handle"></div>
-    <div class="sheet-title">Şifreli Anket Oluştur</div>
-    <div class="sheet-sub">Anket sorusu ve seçenekler Kuantum RSA ile uçtan uca şifrelenir.</div>
+    <div class="sheet-title">Anket Oluştur</div>
+    <div class="sheet-sub">Anket sorusu ve oylar uçtan uca şifrelenir.</div>
     <label class="field-label" for="poll-question">Soru</label>
     <input type="text" id="poll-question" placeholder="Örn: Toplantı saat kaçta olsun?" maxlength="160">
     <label class="field-label" for="poll-opt-1">Seçenek 1</label>
     <input type="text" id="poll-opt-1" placeholder="Seçenek 1" maxlength="80">
     <label class="field-label" for="poll-opt-2">Seçenek 2</label>
     <input type="text" id="poll-opt-2" placeholder="Seçenek 2" maxlength="80">
-    <label class="field-label" for="poll-opt-3">Seçenek 3 (opsiyonel)</label>
+    <label class="field-label" for="poll-opt-3">Seçenek 3 (isteğe bağlı)</label>
     <input type="text" id="poll-opt-3" placeholder="Seçenek 3" maxlength="80">
     <button type="button" class="btn btn-primary" data-action="create-poll">Anketi Gönder</button>
     <button type="button" class="link-btn" data-action="close-overlay" data-arg="poll-overlay">Vazgeç</button>
@@ -330,8 +359,8 @@
 <div id="quantum-inspector-overlay" class="overlay hidden" data-backdrop="quantum-inspector-overlay">
   <div class="sheet">
     <div class="sheet-handle"></div>
-    <div class="sheet-title" data-i18n="securityInspector">Kuantum RSA Güvenlik Denetimi</div>
-    <div class="sheet-sub">QRSA1 v6 — Zero-Trust BFF + ANU QRNG + BB84 + Double Ratchet PFS + RSA-4096</div>
+    <div class="sheet-title" data-i18n="securityInspector">Şifreleme ve Güvenlik</div>
+    <div class="sheet-sub">Kuantum RSA-4096 · Double Ratchet PFS · BB84 QKD</div>
     <div id="quantum-inspector-body"></div>
     <button type="button" class="link-btn" data-action="close-overlay" data-arg="quantum-inspector-overlay" data-i18n="closeBtn">Kapat</button>
   </div>
@@ -342,7 +371,7 @@
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-title" data-i18n="newChatTitle">Yeni sohbet</div>
-    <div class="sheet-sub" data-i18n="newChatSubtitle">Bir telefon numarasıyla şifreli sohbet başlat ya da grup kur.</div>
+    <div class="sheet-sub" data-i18n="newChatSubtitle">Bir telefon numarasıyla sohbet başlat ya da grup kur.</div>
     <div class="seg" role="tablist" aria-label="Sohbet türü">
       <button type="button" id="nc-tab-direct" class="active" role="tab" aria-selected="true" data-action="nc-mode" data-arg="direct" data-i18n="tabPerson">Kişi</button>
       <button type="button" id="nc-tab-group" role="tab" aria-selected="false" data-action="nc-mode" data-arg="group" data-i18n="tabGroup">Grup</button>
@@ -351,7 +380,7 @@
       <label class="field-label" for="nc-phone" data-i18n="fieldPhone">Telefon numarası</label>
       <input type="tel" id="nc-phone" placeholder="5xx xxx xx xx" inputmode="numeric">
       <button type="button" class="btn btn-primary" id="nc-direct-submit" data-action="start-direct" data-i18n="startChatBtn">Sohbeti Başlat</button>
-      <button type="button" class="link-btn" data-action="start-self-chat">Kendimle şifreli sohbet et (notlarım)</button>
+      <button type="button" class="link-btn" data-action="start-self-chat">Kendime mesaj gönder (Kişisel notlarım)</button>
     </div>
     <div id="nc-pane-group" class="hidden">
       <label class="field-label" for="nc-group-name" data-i18n="groupNameLabel">Grup adı</label>
@@ -389,17 +418,21 @@
     <label class="field-label" for="group-name-input" data-i18n="groupNameLabel">Grup adı</label>
     <div style="display:flex; gap:8px;">
       <input type="text" id="group-name-input" maxlength="40" style="flex:1;">
-      <button type="button" class="icon-btn" aria-label="Adı kaydet" data-action="rename-group">✓</button>
+      <button type="button" class="icon-btn" aria-label="Adı kaydet" data-action="rename-group">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+      </button>
     </div>
     <div class="field-label" style="margin-top:16px;" data-i18n="membersLabel">Üyeler</div>
     <div id="group-members-list" style="max-height:220px; overflow-y:auto; margin-top:4px;"></div>
     <label class="field-label" for="group-add-phone" data-i18n="addMemberLabel">Üye ekle (telefon numarası)</label>
     <div style="display:flex; gap:8px;">
       <input type="tel" id="group-add-phone" placeholder="5xx xxx xx xx" inputmode="numeric" style="flex:1;">
-      <button type="button" class="icon-btn" aria-label="Üye ekle" data-action="add-member">+</button>
+      <button type="button" class="icon-btn" aria-label="Üye ekle" data-action="add-member">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
     </div>
     <div id="group-error" class="hidden" role="alert"></div>
-    <button type="button" class="btn" style="background:rgba(240,113,107,0.12); color:var(--danger); margin-top:18px;" data-action="leave-group" data-i18n="leaveGroupBtn">Gruptan Ayrıl</button>
+    <button type="button" class="btn btn-danger-soft" style="margin-top:18px;" data-action="leave-group" data-i18n="leaveGroupBtn">Gruptan Ayrıl</button>
     <button type="button" class="link-btn" data-action="close-overlay" data-arg="group-overlay" data-i18n="closeBtn">Kapat</button>
   </div>
 </div>
@@ -412,7 +445,7 @@
       <button type="button" class="ma-action" data-action="qa-pin"><span id="qa-pin-label">Sohbeti sabitle</span></button>
       <button type="button" class="ma-action" data-action="qa-mute"><span id="qa-mute-label">Sessize al</span></button>
       <button type="button" class="ma-action" data-action="qa-archive"><span id="qa-archive-label">Arşivle</span></button>
-      <button type="button" class="ma-action" data-action="qa-lock"><span id="qa-lock-label">🔒 Sohbeti kilitle</span></button>
+      <button type="button" class="ma-action" data-action="qa-lock"><span id="qa-lock-label">Sohbeti kilitle</span></button>
     </div>
     <button type="button" class="link-btn" data-action="close-overlay" data-arg="room-quick-actions-overlay">Vazgeç</button>
   </div>
@@ -422,11 +455,11 @@
 <div id="message-action-overlay" class="overlay hidden" data-backdrop="message-action-overlay">
   <div class="sheet">
     <div class="sheet-handle"></div>
-    <div id="ma-reactions" style="display:flex; justify-content:space-between; padding:4px 4px 18px;"></div>
+    <div id="ma-reactions" style="display:flex; justify-content:space-between; padding:4px 4px 16px;"></div>
     <div class="ma-actions">
       <button type="button" class="ma-action" data-action="msg-reply">Yanıtla</button>
-      <button type="button" class="ma-action" data-action="msg-pin">📌 Sohbette Sabitle</button>
-      <button type="button" class="ma-action" data-action="msg-star">★ Yıldızla / Kaldır</button>
+      <button type="button" class="ma-action" data-action="msg-pin">Sohbette sabitle</button>
+      <button type="button" class="ma-action" data-action="msg-star">Yıldızla / Kaldır</button>
       <button type="button" class="ma-action" data-action="msg-forward">İlet</button>
       <button type="button" class="ma-action" id="ma-edit-btn" data-action="msg-edit">Düzenle</button>
       <button type="button" class="ma-action" id="ma-delete-btn" style="color:var(--danger);" data-action="msg-delete">Sil</button>
@@ -440,31 +473,31 @@
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-title">Mesajı ilet</div>
-    <div class="sheet-sub">Göndermek istediğin sohbetleri seç (Kuantum RSA ile yeniden şifrelenir).</div>
+    <div class="sheet-sub">Göndermek istediğin sohbetleri seç.</div>
     <div id="forward-room-list" style="max-height:280px; overflow-y:auto;"></div>
     <button type="button" class="btn btn-primary" data-action="confirm-forward">Gönder</button>
     <button type="button" class="link-btn" data-action="close-overlay" data-arg="forward-overlay">Vazgeç</button>
   </div>
 </div>
 
-<!-- ======================= STATUS / HİKAYELER (24 SAAT) ======================= -->
+<!-- ======================= STATUS / DURUMLAR (24 SAAT) ======================= -->
 <div id="status-overlay" class="overlay hidden" data-backdrop="status-overlay">
   <div class="sheet">
     <div class="sheet-handle"></div>
-    <div class="sheet-title">Durumlar (24 Saatlik Güncellemeler)</div>
-    <div class="sheet-sub">Durum güncellemeleri 24 saat sonra otomatik kaybolur ve gizlilik ayarınıza göre görünür.</div>
-    <label class="field-label" for="status-text-input">Yeni Durum Paylaş</label>
+    <div class="sheet-title">Durumlar</div>
+    <div class="sheet-sub">Güncellemeler 24 saat sonra otomatik olarak kaybolur.</div>
+    <label class="field-label" for="status-text-input">Yeni durum paylaş</label>
     <textarea id="status-text-input" rows="3" maxlength="500" placeholder="Ne düşünüyorsun?"></textarea>
-    <div class="wp-quick-chips" style="margin:8px 0;">
-      <button type="button" class="wp-color-dot active" style="background:#134e4a;" data-action="pick-status-bg" data-arg="#134e4a" aria-label="Zümrüt"></button>
-      <button type="button" class="wp-color-dot" style="background:#1e3a8a;" data-action="pick-status-bg" data-arg="#1e3a8a" aria-label="Lacivert"></button>
-      <button type="button" class="wp-color-dot" style="background:#4c1d95;" data-action="pick-status-bg" data-arg="#4c1d95" aria-label="Mor"></button>
+    <div class="wp-quick-chips" style="margin:10px 0;">
+      <button type="button" class="wp-color-dot active" style="background:#005c4b;" data-action="pick-status-bg" data-arg="#005c4b" aria-label="Zümrüt"></button>
+      <button type="button" class="wp-color-dot" style="background:#124e66;" data-action="pick-status-bg" data-arg="#124e66" aria-label="Okyanus"></button>
+      <button type="button" class="wp-color-dot" style="background:#3730a3;" data-action="pick-status-bg" data-arg="#3730a3" aria-label="İndigo"></button>
       <button type="button" class="wp-color-dot" style="background:#7f1d1d;" data-action="pick-status-bg" data-arg="#7f1d1d" aria-label="Bordo"></button>
       <button type="button" class="wp-color-dot" style="background:#78350f;" data-action="pick-status-bg" data-arg="#78350f" aria-label="Kehribar"></button>
-      <button type="button" class="wp-color-dot" style="background:#18181b;" data-action="pick-status-bg" data-arg="#18181b" aria-label="Siyah"></button>
+      <button type="button" class="wp-color-dot" style="background:#202c33;" data-action="pick-status-bg" data-arg="#202c33" aria-label="Grafit"></button>
     </div>
     <button type="button" class="btn btn-primary" data-action="post-status">Durumu Paylaş</button>
-    <h3 style="margin:16px 0 8px; font-size:13px; color:var(--muted);">Aktif Durumlar</h3>
+    <h3 style="margin:18px 0 8px; font-size:12.5px; color:var(--muted); font-weight:600;">Aktif Durumlar</h3>
     <div id="status-list"></div>
     <button type="button" class="link-btn" data-action="close-overlay" data-arg="status-overlay">Kapat</button>
   </div>
@@ -473,36 +506,38 @@
 <!-- ======================= APP LOCK PIN OVERLAY ======================= -->
 <div id="app-lock-overlay" class="wp-lock-screen hidden" role="dialog" aria-label="Uygulama Kilidi">
   <div class="wp-lock-box">
-    <div class="wp-lock-icon">🔒</div>
-    <h2 class="display" style="margin:8px 0 4px;">Quantro Kilitli</h2>
-    <p class="hint" style="margin-bottom:14px;">Devam etmek için 6 haneli uygulama kilidi PIN kodunuzu girin.</p>
+    <div class="wp-lock-icon">
+      <svg class="icon" viewBox="0 0 24 24" style="width:30px;height:30px;stroke:var(--cyan);"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+    </div>
+    <h2 style="margin:10px 0 4px; font-size:20px; font-weight:600;">Quantro Kilitli</h2>
+    <p class="hint" style="margin-bottom:14px;">Devam etmek için 6 haneli kilit PIN kodunu gir.</p>
     <input type="password" id="app-lock-pin-input" maxlength="6" inputmode="numeric" placeholder="••••••" style="text-align:center; letter-spacing:8px; font-size:20px;">
     <button type="button" class="btn btn-primary" data-action="unlock-app">Kilidi Aç</button>
     <div id="app-lock-error" class="hidden" role="alert"></div>
   </div>
 </div>
 
-<!-- ======================= SETTINGS (WHATSAPP FULL PARITY) ======================= -->
+<!-- ======================= SETTINGS ======================= -->
 <div id="settings-overlay" class="settings-modal hidden">
   <div id="wp-settings-toast" class="wp-toast hidden" role="status" aria-live="polite"></div>
   <div id="settings-list-view" class="settings-page">
     <div class="settings-topbar">
-      <button type="button" class="icon-btn" aria-label="Ayarları kapat" data-action="close-settings">
+      <button type="button" class="icon-btn ghost" aria-label="Ayarları kapat" data-action="close-settings">
         <svg class="icon" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
       </button>
       <div class="settings-title" data-i18n="settingsTitle">Ayarlar</div>
-      <button type="button" class="icon-btn" aria-label="Ayarlarda ara" data-wp-action="toggle-search">
+      <button type="button" class="icon-btn ghost" aria-label="Ayarlarda ara" data-wp-action="toggle-search">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
       </button>
     </div>
     <div id="wp-settings-search-bar" class="wp-search-bar hidden">
-      <input type="search" id="wp-settings-search-input" placeholder="Ayarlarda veya alt özelliklerde ara...">
+      <input type="search" id="wp-settings-search-input" placeholder="Ayarlarda ara...">
     </div>
     <div class="settings-menu" id="settings-menu"></div>
   </div>
   <div id="settings-detail-view" class="settings-page hidden">
     <div class="settings-topbar">
-      <button type="button" class="icon-btn" aria-label="Geri dön" data-action="settings-back">
+      <button type="button" class="icon-btn ghost" aria-label="Geri dön" data-action="settings-back">
         <svg class="icon" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
       </button>
       <div class="settings-title" id="settings-detail-title"></div>

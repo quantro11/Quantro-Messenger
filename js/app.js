@@ -96,6 +96,13 @@ function createInitialState() {
     statusBgColor: '#134e4a',
     lockedUnlocked: false,
     pendingAvatarData: null,
+    prevRoomSnap: {},
+    roomsLoadedOnce: false,
+    justArrivedRooms: new Set(),
+    incomingToastRoomId: null,
+    inRoomUnread: 0,
+    sidebarSearch: '',
+    localReadAt: {},
     wallpaper: 'default',
     pollVotes: {},
     renderedMsgSig: '',
@@ -311,19 +318,14 @@ async function getRoomRatchet(roomId) {
 
 function updateQuantumStatusPill() {
   const pill = document.getElementById('room-quantum-pill');
-  const banner = document.getElementById('room-quantum-banner');
   if (!pill || !state.qrsa.identity) return;
 
   const hasPeerRsa = state.activeRoom?.other_id && state.qrsa.peerBundles[state.activeRoom.other_id];
   const bits = state.qrsa.identity.publicBundle.modulusLength;
   const step = state.activeRoom && state.qrsa.ratchets[state.activeRoom.room_id] ? state.qrsa.ratchets[state.activeRoom.room_id].step : 0;
-  const ttlInfo = state.disappearingTtlSec ? ` · ⏱ ${TTL_STEPS.find((x) => x.sec === state.disappearingTtlSec)?.label || ''}` : '';
-
-  pill.textContent = hasPeerRsa ? `⚛ RSA-${bits}·PFS` : '⚛ Q-RSA·PFS';
-  pill.className = hasPeerRsa ? 'q-pill' : 'q-pill violet';
-  if (banner) {
-    banner.innerHTML = `🛡 <strong>Zero-Trust BFF + Kuantum RSA-${bits} + PFS (#${step})</strong> aktif${ttlInfo} (Detay)`;
-  }
+  const ttlInfo = state.disappearingTtlSec ? ` · Süreli (${TTL_STEPS.find((x) => x.sec === state.disappearingTtlSec)?.label || ''})` : '';
+  pill.style.color = hasPeerRsa ? 'var(--cyan)' : '';
+  pill.title = `Uçtan uca şifreli · RSA-${bits} · PFS #${step}${ttlInfo}`;
 }
 
 async function handleIncomingPublicKey(userId, rawBundle) {
@@ -573,17 +575,36 @@ async function handleStartDemoMode() {
     const peerRatchet = await QuantumRatchetSession.create({ roomId, quantumEntropy: state.qrsa.quantumEntropy });
 
     const welcomeEnc = await encryptMessage({
-      plaintext: 'Merhaba! v6.0 Zero-Trust BFF aktif: HTML ve JS içinde hiçbir veritabanı anahtarı yok, CSP script-src sadece self, tüm mesajlar RSA-OAEP-4096 + Double Ratchet PFS ile şifreleniyor.',
+      plaintext: 'Selam! Uçtan uca şifreli mesajlaşma hazır. Sağ üstteki kilit simgesinden güvenlik detaylarını inceleyebilirsin.',
       roomId, senderId: peerId, senderIdentity: peerIdentity,
       recipientBundles: { [myId]: await importPeerPublicBundle(state.qrsa.identity.publicBundle) },
       quantumEntropy: state.qrsa.quantumEntropy, qrngSource: state.qrsa.qrngSource, bb84Session: state.qrsa.bb84Session, ratchetSession: peerRatchet,
     });
     state.qrsa.lastWireSample = welcomeEnc.wire;
-    state.demoMessages[roomId] = [{ id: 'demo-msg-1', room_id: roomId, sender: 'Dr. Ada (Kuantum Lab)', sender_id: peerId, content: welcomeEnc.wire, created_at: new Date().toISOString() }];
-    state.rooms = [{ room_id: roomId, room_name: 'Dr. Ada (Kuantum Lab)', is_direct: true, other_id: peerId, other_name: 'Dr. Ada (Kuantum Lab)', last_message: '🔒 Kuantum RSA-4096 · PFS Şifreli', last_at: new Date().toISOString(), pinned: true }];
+    const room2Id = 'demo-room-kaan';
+    state.demoMessages[roomId] = [{ id: 'demo-msg-1', room_id: roomId, sender: 'Ada Yılmaz', sender_id: peerId, content: welcomeEnc.wire, created_at: new Date().toISOString() }];
+    state.demoMessages[room2Id] = [{ id: 'demo-msg-k1', room_id: room2Id, sender: 'Kaan Demir', sender_id: 'demo-peer-kaan', content: 'Akşamki toplantı notlarını paylaştım.', created_at: new Date(Date.now() - 120000).toISOString() }];
+    state.rooms = [
+      { room_id: roomId, room_name: 'Ada Yılmaz', is_direct: true, other_id: peerId, other_name: 'Ada Yılmaz', last_message: welcomeEnc.wire, last_at: new Date().toISOString(), last_sender_id: peerId, unread_count: 0, pinned: true },
+      { room_id: room2Id, room_name: 'Kaan Demir', is_direct: true, other_id: 'demo-peer-kaan', other_name: 'Kaan Demir', last_message: 'Akşamki toplantı notlarını paylaştım.', last_at: new Date(Date.now() - 120000).toISOString(), last_sender_id: 'demo-peer-kaan', unread_count: 1 },
+    ];
 
     await enterMainScreen();
     openRoom(state.rooms[0]);
+    // Realistic unseen incoming message demo on the background chat after 2.5s
+    setTimeout(() => {
+      if (!state.demoMode || !state.user) return;
+      const r2 = state.rooms.find((x) => x.room_id === room2Id);
+      if (!r2 || state.activeRoom?.room_id === room2Id) return;
+      const nowIso = new Date().toISOString();
+      state.demoMessages[room2Id].push({ id: 'demo-msg-k2', room_id: room2Id, sender: 'Kaan Demir', sender_id: 'demo-peer-kaan', content: 'Müsait olduğunda bir bakabilir misin?', created_at: nowIso });
+      r2.last_message = 'Müsait olduğunda bir bakabilir misin?';
+      r2.last_at = nowIso;
+      r2.unread_count = (Number(r2.unread_count) || 0) + 1;
+      triggerIncomingRoomEffect(r2);
+      renderListFilterRow();
+      renderRoomList();
+    }, 2500);
   } catch (err) {
     setStep(2, 'error');
     showError('auth-error', 'Demo başlatılamadı: ' + err.message);
@@ -680,14 +701,18 @@ async function enterMainScreen() {
 
 function startBffSyncPolling() {
   if (pollInterval) clearInterval(pollInterval);
+  let tick = 0;
   apiFetch('/api/rooms', { method: 'POST', body: { action: 'touch_presence' } }).catch(() => {});
   pollInterval = setInterval(async () => {
-    if (state.demoMode || !state.user || document.visibilityState !== 'visible') return;
+    if (state.demoMode || !state.user) return;
+    tick++;
+    const visible = document.visibilityState === 'visible';
+    if (!visible && tick % 2 !== 0) return;
     try {
       await loadRooms();
-      if (state.activeRoom) await loadMessages(true);
+      if (visible && state.activeRoom) await loadMessages(true);
     } catch { /* offline */ }
-  }, 4000);
+  }, 3000);
 }
 
 function startDisappearingWatcher() {
@@ -713,6 +738,9 @@ async function logout() {
   await clearPersistedSession();
   state = createInitialState();
   document.body.classList.remove('theme-light', 'theme-amoled', 'high-contrast', 'large-targets', 'font-large', 'font-xlarge', 'force-reduce-motion');
+  document.title = 'Quantro Messenger';
+  applyDynamicAppIcon('classic', false);
+  document.getElementById('incoming-msg-toast')?.classList.add('hidden');
   document.getElementById('auth-name').value = '';
   document.getElementById('auth-id').value = '';
   document.getElementById('otp-box').classList.add('hidden');
@@ -723,22 +751,146 @@ async function logout() {
   show('screen-auth');
 }
 
-// ---------------- Rooms ----------------
+// ---------------- Rooms & Live Unread Incoming Effects ----------------
+function avatarToneIndex(label) {
+  let h = 0;
+  const s = String(label || '');
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h % 6;
+}
+
+function buildAvatarHtml(label, avatarData, small = false) {
+  const cls = `room-avatar av-${avatarToneIndex(label)}${small ? ' small' : ''}`;
+  if (avatarData) return `<div class="${cls}"><img src="${escapeHtml(avatarData)}" alt="${escapeHtml(label)}"></div>`;
+  return `<div class="${cls}">${escapeHtml(initialOf(label))}</div>`;
+}
+
+function getRoomPreviewText(r) {
+  const ATT_LABEL = { image: 'Fotoğraf', video: 'Video', audio: 'Sesli mesaj', file: 'Dosya' };
+  if (r.last_attachment_type) return ATT_LABEL[r.last_attachment_type] || 'Dosya eki';
+  if (!r.last_message) return 'Henüz mesaj yok';
+  if (isEncryptedWire(r.last_message)) return 'Şifreli mesaj';
+  if (isKeyExchangeWire(r.last_message)) return 'Güvenlik anahtarı doğrulandı';
+  return r.last_message;
+}
+
+function getEffectiveUnread(r) {
+  if (!r) return 0;
+  if (state.activeRoom?.room_id === r.room_id && document.visibilityState === 'visible') return 0;
+  const localRead = state.localReadAt[r.room_id] || 0;
+  const lastTs = r.last_at ? new Date(r.last_at).getTime() : 0;
+  if (localRead && lastTs <= localRead) return 0;
+  return Math.max(0, Number(r.unread_count) || 0);
+}
+
+function updateUnreadTabIndicators() {
+  if (typeof document === 'undefined') return;
+  const totalUnread = (state.rooms || []).reduce((acc, r) => acc + getEffectiveUnread(r), 0);
+  document.title = totalUnread > 0 ? `(${totalUnread > 99 ? '99+' : totalUnread}) Quantro Messenger` : 'Quantro Messenger';
+  applyDynamicAppIcon(state.wpPrefs?.app_icon || 'classic', totalUnread > 0);
+}
+
+function showIncomingBanner(room) {
+  const toast = document.getElementById('incoming-msg-toast');
+  if (!toast || !room) return;
+  const label = room.is_direct ? (room.other_name || room.room_name) : room.room_name;
+  const preview = getRoomPreviewText(room);
+  state.incomingToastRoomId = room.room_id;
+
+  const av = document.getElementById('incoming-toast-avatar');
+  if (av) {
+    av.className = `incoming-toast-avatar av-${avatarToneIndex(label)}`;
+    av.innerHTML = room.other_avatar ? `<img src="${escapeHtml(room.other_avatar)}" alt="${escapeHtml(label)}">` : escapeHtml(initialOf(label));
+  }
+  const nameEl = document.getElementById('incoming-toast-name');
+  const prevEl = document.getElementById('incoming-toast-preview');
+  if (nameEl) nameEl.textContent = label;
+  if (prevEl) prevEl.textContent = preview;
+
+  toast.classList.remove('hidden');
+  clearTimeout(toast._hideTimer);
+  toast._hideTimer = setTimeout(() => { toast.classList.add('hidden'); }, 5200);
+}
+
+function triggerIncomingRoomEffect(room) {
+  if (!room) return;
+  state.justArrivedRooms.add(room.room_id);
+  setTimeout(() => {
+    state.justArrivedRooms.delete(room.room_id);
+    const el = document.querySelector(`.room-item[data-arg="${room.room_id}"]`);
+    el?.classList.remove('just-arrived');
+  }, 2600);
+
+  if (!room.muted) {
+    const tone = room.is_direct ? (state.wpPrefs?.msg_tone || 'quantro_pulse') : (state.wpPrefs?.group_tone || 'crystal');
+    playSynthTone(tone);
+  }
+
+  const label = room.is_direct ? (room.other_name || room.room_name) : room.room_name;
+  const preview = getRoomPreviewText(room);
+
+  if (document.visibilityState === 'visible') {
+    if (state.activeRoom?.room_id !== room.room_id) {
+      showIncomingBanner(room);
+    }
+  } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && state.user?.notifications_enabled !== false && !room.muted) {
+    try {
+      const n = new Notification(label, { body: preview, tag: `quantro-${room.room_id}`, icon: '/assets/icon.svg' });
+      n.addEventListener('click', () => { window.focus(); openRoom(room); n.close(); });
+    } catch { /* ignore */ }
+  }
+  updateUnreadTabIndicators();
+}
+
 async function loadRooms() {
-  if (state.demoMode) { renderRoomList(); return; }
+  if (state.demoMode) {
+    updateUnreadTabIndicators();
+    renderListFilterRow();
+    renderRoomList();
+    return;
+  }
   try {
     const res = await apiFetch('/api/rooms?resource=rooms');
-    state.rooms = res.rooms || [];
+    const incomingRooms = res.rooms || [];
+    const freshlyArrived = [];
+
+    if (state.roomsLoadedOnce) {
+      for (const r of incomingRooms) {
+        const prev = state.prevRoomSnap[r.room_id];
+        const newUnread = getEffectiveUnread(r);
+        const prevUnread = prev ? prev.unread_count : 0;
+        const isFromOther = !r.last_sender_id || r.last_sender_id !== state.user?.id;
+        const hasNewerTs = prev && r.last_at && prev.last_at && new Date(r.last_at).getTime() > new Date(prev.last_at).getTime();
+        const isNotViewing = state.activeRoom?.room_id !== r.room_id || document.visibilityState !== 'visible';
+        if (isFromOther && isNotViewing && (newUnread > prevUnread || (hasNewerTs && newUnread > 0))) {
+          freshlyArrived.push(r);
+        }
+      }
+    }
+
+    state.rooms = incomingRooms;
+    state.roomsLoadedOnce = true;
+    state.prevRoomSnap = {};
+    for (const r of incomingRooms) {
+      state.prevRoomSnap[r.room_id] = { last_at: r.last_at || null, unread_count: getEffectiveUnread(r) };
+    }
+
+    for (const r of freshlyArrived) triggerIncomingRoomEffect(r);
+    updateUnreadTabIndicators();
+    renderListFilterRow();
     renderRoomList();
   } catch { /* ignore transient offline */ }
 }
 
 function renderRoomList() {
   const box = document.getElementById('room-list');
+  if (!box) return;
   const lockedSet = new Set(state.wpPrefs?.locked_room_ids || []);
   let rooms = state.rooms;
 
-  if (state.activeListFilter === '__groups__') {
+  if (state.activeListFilter === '__unread__') {
+    rooms = rooms.filter((r) => getEffectiveUnread(r) > 0 && !lockedSet.has(r.room_id));
+  } else if (state.activeListFilter === '__groups__') {
     rooms = rooms.filter((r) => !r.is_direct && !lockedSet.has(r.room_id));
   } else if (state.activeListFilter === '__pinned__') {
     rooms = rooms.filter((r) => r.pinned && !lockedSet.has(r.room_id));
@@ -757,33 +909,50 @@ function renderRoomList() {
     rooms = rooms.filter((r) => (state.showArchived ? r.archived : !r.archived));
   }
 
-  const filterBanner = archivedCount ? `<div class="room-item" style="color:var(--muted); font-size:12.5px;" tabindex="0" role="button" data-action="toggle-archived">
-    <div class="room-avatar" style="background:var(--panel-2);">📦</div>
-    <div class="room-info"><div class="rname">${state.showArchived ? 'Sohbetlere dön' : 'Arşivlenmiş sohbetler'}</div>
+  const q = (state.sidebarSearch || '').trim().toLowerCase();
+  if (q) {
+    rooms = rooms.filter((r) => {
+      const label = (r.is_direct ? (r.other_name || r.room_name) : r.room_name) || '';
+      return label.toLowerCase().includes(q);
+    });
+  }
+
+  const archiveSvg = '<svg class="icon" viewBox="0 0 24 24" style="width:19px;height:19px;color:var(--cyan);"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>';
+  const filterBanner = archivedCount && !q ? `<div class="room-item" tabindex="0" role="button" data-action="toggle-archived">
+    <div class="room-avatar">${archiveSvg}</div>
+    <div class="room-info"><div class="rname">${state.showArchived ? 'Sohbetlere dön' : 'Arşivlenmiş'}</div>
     ${state.showArchived ? '' : `<div class="rpreview">${archivedCount} sohbet</div>`}</div></div>` : '';
 
   if (!rooms.length) {
-    box.innerHTML = filterBanner + `<div class="empty-sidebar"><p>${t('emptySidebar')}</p></div>`;
+    box.innerHTML = filterBanner + `<div class="empty-sidebar">${q ? 'Eşleşen sohbet bulunamadı.' : escapeHtml(t('emptySidebar'))}</div>`;
     return;
   }
 
-  const ATT_LABEL = { image: '🔒 Şifreli Fotoğraf', video: '🔒 Şifreli Video', audio: '🔒 Sesli mesaj', file: '🔒 Şifreli Dosya' };
+  const moreSvg = '<svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>';
   box.innerHTML = filterBanner + rooms.map((r) => {
     const label = r.is_direct ? (r.other_name || r.room_name) : r.room_name;
-    let previewText = 'Henüz mesaj yok';
-    if (r.last_attachment_type) previewText = ATT_LABEL[r.last_attachment_type] || '🔒 Şifreli Ek';
-    else if (r.last_message) {
-      previewText = isEncryptedWire(r.last_message) ? '🔒 Kuantum RSA · PFS Şifreli'
-        : isKeyExchangeWire(r.last_message) ? '🔑 Kuantum RSA Anahtar Değişimi' : escapeHtml(r.last_message);
-    }
+    const previewText = escapeHtml(getRoomPreviewText(r));
     const time = r.last_at ? new Date(r.last_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }) : '';
+    const unread = getEffectiveUnread(r);
+    const isJustArrived = state.justArrivedRooms.has(r.room_id);
     const active = state.activeRoom?.room_id === r.room_id ? 'active' : '';
-    return `<div class="room-item ${active}" tabindex="0" role="button" data-action="select-room" data-arg="${escapeHtml(r.room_id)}">
-      <div class="room-avatar">${initialOf(label)}</div>
-      <div class="room-info"><div class="rname">${escapeHtml(label)}</div><div class="rpreview">${previewText}</div></div>
-      <div style="display:flex; flex-direction:column; align-items:flex-end; gap:4px;">
+    const unreadCls = unread > 0 ? 'has-unread' : '';
+    const arrivedCls = isJustArrived ? 'just-arrived' : '';
+    return `<div class="room-item ${active} ${unreadCls} ${arrivedCls}" tabindex="0" role="button" data-action="select-room" data-arg="${escapeHtml(r.room_id)}">
+      <div class="room-avatar-wrap">
+        ${buildAvatarHtml(label, r.other_avatar, false)}
+        ${unread > 0 ? '<span class="room-unread-dot" aria-hidden="true"></span>' : ''}
+      </div>
+      <div class="room-info">
+        <div class="rname">${escapeHtml(label)}</div>
+        <div class="rpreview">${previewText}</div>
+      </div>
+      <div class="room-meta-col">
         <div class="room-time">${time}</div>
-        <button type="button" class="icon-btn" style="width:24px;height:24px;" data-action="room-quick-actions" data-arg="${escapeHtml(r.room_id)}">⋮</button>
+        <div class="room-meta-bottom">
+          ${unread > 0 ? `<span class="unread-badge" aria-label="${unread} okunmamış mesaj">${unread > 99 ? '99+' : unread}</span>` : ''}
+          <button type="button" class="icon-btn ghost room-more-btn" aria-label="Sohbet seçenekleri" data-action="room-quick-actions" data-arg="${escapeHtml(r.room_id)}">${moreSvg}</button>
+        </div>
       </div></div>`;
   }).join('');
 }
@@ -791,14 +960,17 @@ function renderRoomList() {
 function renderListFilterRow() {
   const row = document.getElementById('list-filter-row');
   if (!row) return;
-  const lockedCount = (state.wpPrefs?.locked_room_ids || []).length;
+  const lockedSet = new Set(state.wpPrefs?.locked_room_ids || []);
+  const lockedCount = lockedSet.size;
+  const unreadRooms = (state.rooms || []).filter((r) => !lockedSet.has(r.room_id) && !r.archived && getEffectiveUnread(r) > 0).length;
   const chips = [
     `<div class="filter-chip ${!state.activeListFilter ? 'active' : ''}" data-action="list-filter" data-arg="">Tümü</div>`,
+    `<div class="filter-chip ${state.activeListFilter === '__unread__' ? 'active' : ''}" data-action="list-filter" data-arg="__unread__">Okunmamış${unreadRooms ? ` (${unreadRooms})` : ''}</div>`,
     `<div class="filter-chip ${state.activeListFilter === '__groups__' ? 'active' : ''}" data-action="list-filter" data-arg="__groups__">Gruplar</div>`,
     `<div class="filter-chip ${state.activeListFilter === '__pinned__' ? 'active' : ''}" data-action="list-filter" data-arg="__pinned__">Sabitli</div>`,
   ];
   if (lockedCount > 0) {
-    chips.push(`<div class="filter-chip ${state.activeListFilter === '__locked__' ? 'active' : ''}" data-action="list-filter" data-arg="__locked__">🔒 Kilitli (${lockedCount})</div>`);
+    chips.push(`<div class="filter-chip ${state.activeListFilter === '__locked__' ? 'active' : ''}" data-action="list-filter" data-arg="__locked__">Kilitli (${lockedCount})</div>`);
   }
   for (const l of (state.contactLists || [])) {
     chips.push(`<div class="filter-chip ${state.activeListFilter === l.id ? 'active' : ''}" data-action="list-filter" data-arg="${escapeHtml(l.id)}">${escapeHtml(l.name)}</div>`);
@@ -813,11 +985,27 @@ async function openRoom(room) {
   state.activeRoom = room;
   state.renderedMsgSig = '';
   state.starredFilterOn = false;
+  state.inRoomUnread = 0;
+  state.localReadAt[room.room_id] = Date.now() + 2000;
+  room.unread_count = 0;
+  state.justArrivedRooms.delete(room.room_id);
+  document.getElementById('scroll-new-pill')?.classList.add('hidden');
+  if (state.incomingToastRoomId === room.room_id) {
+    document.getElementById('incoming-msg-toast')?.classList.add('hidden');
+  }
+  updateUnreadTabIndicators();
+  renderListFilterRow();
   renderRoomList();
+
   const label = room.is_direct ? (room.other_name || room.room_name) : room.room_name;
   document.getElementById('room-name-label').textContent = label;
+  const hdrAv = document.getElementById('room-header-avatar');
+  if (hdrAv) {
+    hdrAv.className = `room-avatar small av-${avatarToneIndex(label)}`;
+    hdrAv.innerHTML = room.other_avatar ? `<img src="${escapeHtml(room.other_avatar)}" alt="${escapeHtml(label)}">` : escapeHtml(initialOf(label));
+  }
   document.getElementById('room-group-badge').classList.toggle('hidden', room.is_direct);
-  document.getElementById('room-sub-label').textContent = state.demoMode ? 'çevrimiçi · Zero-Trust Demo' : (room.other_last_seen ? 'son görülme: ' + timeAgo(room.other_last_seen) : 'Zero-Trust BFF');
+  document.getElementById('room-sub-label').textContent = state.demoMode ? 'çevrimiçi' : (room.other_last_seen ? 'son görülme: ' + timeAgo(room.other_last_seen) : 'çevrimiçi');
   updateQuantumStatusPill();
 
   document.getElementById('chat-empty').classList.add('hidden');
@@ -866,6 +1054,7 @@ async function loadMessages(isPoll = false) {
     data = res.messages || [];
     ticks = res.ticks || [];
     reactions = res.reactions || [];
+    state.localReadAt[state.activeRoom.room_id] = Date.now() + 2000;
   }
 
   const sig = `${data.length}:${data[data.length - 1]?.id || ''}:${data[data.length - 1]?.edited_at || ''}:${data[data.length - 1]?.deleted_at || ''}:${reactions.length}`;
@@ -873,15 +1062,38 @@ async function loadMessages(isPoll = false) {
     applyTicks(ticks);
     return;
   }
-  state.renderedMsgSig = sig;
 
   const box = document.getElementById('messages');
-  box.innerHTML = '';
+  const existingIds = new Set(Array.from(box.querySelectorAll('[data-message-id]')).map((n) => n.dataset.messageId));
+  const wasAtBottom = !isPoll || (box.scrollHeight - box.scrollTop - box.clientHeight < 110);
+  state.renderedMsgSig = sig;
+
+  const lockSvg = '<svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+  const systemPill = `<div class="e2ee-system-pill" role="button" tabindex="0" data-action="open-inspector">${lockSvg}<span>Mesajlar ve aramalar uçtan uca şifrelenir.</span></div>`;
+
+  let newFromOtherCount = 0;
+  if (!isPoll) {
+    box.innerHTML = systemPill;
+  }
   if (!data.length) {
-    box.innerHTML = '<div style="margin:auto; text-align:center; color:var(--muted); padding:30px;"><p style="font-size:13.5px;">Henüz mesaj yok. İlk Kuantum RSA · PFS mesajını gönder.</p></div>';
+    box.innerHTML = systemPill + '<div style="margin:auto; text-align:center; color:var(--muted); padding:28px; font-size:13.5px;">Henüz mesaj yok. İlk mesajını gönder.</div>';
   } else {
-    for (const m of data) await renderMessage(m);
-    box.scrollTop = box.scrollHeight;
+    for (const m of data) {
+      const isNewIncoming = isPoll && !existingIds.has(m.id) && m.sender_id !== state.user?.id;
+      if (isNewIncoming) newFromOtherCount++;
+      await renderMessage(m, { isNewIncoming, autoScroll: false });
+    }
+    if (wasAtBottom) {
+      box.scrollTop = box.scrollHeight;
+      if (newFromOtherCount > 0 && state.wpPrefs?.conversation_tones) playSynthTone('recv_pop');
+    } else if (newFromOtherCount > 0) {
+      state.inRoomUnread += newFromOtherCount;
+      const pill = document.getElementById('scroll-new-pill');
+      const lbl = document.getElementById('scroll-new-label');
+      if (lbl) lbl.textContent = `${state.inRoomUnread} yeni mesaj`;
+      pill?.classList.remove('hidden');
+      if (state.wpPrefs?.conversation_tones) playSynthTone('recv_pop');
+    }
   }
   applyTicks(ticks);
   applyReactions(reactions);
@@ -952,9 +1164,11 @@ function bindSwipeToReply(row, msgId) {
   }, { passive: true });
 }
 
-async function renderMessage(m) {
+async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {}) {
   const box = document.getElementById('messages');
-  if (box.children.length === 1 && !box.children[0].dataset.messageId) box.innerHTML = '';
+  if (!box) return;
+  const emptyHint = box.querySelector('div:not(.e2ee-system-pill):not([data-message-id])');
+  if (emptyHint) emptyHint.remove();
 
   const mine = m.sender_id === state.user.id;
   let row = box.querySelector(`[data-message-id="${m.id}"]`);
@@ -964,7 +1178,7 @@ async function renderMessage(m) {
     box.appendChild(row);
     bindSwipeToReply(row, m.id);
   }
-  row.className = 'msg-row ' + (mine ? 'me' : 'them');
+  row.className = 'msg-row ' + (mine ? 'me' : 'them') + (isNewIncoming ? ' msg-incoming-pop' : '');
   const time = new Date(m.created_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
   if (m.deleted_at) { row.innerHTML = '<div class="bubble bubble-deleted">Bu mesaj silindi</div>'; return; }
 
@@ -976,7 +1190,7 @@ async function renderMessage(m) {
   if (structured?.__qrsa_type === 'timed') {
     row.dataset.expiresAt = String(structured.expiresAt);
     if (Date.now() >= structured.expiresAt) {
-      row.innerHTML = '<div class="bubble bubble-deleted">⏱ Süreli mesajın süresi doldu ve silindi</div>';
+      row.innerHTML = '<div class="bubble bubble-deleted">Süreli mesajın süresi doldu</div>';
       return;
     }
   }
@@ -985,28 +1199,23 @@ async function renderMessage(m) {
   let bodyHtml = '';
   if (structured?.__qrsa_type === 'poll') {
     bodyHtml = `<div class="poll-card" data-poll-id="${escapeHtml(structured.id)}">
-      <div class="poll-q">📊 ${escapeHtml(structured.question)}</div>
+      <div class="poll-q">${escapeHtml(structured.question)}</div>
       ${structured.options.map((opt, idx) => `<button type="button" class="poll-opt" data-action="vote-poll" data-arg="${escapeHtml(structured.id)}|${idx}" data-opt-idx="${idx}">
         <div class="poll-opt-bar" style="width:0%"></div><span>${escapeHtml(opt)}</span><span class="poll-opt-pct mono" style="font-size:11px; opacity:.8;">0 (0%)</span>
       </button>`).join('')}</div>`;
   } else if (structured?.__qrsa_type === 'view_once') {
     const opened = state.viewedOnceIds.has(m.id);
     bodyHtml = opened
-      ? '<div class="view-once-pill opened">① Açıldı · Tek seferlik mesaj</div>'
-      : `<button type="button" class="view-once-pill" data-action="reveal-view-once" data-arg="${escapeHtml(m.id)}" data-vo-text="${escapeHtml(structured.text || '')}">① Tek seferlik mesaj — Görüntülemek için dokun</button>`;
+      ? '<div class="view-once-pill opened">Açıldı · Tek seferlik mesaj</div>'
+      : `<button type="button" class="view-once-pill" data-action="reveal-view-once" data-arg="${escapeHtml(m.id)}" data-vo-text="${escapeHtml(structured.text || '')}">Tek seferlik mesaj — Görüntüle</button>`;
   } else if (structured?.__qrsa_type === 'timed') {
-    bodyHtml = `<div class="bubble-text">${escapeHtml(structured.text)}</div><div style="margin-top:4px;"><span class="ttl-tag">⏱ Süreli (${structured.ttlSec}s)</span></div>`;
+    bodyHtml = `<div class="bubble-text">${escapeHtml(structured.text)}</div><div style="margin-top:4px;"><span class="ttl-tag">Süreli (${structured.ttlSec}s)</span></div>`;
   } else if (!encAttachmentDesc && dec.plaintext) {
     bodyHtml = `<div class="bubble-text">${escapeHtml(dec.plaintext)}</div>`;
   }
 
-  const pfsLabel = dec.ratchetIndex !== null && dec.ratchetIndex !== undefined ? `·PFS#${dec.ratchetIndex}` : '';
-  const cryptoBadge = dec.encrypted
-    ? `<span class="msg-crypto-tag" title="${escapeHtml(dec.alg || 'QRSA1')}">⚛ ${dec.mode === 'rsa' ? 'RSA' : 'Q-RSA'}${pfsLabel}${dec.verified === true ? ' ✓' : ''}</span>`
-    : '<span class="msg-crypto-tag plain">şifresiz</span>';
-
   const starHtml = state.starredIds.has(m.id) ? '<span class="star-mark">★</span>' : '';
-  const pendingHtml = m._pending ? '<span class="ttl-tag">⏳ Kuyrukta</span>' : '';
+  const pendingHtml = m._pending ? '<span class="ttl-tag">Kuyrukta</span>' : '';
   const replyBlock = m.reply_to_id ? `<div class="reply-quote" data-action="scroll-msg" data-arg="${escapeHtml(m.reply_to_id)}">
       <div class="rq-sender">${escapeHtml(m.reply_to_sender || '')}</div>
       <div class="rq-text">${escapeHtml((m.reply_to_content || '').slice(0, 80))}</div></div>` : '';
@@ -1015,11 +1224,11 @@ async function renderMessage(m) {
     ${mine || state.activeRoom.is_direct ? '' : `<div class="msg-sender">${escapeHtml(m.sender)}</div>`}
     <div class="bubble" data-action="open-msg-actions" data-arg="${escapeHtml(m.id)}">
       ${replyBlock}${attachmentHtml(m, encAttachmentDesc)}${bodyHtml}
+      <div class="bubble-meta">${starHtml}${pendingHtml}${m.edited_at ? '<span class="edited-tag">düzenlendi</span>' : ''}<span>${time}</span>${mine ? `<span class="msg-tick" data-tick-for="${escapeHtml(m.id || '')}">${state.demoMode ? TICK_SVG.read : TICK_SVG.sent}</span>` : ''}</div>
     </div>
-    <div class="reactions-row" id="reactions-${escapeHtml(m.id)}"></div>
-    <div class="msg-time">${starHtml}${pendingHtml}${cryptoBadge}${m.edited_at ? '<span class="edited-tag">düzenlendi</span>' : ''}${time}${mine ? `<span class="msg-tick" data-tick-for="${escapeHtml(m.id || '')}">${state.demoMode ? TICK_SVG.read : TICK_SVG.sent}</span>` : ''}</div>`;
+    <div class="reactions-row" id="reactions-${escapeHtml(m.id)}"></div>`;
   hydrateAttachments(row, m, encAttachmentDesc);
-  box.scrollTop = box.scrollHeight;
+  if (autoScroll) box.scrollTop = box.scrollHeight;
 }
 
 // ---------------- Send, Edit, Delete, Attachments ----------------
@@ -1453,11 +1662,22 @@ async function saveSettings(patch) {
   applyUserPreferences(); applyLanguage();
 }
 
+function isLightHex(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return false;
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 155;
+}
+
 function applyUserPreferences() {
   if (!state.user) return;
   const theme = state.user.theme || 'dark';
   const prefersLight = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)')?.matches;
-  document.body.classList.toggle('theme-light', theme === 'light' || (theme === 'system' && prefersLight));
+  const isLight = theme === 'light' || (theme === 'system' && prefersLight);
+  document.body.classList.toggle('theme-light', isLight);
   document.body.classList.toggle('theme-amoled', theme === 'amoled');
   document.body.classList.remove('font-large', 'font-xlarge');
   if (state.user.font_scale === 'large') document.body.classList.add('font-large');
@@ -1465,8 +1685,14 @@ function applyUserPreferences() {
   document.body.classList.toggle('force-reduce-motion', !!state.user.reduce_motion);
   document.body.classList.toggle('high-contrast', !!state.wpPrefs?.high_contrast);
   document.body.classList.toggle('large-targets', !!state.wpPrefs?.large_targets);
-  if (state.user.bubble_color) document.documentElement.style.setProperty('--my-bubble', state.user.bubble_color);
-  if (state.wpPrefs?.app_icon) applyDynamicAppIcon(state.wpPrefs.app_icon);
+
+  const rawBubble = state.user.bubble_color;
+  const isLegacyNeon = !rawBubble || rawBubble.toLowerCase() === '#3ed6c4';
+  const effectiveBubble = isLegacyNeon ? (isLight ? '#d9fdd3' : '#005c4b') : rawBubble;
+  document.documentElement.style.setProperty('--my-bubble', effectiveBubble);
+  document.documentElement.style.setProperty('--my-bubble-text', isLightHex(effectiveBubble) ? '#111b21' : '#e9edef');
+
+  updateUnreadTabIndicators();
   const msgEl = document.getElementById('messages');
   if (msgEl) msgEl.setAttribute('aria-live', state.wpPrefs?.screen_reader_live === false ? 'off' : 'polite');
 }
@@ -1542,6 +1768,17 @@ function setupEventDelegation() {
     else if (file.type.startsWith('audio/')) type = 'audio';
     await uploadAndSendAttachment(file, type);
   });
+  document.getElementById('sidebar-search-input')?.addEventListener('input', (ev) => {
+    state.sidebarSearch = ev.target.value || '';
+    renderRoomList();
+  });
+  document.getElementById('messages')?.addEventListener('scroll', (ev) => {
+    const box = ev.target;
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < 60 && state.inRoomUnread > 0) {
+      state.inRoomUnread = 0;
+      document.getElementById('scroll-new-pill')?.classList.add('hidden');
+    }
+  });
   document.getElementById('msg-search-input')?.addEventListener('input', () => {
     const q = document.getElementById('msg-search-input').value.trim().toLowerCase();
     document.querySelectorAll('.msg-row').forEach((row) => {
@@ -1560,6 +1797,23 @@ function setupEventDelegation() {
     const arg = el.dataset.arg || '';
 
     switch (action) {
+      case 'open-incoming-toast': {
+        document.getElementById('incoming-msg-toast')?.classList.add('hidden');
+        const targetRoom = state.rooms.find((r) => r.room_id === state.incomingToastRoomId);
+        if (targetRoom) { closeSettings(); openRoom(targetRoom); }
+        return;
+      }
+      case 'dismiss-incoming-toast':
+        ev.stopPropagation();
+        document.getElementById('incoming-msg-toast')?.classList.add('hidden');
+        return;
+      case 'scroll-to-bottom': {
+        const box = document.getElementById('messages');
+        if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+        state.inRoomUnread = 0;
+        document.getElementById('scroll-new-pill')?.classList.add('hidden');
+        return;
+      }
       case 'auth-mode': return setAuthMode(arg);
       case 'request-otp': return handleRequestOtp();
       case 'register': case 'login': return handleRegister();

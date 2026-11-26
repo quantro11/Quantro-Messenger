@@ -534,3 +534,54 @@ BEGIN
   RETURN v_row;
 END;
 $$;
+
+
+-- 9. list_my_rooms() v7.2 — Gerçek okunmamış mesaj sayısı (unread_count), son gönderen ve profil fotoğrafı
+DROP FUNCTION IF EXISTS public.list_my_rooms();
+CREATE OR REPLACE FUNCTION public.list_my_rooms()
+RETURNS TABLE (
+  room_id uuid, room_name text, is_direct boolean,
+  pinned boolean, muted boolean, archived boolean,
+  other_id uuid, other_name text, other_phone text, other_last_seen timestamptz,
+  other_avatar text,
+  last_message text, last_attachment_type text, last_at timestamptz,
+  last_sender_id uuid, unread_count bigint
+) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT
+    r.id AS room_id, r.name AS room_name, r.is_direct,
+    rm.pinned, rm.muted, rm.archived,
+    ou.id AS other_id,
+    coalesce(uc.saved_name, ou.display_name, r.name) AS other_name,
+    ou.identifier AS other_phone,
+    CASE WHEN ou.last_seen_visible THEN ou.last_seen ELSE NULL END AS other_last_seen,
+    ou.avatar_data AS other_avatar,
+    lm.content AS last_message, lm.attachment_type AS last_attachment_type,
+    coalesce(lm.created_at, r.created_at) AS last_at,
+    lm.sender_id AS last_sender_id,
+    (
+      SELECT count(*)
+      FROM public.chat_messages cm
+      WHERE cm.room_id = r.id
+        AND cm.sender_id <> auth.uid()
+        AND cm.deleted_at IS NULL
+        AND cm.created_at > coalesce(my_mr.read_at, '-infinity'::timestamptz)
+    ) AS unread_count
+  FROM public.room_members rm
+  JOIN public.chat_rooms r ON r.id = rm.room_id
+  LEFT JOIN public.message_reads my_mr ON my_mr.room_id = r.id AND my_mr.user_id = auth.uid()
+  LEFT JOIN LATERAL (
+    SELECT u.* FROM public.room_members rm2
+    JOIN public.chat_users u ON u.id = rm2.user_id
+    WHERE rm2.room_id = r.id AND (rm2.user_id <> auth.uid() OR (SELECT count(*) FROM public.room_members rm3 WHERE rm3.room_id = r.id) = 1)
+    LIMIT 1
+  ) ou ON r.is_direct
+  LEFT JOIN public.user_contacts uc ON uc.owner_id = auth.uid() AND uc.phone = ou.identifier
+  LEFT JOIN LATERAL (
+    SELECT m.content, m.attachment_type, m.created_at, m.sender_id
+    FROM public.chat_messages m
+    WHERE m.room_id = r.id AND m.deleted_at IS NULL
+    ORDER BY m.created_at DESC LIMIT 1
+  ) lm ON true
+  WHERE rm.user_id = auth.uid()
+  ORDER BY rm.pinned DESC, coalesce(lm.created_at, r.created_at) DESC;
+$$;
