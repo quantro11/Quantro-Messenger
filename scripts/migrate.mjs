@@ -1,0 +1,113 @@
+/**
+ * Quantro Messenger v7.0 — Isolated Vercel Build Packaging & Zero-Exposure DB Migration
+ * 1. Packages ONLY allowlisted frontend assets into ./public (prevents sql/, scripts/, test/ from ever being served).
+ * 2. During Vercel build, connects over TLS using Vercel-Supabase Integration POSTGRES_URL* env vars
+ *    and applies idempotent sql/v7_whatsapp_parity.sql + NOTIFY pgrst, 'reload schema'.
+ * 3. Zero secrets are ever printed to build logs; zero public DDL endpoints exist at runtime.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const PUBLIC_DIR = path.join(ROOT, 'public');
+
+function stagePublicAssets() {
+  fs.rmSync(PUBLIC_DIR, { recursive: true, force: true });
+  fs.mkdirSync(PUBLIC_DIR, { recursive: true });
+
+  const files = ['index.html', 'manifest.webmanifest', 'sw.js'];
+  const dirs = ['css', 'js', 'assets'];
+
+  for (const f of files) {
+    const src = path.join(ROOT, f);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(PUBLIC_DIR, f));
+  }
+  for (const d of dirs) {
+    const src = path.join(ROOT, d);
+    if (fs.existsSync(src)) fs.cpSync(src, path.join(PUBLIC_DIR, d), { recursive: true });
+  }
+  console.log('[build] Staged allowlisted frontend assets into public/');
+}
+
+function collectPostgresCandidates() {
+  const dynamicKeys = Object.keys(process.env)
+    .filter((k) => /_POSTGRES_URL(_NON_POOLING)?$/i.test(k)
+      && !['POSTGRES_URL', 'POSTGRES_URL_NON_POOLING', 'POSTGRES_PRISMA_URL'].includes(k))
+    .sort((a, b) => (b.includes('NON_POOLING') ? 1 : 0) - (a.includes('NON_POOLING') ? 1 : 0));
+
+  const raw = [
+    process.env.POSTGRES_URL_NON_POOLING,
+    process.env.POSTGRES_URL,
+    process.env.POSTGRES_PRISMA_URL,
+    process.env.DATABASE_URL,
+    ...dynamicKeys.map((k) => process.env[k]),
+  ]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v.startsWith('postgres://') || v.startsWith('postgresql://'));
+
+  return Array.from(new Set(raw));
+}
+
+function sanitizeConnectionString(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    u.searchParams.delete('sslmode');
+    u.searchParams.delete('supa');
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+async function runIdempotentV7Migration() {
+  const candidates = collectPostgresCandidates();
+  if (!candidates.length) {
+    console.log('[migrate] No POSTGRES_URL env var present; skipping build-time migration.');
+    return;
+  }
+
+  let pg;
+  try {
+    pg = await import('pg');
+  } catch {
+    console.log('[migrate] pg driver not installed; skipping build-time migration.');
+    return;
+  }
+
+  const Client = pg.Client || pg.default?.Client;
+  const migrationSql = fs.readFileSync(path.join(ROOT, 'sql', 'v7_whatsapp_parity.sql'), 'utf8');
+
+  let lastErrCode = 'UNKNOWN';
+  for (let i = 0; i < candidates.length; i++) {
+    const connStr = sanitizeConnectionString(candidates[i]);
+    const client = new Client({
+      connectionString: connStr,
+      ssl: { rejectUnauthorized: false },
+      connectionTimeoutMillis: 12000,
+    });
+    try {
+      await client.connect();
+      await client.query(migrationSql);
+      await client.query("NOTIFY pgrst, 'reload schema';");
+      console.log(`[migrate] Applied sql/v7_whatsapp_parity.sql and reloaded PostgREST schema (candidate #${i + 1}).`);
+      await client.end().catch(() => {});
+      return;
+    } catch (err) {
+      lastErrCode = err?.code || err?.message?.slice(0, 60) || 'ERR';
+      console.warn(`[migrate] Candidate #${i + 1} failed (${lastErrCode}); trying next if available.`);
+      await client.end().catch(() => {});
+    }
+  }
+  console.warn(`[migrate] Could not complete build-time migration (${lastErrCode}); runtime will continue with local fallback.`);
+}
+
+async function main() {
+  stagePublicAssets();
+  await runIdempotentV7Migration();
+}
+
+main().catch((err) => {
+  console.error('[build] Fatal error:', err?.message || err);
+  process.exit(1);
+});

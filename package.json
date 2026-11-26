@@ -6,11 +6,15 @@
   "type": "module",
   "scripts": {
     "dev": "npx serve -l 3000 .",
+    "build": "node scripts/migrate.mjs",
     "test": "node --test test/quantum-rsa.test.js test/api.test.js test/app-integrity.test.js test/v5-features.test.js test/security.test.js test/v7-whatsapp.test.js",
     "test:crypto": "node --test test/quantum-rsa.test.js",
     "test:api": "node --test test/api.test.js",
     "test:integrity": "node --test test/app-integrity.test.js",
     "check": "npm test"
+  },
+  "devDependencies": {
+    "pg": "^8.13.1"
   },
   "keywords": [
     "quantro",
