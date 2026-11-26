@@ -110,6 +110,25 @@ export function validateHexColor(raw) {
   return /^#[0-9a-fA-F]{6}$/.test(clean) ? clean : null;
 }
 
+export function validateUsername(raw) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return '';
+  const clean = String(raw).trim().replace(/^@+/, '').toLowerCase();
+  return /^[a-z0-9_]{3,24}$/.test(clean) ? clean : null;
+}
+
+export function validateEmail(raw) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return '';
+  const clean = String(raw).trim().toLowerCase();
+  if (clean.length > 120) return null;
+  return /^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$/.test(clean) ? clean : null;
+}
+
+export function validatePinHash(raw) {
+  if (raw === null || raw === '') return null;
+  const clean = String(raw).trim();
+  return /^[a-zA-Z0-9:._-]{32,256}$/.test(clean) ? clean : false;
+}
+
 export function parseJsonBody(req, maxBytes = 65536) {
   if (req.body && typeof req.body === 'object') return req.body;
   if (typeof req.body === 'string') {

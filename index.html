@@ -30,7 +30,7 @@
       <svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
     </div>
     <div class="brand-name display">Quantro Messenger</div>
-    <div class="brand-sub mono">v6 · Zero-Trust Q-RSA</div>
+    <div class="brand-sub mono">v7 · Zero-Trust Q-RSA</div>
   </div>
   <main class="content">
     <div class="stage">
@@ -88,6 +88,9 @@
         <b id="home-user-name"></b>
       </div>
       <div class="sidebar-title" style="flex:none;"></div>
+      <button type="button" class="icon-btn" aria-label="Durumlar ve Güncellemeler" data-action="open-status" title="Durumlar (24 Saat)">
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="14 5"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
       <button type="button" class="icon-btn" aria-label="Kuantum RSA Güvenlik Denetimi" data-action="open-inspector" title="Kuantum RSA Güvenlik Denetimi">
         <svg class="icon" viewBox="0 0 24 24" style="stroke:var(--cyan);"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
       </button>
@@ -109,6 +112,10 @@
       <button type="button" class="bn-item active" id="bn-chats" data-action="bottom-tab" data-arg="chats">
         <svg class="icon" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5A8.5 8.5 0 1 1 21 11.5z"/></svg>
         <span>Sohbetler</span>
+      </button>
+      <button type="button" class="bn-item" id="bn-status" data-action="bottom-tab" data-arg="status">
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="14 5"/><circle cx="12" cy="12" r="3"/></svg>
+        <span>Durum</span>
       </button>
       <button type="button" class="bn-item" id="bn-contacts" data-action="bottom-tab" data-arg="contacts">
         <svg class="icon" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
@@ -157,6 +164,11 @@
       <div class="q-banner" id="room-quantum-banner" data-action="open-inspector">
         🔒 <strong>Zero-Trust BFF + Kuantum RSA-4096 + PFS</strong> aktif
       </div>
+      <div id="pinned-msg-bar" class="pinned-msg-bar hidden" data-action="jump-pinned">
+        <span>📌</span>
+        <span id="pinned-msg-text" class="pinned-msg-text"></span>
+        <button type="button" class="icon-btn" style="width:24px;height:24px;" aria-label="Sabiti kaldır" data-action="unpin-msg">✕</button>
+      </div>
       <div id="msg-search-bar" class="hidden" style="display:flex; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line); background:var(--panel);">
         <input type="text" id="msg-search-input" placeholder="Bu sohbette ara..." style="flex:1; padding:9px 12px;">
         <button type="button" class="icon-btn" aria-label="Aramayı kapat" data-action="toggle-search">
@@ -185,6 +197,9 @@
         </button>
         <button type="button" class="icon-btn" aria-label="Şifreli anket oluştur" title="Anket Oluştur" data-action="open-poll">
           <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="view-once-btn" aria-label="Tek seferlik görüntüleme" title="Tek Seferlik Mesaj (View Once)" data-action="toggle-view-once">
+          <span class="mono" style="font-size:13px; font-weight:700;">①</span>
         </button>
         <label for="msg-input" class="visually-hidden" data-i18n="composerPlaceholder">Mesaj yaz</label>
         <input type="text" id="msg-input" placeholder="Kuantum RSA şifreli mesaj yaz..." maxlength="1000" data-i18n-placeholder="composerPlaceholder">
@@ -333,6 +348,7 @@
       <button type="button" class="ma-action" data-action="qa-pin"><span id="qa-pin-label">Sohbeti sabitle</span></button>
       <button type="button" class="ma-action" data-action="qa-mute"><span id="qa-mute-label">Sessize al</span></button>
       <button type="button" class="ma-action" data-action="qa-archive"><span id="qa-archive-label">Arşivle</span></button>
+      <button type="button" class="ma-action" data-action="qa-lock"><span id="qa-lock-label">🔒 Sohbeti kilitle</span></button>
     </div>
     <button type="button" class="link-btn" data-action="close-overlay" data-arg="room-quick-actions-overlay">Vazgeç</button>
   </div>
@@ -345,6 +361,7 @@
     <div id="ma-reactions" style="display:flex; justify-content:space-between; padding:4px 4px 18px;"></div>
     <div class="ma-actions">
       <button type="button" class="ma-action" data-action="msg-reply">Yanıtla</button>
+      <button type="button" class="ma-action" data-action="msg-pin">📌 Sohbette Sabitle</button>
       <button type="button" class="ma-action" data-action="msg-star">★ Yıldızla / Kaldır</button>
       <button type="button" class="ma-action" data-action="msg-forward">İlet</button>
       <button type="button" class="ma-action" id="ma-edit-btn" data-action="msg-edit">Düzenle</button>
@@ -366,18 +383,64 @@
   </div>
 </div>
 
-<!-- ======================= SETTINGS ======================= -->
+<!-- ======================= STATUS / HİKAYELER (24 SAAT) ======================= -->
+<div id="status-overlay" class="overlay hidden" data-backdrop="status-overlay">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title">Durumlar (24 Saatlik Güncellemeler)</div>
+    <div class="sheet-sub">Durum güncellemeleri 24 saat sonra otomatik kaybolur ve gizlilik ayarınıza göre görünür.</div>
+    <label class="field-label" for="status-text-input">Yeni Durum Paylaş</label>
+    <textarea id="status-text-input" rows="3" maxlength="500" placeholder="Ne düşünüyorsun?"></textarea>
+    <div class="wp-quick-chips" style="margin:8px 0;">
+      <button type="button" class="wp-color-dot active" style="background:#134e4a;" data-action="pick-status-bg" data-arg="#134e4a" aria-label="Zümrüt"></button>
+      <button type="button" class="wp-color-dot" style="background:#1e3a8a;" data-action="pick-status-bg" data-arg="#1e3a8a" aria-label="Lacivert"></button>
+      <button type="button" class="wp-color-dot" style="background:#4c1d95;" data-action="pick-status-bg" data-arg="#4c1d95" aria-label="Mor"></button>
+      <button type="button" class="wp-color-dot" style="background:#7f1d1d;" data-action="pick-status-bg" data-arg="#7f1d1d" aria-label="Bordo"></button>
+      <button type="button" class="wp-color-dot" style="background:#78350f;" data-action="pick-status-bg" data-arg="#78350f" aria-label="Kehribar"></button>
+      <button type="button" class="wp-color-dot" style="background:#18181b;" data-action="pick-status-bg" data-arg="#18181b" aria-label="Siyah"></button>
+    </div>
+    <button type="button" class="btn btn-primary" data-action="post-status">Durumu Paylaş</button>
+    <h3 style="margin:16px 0 8px; font-size:13px; color:var(--muted);">Aktif Durumlar</h3>
+    <div id="status-list"></div>
+    <button type="button" class="link-btn" data-action="close-overlay" data-arg="status-overlay">Kapat</button>
+  </div>
+</div>
+
+<!-- ======================= APP LOCK PIN OVERLAY ======================= -->
+<div id="app-lock-overlay" class="wp-lock-screen hidden" role="dialog" aria-label="Uygulama Kilidi">
+  <div class="wp-lock-box">
+    <div class="wp-lock-icon">🔒</div>
+    <h2 class="display" style="margin:8px 0 4px;">Quantro Kilitli</h2>
+    <p class="hint" style="margin-bottom:14px;">Devam etmek için 6 haneli uygulama kilidi PIN kodunuzu girin.</p>
+    <input type="password" id="app-lock-pin-input" maxlength="6" inputmode="numeric" placeholder="••••••" style="text-align:center; letter-spacing:8px; font-size:20px;">
+    <button type="button" class="btn btn-primary" data-action="unlock-app">Kilidi Aç</button>
+    <div id="app-lock-error" class="hidden" role="alert"></div>
+  </div>
+</div>
+
+<!-- ======================= SETTINGS (WHATSAPP FULL PARITY) ======================= -->
 <div id="settings-overlay" class="settings-modal hidden">
+  <div id="wp-settings-toast" class="wp-toast hidden" role="status" aria-live="polite"></div>
   <div id="settings-list-view" class="settings-page">
     <div class="settings-topbar">
+      <button type="button" class="icon-btn" aria-label="Ayarları kapat" data-action="close-settings">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      </button>
       <div class="settings-title" data-i18n="settingsTitle">Ayarlar</div>
-      <button type="button" class="icon-btn" aria-label="Ayarları kapat" data-action="close-settings">✕</button>
+      <button type="button" class="icon-btn" aria-label="Ayarlarda ara" data-wp-action="toggle-search">
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+      </button>
+    </div>
+    <div id="wp-settings-search-bar" class="wp-search-bar hidden">
+      <input type="search" id="wp-settings-search-input" placeholder="Ayarlarda veya alt özelliklerde ara...">
     </div>
     <div class="settings-menu" id="settings-menu"></div>
   </div>
   <div id="settings-detail-view" class="settings-page hidden">
     <div class="settings-topbar">
-      <button type="button" class="icon-btn" aria-label="Ayarlar listesine dön" data-action="settings-back">←</button>
+      <button type="button" class="icon-btn" aria-label="Geri dön" data-action="settings-back">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      </button>
       <div class="settings-title" id="settings-detail-title"></div>
     </div>
     <div class="settings-detail-content" id="settings-detail-content"></div>

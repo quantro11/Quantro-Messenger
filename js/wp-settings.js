@@ -1,0 +1,1879 @@
+import { LANGUAGES } from './i18n.js';
+import {
+  APP_ICONS,
+  CALL_RINGTONES,
+  CHAT_THEMES,
+  NOTIFICATION_TONES,
+  applyDynamicAppIcon,
+  buildAppIconSvg,
+  computePrivacyScore,
+  decryptBackupBundle,
+  detectDeviceInfo,
+  encryptBackupBundle,
+  estimateStorageUsage,
+  generateOfflineQrSvg,
+  generatePairingCode,
+  hashPinPBKDF2,
+  playSynthTone,
+  registerWebAuthnPasskey,
+} from './wp-extras.js';
+
+/**
+ * Quantro Messenger v7.0 — Complete WhatsApp Settings & Sub-Branches Engine
+ * - Matches every single WhatsApp Settings category and sub-branch.
+ * - ZERO inline event handlers (100% strict CSP script-src 'self' compliant).
+ * - ZERO external CDNs, ZERO DB credentials in frontend.
+ */
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function fmtBytes(b) {
+  if (!b || b < 1024) return `${b || 0} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function fmtDate(iso) {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' });
+  } catch { return String(iso); }
+}
+
+const ICONS = {
+  subscriptions: '<svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/><path d="M12 7v10M14.5 9.5c0-1-1.1-1.7-2.5-1.7s-2.5.7-2.5 1.7c0 2.5 5 1.5 5 4 0 1-1.1 1.8-2.5 1.8s-2.5-.8-2.5-1.8"/></svg>',
+  devices: '<svg class="icon" viewBox="0 0 24 24"><rect x="2" y="4" width="14" height="10" rx="2"/><path d="M6 18h6"/><rect x="16" y="10" width="6" height="10" rx="1.5"/></svg>',
+  account: '<svg class="icon" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>',
+  privacy: '<svg class="icon" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  lists: '<svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="14" height="14" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/><circle cx="10" cy="10" r="2"/><path d="M6.5 15c.6-1.5 2-2.2 3.5-2.2s2.9.7 3.5 2.2"/></svg>',
+  chats: '<svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/></svg>',
+  appearance: '<svg class="icon" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".8"/><circle cx="17.5" cy="10.5" r=".8"/><circle cx="8.5" cy="7.5" r=".8"/><circle cx="6.5" cy="12.5" r=".8"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-5-4.5-8.6-10-8.6z"/></svg>',
+  notifications: '<svg class="icon" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+  storage: '<svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>',
+  accessibility: '<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2"/><path d="m5 8 7 1.5L19 8"/><path d="M12 9.5v5l-3.5 6M12 14.5l3.5 6"/></svg>',
+  language: '<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+  help: '<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+  invite: '<svg class="icon" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+  quantum: '<svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>',
+  contacts: '<svg class="icon" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+  qr: '<svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM18 14h3M14 20h3"/></svg>',
+  plusCircle: '<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>',
+};
+
+export const WP_SETTINGS_CATEGORIES = [
+  { id: 'subscriptions', title: 'Abonelikler', sub: 'Premium avantajlarını keşfedin', keywords: 'pro ultra plan fatura premium rozet', icon: 'subscriptions' },
+  { id: 'devices', title: 'Bağlı cihazlar', sub: "Quantro'yu başka cihazlarda da kullanın", keywords: 'qr cihaz bagla oturum cikis web masaustu', icon: 'devices' },
+  { id: 'account', title: 'Hesap', sub: 'Güvenlik bildirimleri, numara değiştirme', keywords: 'guvenlik bildirimi passkey gecis anahtari eposta iki adimli pin 2fa numara degistir hesap bilgisi talep et sil', icon: 'account' },
+  { id: 'privacy', title: 'Gizlilik', sub: 'Engellenmiş hesaplar, süreli mesajlar', keywords: 'son gorulme cevrimici profil fotografi hakkimda durum okundu bilgisi sureli mesaj gruplar canli konum aramalar sessize al engellenmis uygulama kilidi sohbet kilidi gelismis ip koruma baglanti onizleme gizlilik kontrolu', icon: 'privacy' },
+  { id: 'lists', title: 'Listeler', sub: 'Kişi ve grupları yönetin', keywords: 'filtre favori okunmamis grup ozel liste klasor', icon: 'lists' },
+  { id: 'chats', title: 'Sohbetler', sub: 'Tema, duvar kağıtları, sohbet geçmişi', keywords: 'duvar kagidi enter gonder medya gorunurlugu yazi tipi sesli mesaj dokum arsiv yedek backup aktar gecmis disa aktar temizle sil', icon: 'chats' },
+  { id: 'appearance', title: 'Görünüm', sub: 'Sohbet teması, uygulama simgesi, uygulama teması', keywords: 'tema koyu acik amoled sistem vurgu rengi balon uygulama simgesi ikon logo', icon: 'appearance' },
+  { id: 'notifications', title: 'Bildirimler', sub: 'Mesaj, grup ve arama sesleri', keywords: 'ses ton zil sesi titresim konusma sesleri hatirlatici tepki push masaustu sifirla', icon: 'notifications' },
+  { id: 'storage', title: 'Depolama ve veriler', sub: 'Ağ kullanımı, otomatik indirme', keywords: 'depolama onbellek kuyruk ag kullanimi daha az veri proxy kalite hd standart otomatik indirme mobil wifi dolasim', icon: 'storage' },
+  { id: 'accessibility', title: 'Erişilebilirlik', sub: 'Kontrastı artır, animasyon', keywords: 'kontrast yuksek animasyon azalt buyuk yazi ekran okuyucu aria', icon: 'accessibility' },
+  { id: 'language', title: 'Uygulama dili', sub: 'Türkçe (cihaz dili)', keywords: 'dil turkce english arapca almanca fransizca cihaz dili', icon: 'language' },
+  { id: 'help', title: 'Yardım ve geri bildirim', sub: 'Yardım Merkezi, bize ulaşın, gizlilik ilkesi', keywords: 'yardim sss destek bize ulasin geri bildirim gizlilik ilkesi kosullar denetim gunlugu audit surum bilgi', icon: 'help', hasDot: true },
+  { id: 'invite', title: 'Kişi davet et', sub: 'Arkadaşlarını Quantro\'ya davet et', keywords: 'davet paylas link qr rehber', icon: 'invite' },
+  { id: 'quantum', title: 'Kuantum RSA Güvenlik', sub: 'RSA-4096, Double Ratchet PFS, BB84 QKD', keywords: 'rsa 4096 2048 kuantum bb84 anahtar yedek pem', icon: 'quantum' },
+  { id: 'contacts', title: 'Rehber', sub: 'Kayıtlı kişileri ekle ve yönet', keywords: 'kisi rehber telefon kaydet sil', icon: 'contacts' },
+];
+
+// Sub-items searchable directly from the top Ayarlar 🔍 search bar
+export const WP_SEARCH_INDEX = [
+  { label: 'Profil & @Kullanıcı Adı Düzenle', parent: 'Profil', route: 'profile_edit', keywords: 'profil ad kullanici adi username hakkimda bio avatar fotograf' },
+  { label: 'Profil QR Kodum', parent: 'Profil', route: 'profile_qr', keywords: 'qr kod paylas tara' },
+  { label: 'Hesap Ekle / Değiştir', parent: 'Profil', route: 'account:add_account', keywords: 'coklu hesap ekle degistir' },
+  { label: 'Quantro Pro / Ultra Planları', parent: 'Abonelikler', route: 'subscriptions', keywords: 'pro ultra abonelik premium' },
+  { label: 'Cihaz Bağla (QR / Eşleştirme Kodu)', parent: 'Bağlı cihazlar', route: 'devices', keywords: 'cihaz bagla kod qr oturum' },
+  { label: 'Güvenlik Bildirimleri', parent: 'Hesap', route: 'account:security_notifications', keywords: 'guvenlik kodu degisimi safety number' },
+  { label: 'Geçiş Anahtarları (Passkeys)', parent: 'Hesap', route: 'account:passkeys', keywords: 'passkey webauthn parmak izi yuz tanima' },
+  { label: 'E-posta Adresi (Kurtarma)', parent: 'Hesap', route: 'account:email', keywords: 'eposta mail kurtarma' },
+  { label: 'İki Adımlı Doğrulama (6 Haneli PIN)', parent: 'Hesap', route: 'account:two_step', keywords: '2fa pin dogrulama iki adimli' },
+  { label: 'Numara Değiştir', parent: 'Hesap', route: 'account:change_number', keywords: 'telefon numara degistir tasi' },
+  { label: 'Hesap Bilgilerini Talep Et (KVKK/GDPR)', parent: 'Hesap', route: 'account:export_info', keywords: 'rapor indir kvkk gdpr hesap bilgisi' },
+  { label: 'Hesabımı Sil', parent: 'Hesap', route: 'account:delete_account', keywords: 'hesap sil kalici kapat' },
+  { label: 'Son Görülme ve Çevrimiçi', parent: 'Gizlilik', route: 'privacy:last_seen', keywords: 'son gorulme cevrimici online' },
+  { label: 'Profil Fotoğrafı Gizliliği', parent: 'Gizlilik', route: 'privacy:photo', keywords: 'profil foto gizlilik' },
+  { label: 'Hakkımda & Durum Gizliliği', parent: 'Gizlilik', route: 'privacy:about_status', keywords: 'hakkimda durum hikaye gizlilik' },
+  { label: 'Varsayılan Mesaj Süresi (Süreli Mesajlar)', parent: 'Gizlilik', route: 'privacy:default_timer', keywords: 'sureli kaybolan mesaj 24 saat 7 gun 90 gun' },
+  { label: 'Gruplar & Bilinmeyen Aramalar', parent: 'Gizlilik', route: 'privacy:groups_calls', keywords: 'grup ekleme bilinmeyen arayan sessize al canli konum' },
+  { label: 'Engellenmiş Kişiler', parent: 'Gizlilik', route: 'privacy:blocked', keywords: 'engelli engelle blok kaldir' },
+  { label: 'Uygulama Kilidi (PIN Kilidi)', parent: 'Gizlilik', route: 'privacy:app_lock', keywords: 'uygulama kilidi pin kilit ekrani' },
+  { label: 'Sohbet Kilidi (Gizli Kasa)', parent: 'Gizlilik', route: 'privacy:chat_lock', keywords: 'sohbet kilitle gizli sohbet' },
+  { label: 'Gelişmiş Gizlilik (IP Koruma, Link Önizleme)', parent: 'Gizlilik', route: 'privacy:advanced', keywords: 'ip koru webrtc link onizleme spam' },
+  { label: 'Gizlilik Kontrolü (Güvenlik Skoru)', parent: 'Gizlilik', route: 'privacy:checkup', keywords: 'gizlilik kontrolu skor denetim' },
+  { label: 'Duvar Kağıdı ve Karartma', parent: 'Sohbetler', route: 'chats:wallpaper', keywords: 'duvar kagidi resim karartma arkaplan' },
+  { label: 'Şifreli Sohbet Yedeği (.qbackup)', parent: 'Sohbetler', route: 'chats:backup', keywords: 'yedek backup disa aktar ice aktar' },
+  { label: 'Sohbetleri Aktar', parent: 'Sohbetler', route: 'chats:transfer', keywords: 'aktar transfer cihaz' },
+  { label: 'Sohbet Geçmişi (Dışa Aktar / Arşivle / Sil)', parent: 'Sohbetler', route: 'chats:history', keywords: 'gecmis arsivle temizle sil export' },
+  { label: 'Uygulama Simgesi (6 İkon)', parent: 'Görünüm', route: 'appearance', keywords: 'ikon simge logo degistir' },
+  { label: 'Uygulama Teması (AMOLED / Koyu / Açık)', parent: 'Görünüm', route: 'appearance', keywords: 'amoled koyu acik sistem tema' },
+  { label: 'Mesaj, Grup ve Arama Sesleri', parent: 'Bildirimler', route: 'notifications', keywords: 'zil sesi bildirim tonu titresim' },
+  { label: 'Depolamayı Yönet & Önbellek', parent: 'Depolama ve veriler', route: 'storage:manage', keywords: 'depolama mb kb onbellek temizle' },
+  { label: 'Ağ Kullanımı İstatistikleri', parent: 'Depolama ve veriler', route: 'storage:network', keywords: 'ag kullanimi veri istatistik' },
+  { label: 'Medya Otomatik İndirme & Kalite', parent: 'Depolama ve veriler', route: 'storage:autodownload', keywords: 'otomatik indirme mobil wifi hd kalite proxy' },
+  { label: 'Kontrastı Artır & Animasyonlar', parent: 'Erişilebilirlik', route: 'accessibility', keywords: 'kontrast animasyon erisilebilirlik' },
+  { label: 'Yardım Merkezi (SSS)', parent: 'Yardım ve geri bildirim', route: 'help:faq', keywords: 'sss yardim nasil calisir' },
+  { label: 'Bize Ulaşın (Geri Bildirim)', parent: 'Yardım ve geri bildirim', route: 'help:contact', keywords: 'destek iletisim geri bildirim' },
+  { label: 'Güvenlik Denetim Günlüğü (Audit Log)', parent: 'Yardım ve geri bildirim', route: 'help:audit', keywords: 'audit denetim kaydi log' },
+  { label: 'Gizlilik İlkesi ve Koşullar', parent: 'Yardım ve geri bildirim', route: 'help:terms', keywords: 'gizlilik ilkesi kvkk kosullar' },
+];
+
+export function createWhatsAppSettingsController(ctx) {
+  let navStack = []; // stack of { route, title }
+  let searchOpen = false;
+  let searchQuery = '';
+  let cachedBlocked = null;
+  let cachedDevices = null;
+  let cachedAudit = null;
+  let activePairingCode = null;
+  let activeListEditId = null;
+
+  function getPrefs() { return ctx.getPrefs(); }
+  function getUser() { return ctx.getUser(); }
+
+  function toast(msg, isError = false) {
+    const el = document.getElementById('wp-settings-toast');
+    if (!el) { alert(msg); return; }
+    el.textContent = msg;
+    el.className = `wp-toast ${isError ? 'err' : 'ok'}`;
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.className = 'wp-toast hidden'; }, 3200);
+  }
+
+  function langLabel() {
+    const prefs = getPrefs();
+    const code = getUser()?.app_language || 'tr';
+    const found = LANGUAGES.find((l) => l.code === code) || LANGUAGES[0];
+    return prefs.use_device_language ? `${found.label} (cihaz dili)` : found.label;
+  }
+
+  function renderProfileAvatarHtml(size = 56) {
+    const u = getUser();
+    const prefs = getPrefs();
+    if (u?.avatar_data) {
+      return `<img class="wp-avatar-img" src="${esc(u.avatar_data)}" alt="Profil" style="width:${size}px;height:${size}px;">`;
+    }
+    const svg = buildAppIconSvg(prefs.app_icon || 'classic');
+    return `<div class="wp-avatar-svg" style="width:${size}px;height:${size}px;">${svg}</div>`;
+  }
+
+  function renderRootList() {
+    const u = getUser() || {};
+    const prefs = getPrefs();
+    const menuEl = document.getElementById('settings-menu');
+    if (!menuEl) return;
+
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      const catHits = WP_SETTINGS_CATEGORIES.filter((c) =>
+        `${c.title} ${c.sub} ${c.keywords}`.toLowerCase().includes(q),
+      );
+      const subHits = WP_SEARCH_INDEX.filter((s) =>
+        `${s.label} ${s.parent} ${s.keywords}`.toLowerCase().includes(q),
+      );
+      if (!catHits.length && !subHits.length) {
+        menuEl.innerHTML = `<div class="wp-empty-search">"${esc(searchQuery)}" için eşleşen ayar bulunamadı.</div>`;
+        return;
+      }
+      menuEl.innerHTML = `
+        ${catHits.map((c) => `
+          <div class="wp-set-row" tabindex="0" role="button" data-wp-action="nav" data-arg="${c.id}">
+            <div class="wp-set-ico">${ICONS[c.icon] || ''}</div>
+            <div class="wp-set-body">
+              <div class="wp-set-title">${esc(c.title)}</div>
+              <div class="wp-set-sub">${esc(c.id === 'language' ? langLabel() : c.sub)}</div>
+            </div>
+          </div>`).join('')}
+        ${subHits.length ? '<div class="wp-section-cap">Alt Özellikler</div>' : ''}
+        ${subHits.map((s) => `
+          <div class="wp-set-row compact" tabindex="0" role="button" data-wp-action="nav" data-arg="${s.route}">
+            <div class="wp-set-body">
+              <div class="wp-set-title">${esc(s.label)}</div>
+              <div class="wp-set-sub">${esc(s.parent)}</div>
+            </div>
+            <span class="wp-chev">›</span>
+          </div>`).join('')}`;
+      return;
+    }
+
+    const planBadge = u.subscription_plan && u.subscription_plan !== 'free'
+      ? `<span class="wp-plan-badge">${esc(u.subscription_plan.toUpperCase())}</span>` : '';
+    const handle = u.username ? `@${esc(u.username)}` : esc(u.identifier || '');
+
+    menuEl.innerHTML = `
+      <div class="wp-profile-card">
+        <div class="wp-profile-left" role="button" tabindex="0" data-wp-action="nav" data-arg="profile_edit">
+          ${renderProfileAvatarHtml(58)}
+          <div class="wp-profile-meta">
+            <div class="wp-profile-name">${esc(u.display_name || 'Quantro')} ${planBadge}</div>
+            <div class="wp-profile-handle">${handle}</div>
+            <div class="wp-profile-about">${esc(u.about || 'Müsait — Quantum RSA aktif')}</div>
+          </div>
+        </div>
+        <div class="wp-profile-actions">
+          <button type="button" class="wp-icon-circle" aria-label="QR Kodum" title="Profil QR Kodum" data-wp-action="nav" data-arg="profile_qr">${ICONS.qr}</button>
+          <button type="button" class="wp-icon-circle" aria-label="Hesap Ekle veya Değiştir" title="Hesap Ekle / Değiştir" data-wp-action="nav" data-arg="account:add_account">${ICONS.plusCircle}</button>
+        </div>
+      </div>
+      <div class="wp-set-list">
+        ${WP_SETTINGS_CATEGORIES.map((c) => `
+          <div class="wp-set-row" tabindex="0" role="button" data-wp-action="nav" data-arg="${c.id}">
+            <div class="wp-set-ico">${ICONS[c.icon] || ''}</div>
+            <div class="wp-set-body">
+              <div class="wp-set-title">${esc(c.title)}</div>
+              <div class="wp-set-sub">${esc(c.id === 'language' ? langLabel() : c.sub)}</div>
+            </div>
+            ${c.hasDot ? '<span class="wp-green-dot" aria-label="Güncel"></span>' : ''}
+          </div>`).join('')}
+      </div>
+      <div class="wp-footer-brand">
+        <span>from</span>
+        <strong>Quantro Zero-Trust v7.0</strong>
+      </div>`;
+  }
+
+  function openRoot() {
+    navStack = [];
+    searchOpen = false;
+    searchQuery = '';
+    document.getElementById('wp-settings-search-bar')?.classList.add('hidden');
+    const searchInput = document.getElementById('wp-settings-search-input');
+    if (searchInput) searchInput.value = '';
+    renderRootList();
+    document.getElementById('settings-list-view').classList.remove('hidden');
+    document.getElementById('settings-detail-view').classList.add('hidden');
+    document.getElementById('settings-overlay').classList.remove('hidden');
+  }
+
+  function closeAll() {
+    document.getElementById('settings-overlay')?.classList.add('hidden');
+  }
+
+  async function navigate(route, pushHistory = true) {
+    if (pushHistory) {
+      const top = navStack[navStack.length - 1];
+      if (!top || top.route !== route) navStack.push({ route });
+    }
+    document.getElementById('settings-list-view').classList.add('hidden');
+    document.getElementById('settings-detail-view').classList.remove('hidden');
+    await renderRoute(route);
+  }
+
+  async function goBack() {
+    navStack.pop();
+    if (!navStack.length) {
+      renderRootList();
+      document.getElementById('settings-list-view').classList.remove('hidden');
+      document.getElementById('settings-detail-view').classList.add('hidden');
+    } else {
+      await renderRoute(navStack[navStack.length - 1].route);
+    }
+  }
+
+  function setDetailTitle(title) {
+    const el = document.getElementById('settings-detail-title');
+    if (el) el.textContent = title;
+  }
+
+  function toggleHtml(label, sub, prefKey, checked) {
+    return `
+      <label class="wp-toggle-row">
+        <div class="wp-toggle-text">
+          <div class="wp-t-title">${esc(label)}</div>
+          ${sub ? `<div class="wp-t-sub">${esc(sub)}</div>` : ''}
+        </div>
+        <input type="checkbox" class="wp-switch" data-wp-change="toggle-pref" data-arg="${esc(prefKey)}" ${checked ? 'checked' : ''}>
+      </label>`;
+  }
+
+  function radioGroupHtml(prefKey, currentVal, options) {
+    return `<div class="wp-radio-group">${options.map((o) => `
+      <label class="wp-radio-row ${String(currentVal) === String(o.val) ? 'active' : ''}">
+        <input type="radio" name="rg-${esc(prefKey)}" value="${esc(o.val)}" data-wp-change="set-pref" data-arg="${esc(prefKey)}" ${String(currentVal) === String(o.val) ? 'checked' : ''}>
+        <div>
+          <div class="wp-t-title">${esc(o.label)}</div>
+          ${o.sub ? `<div class="wp-t-sub">${esc(o.sub)}</div>` : ''}
+        </div>
+      </label>`).join('')}</div>`;
+  }
+
+  function subRowHtml(title, sub, route, badge = '') {
+    return `
+      <div class="wp-sub-row" tabindex="0" role="button" data-wp-action="nav" data-arg="${esc(route)}">
+        <div class="wp-set-body">
+          <div class="wp-set-title">${esc(title)}</div>
+          ${sub ? `<div class="wp-set-sub">${esc(sub)}</div>` : ''}
+        </div>
+        ${badge ? `<span class="wp-badge">${esc(badge)}</span>` : ''}
+        <span class="wp-chev">›</span>
+      </div>`;
+  }
+
+  function scopeText(v) {
+    if (v === 'everyone') return 'Herkes';
+    if (v === 'contacts') return 'Kişilerim';
+    if (v === 'nobody' || v === 'private') return 'Hiç kimse';
+    if (v === 'same_as_last_seen') return 'Son görülme ile aynı';
+    return v;
+  }
+
+  function timerText(sec) {
+    const n = Number(sec || 0);
+    if (n === 86400) return '24 saat';
+    if (n === 604800) return '7 gün';
+    if (n === 7776000) return '90 gün';
+    return 'Kapalı';
+  }
+
+  // ---------------- Route Renderer (All 15 Categories + All Sub-Branches) ----------------
+  async function renderRoute(route) {
+    const box = document.getElementById('settings-detail-content');
+    if (!box) return;
+    const u = getUser() || {};
+    const prefs = getPrefs();
+
+    // ---- PROFIL DÜZENLEME ----
+    if (route === 'profile_edit') {
+      setDetailTitle('Profil');
+      box.innerHTML = `
+        <div class="wp-profile-hero">
+          ${renderProfileAvatarHtml(88)}
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <label class="wp-pill-btn">
+              Fotoğraf Seç
+              <input type="file" id="wp-avatar-file" accept="image/png,image/jpeg,image/webp" class="visually-hidden" data-wp-change="pick-avatar">
+            </label>
+            ${u.avatar_data ? '<button type="button" class="wp-pill-btn danger" data-wp-action="clear-avatar">Kaldır</button>' : ''}
+          </div>
+        </div>
+        <label class="field-label" for="wp-prof-name">Görünen Ad</label>
+        <input type="text" id="wp-prof-name" maxlength="32" value="${esc(u.display_name || '')}">
+        <label class="field-label" for="wp-prof-user">Kullanıcı Adı (@username)</label>
+        <input type="text" id="wp-prof-user" maxlength="24" placeholder="farukk_3840" value="${esc(u.username || '')}">
+        <p class="hint">Sadece küçük harf, rakam ve alt çizgi (3–24 karakter). İnsanlar seni @kullanıcıadı ile bulabilir.</p>
+        <label class="field-label" for="wp-prof-about">Hakkımda</label>
+        <input type="text" id="wp-prof-about" maxlength="140" value="${esc(u.about || 'Müsait — Quantum RSA aktif')}">
+        <div class="wp-quick-chips">
+          ${['Müsait', 'Meşgul', 'Sadece acil aramalar', 'Toplantıda', 'Quantum RSA aktif 🔒'].map((s) =>
+            `<button type="button" class="wp-chip-sm" data-wp-action="fill-about" data-arg="${esc(s)}">${esc(s)}</button>`,
+          ).join('')}
+        </div>
+        <label class="field-label">Telefon Numarası</label>
+        <div class="wp-readonly-box">${esc(u.identifier || '')} <button type="button" class="wp-link-inline" data-wp-action="nav" data-arg="account:change_number">Değiştir</button></div>
+        <button type="button" class="btn btn-primary" data-wp-action="save-profile-ext">Profili Kaydet</button>`;
+      return;
+    }
+
+    // ---- PROFIL QR KODUM ----
+    if (route === 'profile_qr') {
+      setDetailTitle('QR Kodum');
+      const link = `${window.location.origin}/?chat=${encodeURIComponent(u.username ? '@' + u.username : (u.identifier || ''))}`;
+      const qrSvg = generateOfflineQrSvg(link, 220);
+      box.innerHTML = `
+        <div class="wp-qr-card">
+          ${renderProfileAvatarHtml(52)}
+          <div class="wp-qr-name">${esc(u.display_name || 'Quantro')}</div>
+          <div class="wp-qr-sub">${u.username ? '@' + esc(u.username) : esc(u.identifier || '')}</div>
+          <div class="wp-qr-frame">${qrSvg}</div>
+          <p class="hint" style="text-align:center;">Bu QR kod tamamen çevrimdışı (tarayıcınızda) üretildi — harici sunucuya hiçbir veri gönderilmez.</p>
+          <div style="display:flex; gap:8px; width:100%;">
+            <button type="button" class="btn btn-primary" style="margin-top:0;" data-wp-action="copy-text" data-arg="${esc(link)}">Linki Kopyala</button>
+            <button type="button" class="btn btn-secondary" style="margin-top:0;" data-wp-action="share-link" data-arg="${esc(link)}">Paylaş</button>
+          </div>
+        </div>`;
+      return;
+    }
+
+    // ---- 1. ABONELİKLER ----
+    if (route === 'subscriptions') {
+      setDetailTitle('Abonelikler');
+      const curPlan = u.subscription_plan || 'free';
+      const plans = [
+        { id: 'free', name: 'Quantro Ücretsiz', price: '₺0 / ay', perks: ['RSA-4096 + Double Ratchet E2EE', 'Zero-Trust HttpOnly Oturum', '3 MB Şifreli Medya Eki', 'Sınırsız Birebir & Grup Sohbet'] },
+        { id: 'pro', name: 'Quantro Pro', price: '₺79 / ay', badge: 'Popüler', perks: ['Tüm Ücretsiz Özellikler', '6 Özel Uygulama Simgesi & AMOLED Tema', 'Şifreli .qbackup Bulut Arşivi', 'Öncelikli QRNG Kuantum Entropi Havuzu', 'Pro Profil Rozeti'] },
+        { id: 'ultra', name: 'Quantro Ultra Quantum', price: '₺199 / ay', badge: 'Maksimum', perks: ['Tüm Pro Özellikler', 'Çoklu Cihaz Sınırsız Bağlama', 'Gelişmiş Güvenlik Denetim Raporları', 'HD Şifreli Medya & Öncelikli Destek', 'Ultra Kuantum Rozeti'] },
+      ];
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>Mevcut Planınız:</strong> ${esc(plans.find((p) => p.id === curPlan)?.name || 'Ücretsiz')}
+          <div class="wp-t-sub">Temel uçtan uca şifreleme ve gizlilik özellikleri Quantro'da her zaman ücretsizdir.</div>
+        </div>
+        ${plans.map((p) => `
+          <div class="wp-plan-card ${curPlan === p.id ? 'active' : ''}">
+            <div class="wp-plan-head">
+              <div>
+                <div class="wp-plan-name">${esc(p.name)} ${p.badge ? `<span class="wp-plan-badge">${esc(p.badge)}</span>` : ''}</div>
+                <div class="wp-plan-price">${esc(p.price)}</div>
+              </div>
+              <button type="button" class="wp-pill-btn ${curPlan === p.id ? 'active' : ''}" data-wp-action="set-plan" data-arg="${p.id}">
+                ${curPlan === p.id ? 'Aktif Plan ✓' : 'Seç'}
+              </button>
+            </div>
+            <ul class="wp-perk-list">${p.perks.map((k) => `<li>✓ ${esc(k)}</li>`).join('')}</ul>
+          </div>`).join('')}`;
+      return;
+    }
+
+    // ---- 2. BAĞLI CİHAZLAR ----
+    if (route === 'devices') {
+      setDetailTitle('Bağlı cihazlar');
+      let devices = cachedDevices || [];
+      if (!ctx.isDemoMode()) {
+        try {
+          const r = await ctx.apiFetch('/api/settings?resource=devices');
+          devices = r.devices || [];
+          cachedDevices = devices;
+        } catch { /* fallback to current device info */ }
+      }
+      const thisDev = detectDeviceInfo();
+      const myFp = ctx.getIdentityFingerprint() || 'RSA-4096';
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>Quantro'yu başka cihazlarda da kullanın</strong>
+          <div class="wp-t-sub">Tüm bağlı cihazlar kendi RSA-4096 anahtar çiftiyle uçtan uca şifrelenir.</div>
+        </div>
+        <button type="button" class="btn btn-primary" data-wp-action="generate-device-code">Cihaz Bağla (Eşleştirme Kodu / QR Üret)</button>
+        ${activePairingCode ? `
+          <div class="wp-qr-card" style="margin-top:12px;">
+            <div class="wp-t-sub">Yeni cihazda bu 8 haneli kodu girin veya QR'ı okutun:</div>
+            <div class="wp-pairing-code mono">${esc(activePairingCode)}</div>
+            <div class="wp-qr-frame">${generateOfflineQrSvg('quantro-link:' + activePairingCode, 160)}</div>
+            <button type="button" class="btn btn-secondary" data-wp-action="register-this-device">Bu Cihazı Bağlı Olarak Kaydet</button>
+          </div>` : ''}
+        <h3>Bu Cihaz (Aktif Oturum)</h3>
+        <div class="wp-device-row current">
+          <div>
+            <div class="wp-t-title">💻 ${esc(thisDev.name)}</div>
+            <div class="wp-t-sub mono">Parmak İzi: ${esc(myFp.slice(0, 22))}… · Şimdi aktif</div>
+          </div>
+          <span class="wp-badge ok">Aktif</span>
+        </div>
+        <h3>Bağlı Diğer Cihazlar (${devices.length})</h3>
+        ${devices.length ? devices.map((d) => `
+          <div class="wp-device-row">
+            <div>
+              <div class="wp-t-title">🖥 ${esc(d.device_name)}</div>
+              <div class="wp-t-sub">${esc(d.platform)} · Son görülme: ${fmtDate(d.last_active)}</div>
+            </div>
+            <button type="button" class="wp-pill-btn danger" data-wp-action="revoke-device" data-arg="${esc(d.id)}">Çıkış Yap</button>
+          </div>`).join('') : '<p class="hint">Henüz başka bir cihaz bağlanmadı. Yukarıdan "Cihaz Bağla" ile ekleyebilirsiniz.</p>'}
+        ${devices.length ? '<button type="button" class="btn btn-danger-soft" data-wp-action="revoke-all-devices">Tüm Diğer Cihazlardan Çıkış Yap</button>' : ''}`;
+      return;
+    }
+
+    // ---- 3. HESAP VE TÜM ALT DALLARI ----
+    if (route === 'account') {
+      setDetailTitle('Hesap');
+      box.innerHTML = `
+        ${subRowHtml('Güvenlik bildirimleri', prefs.security_notifications ? 'Açık — RSA-4096 kod değişiminde uyar' : 'Kapalı', 'account:security_notifications')}
+        ${subRowHtml('Geçiş anahtarları (Passkeys)', `${(prefs.passkeys || []).length} kayıtlı anahtar`, 'account:passkeys')}
+        ${subRowHtml('E-posta adresi', u.recovery_email || 'Henüz eklenmedi', 'account:email')}
+        ${subRowHtml('İki adımlı doğrulama', (prefs.two_step_enabled || u.two_step_pin_hash) ? 'Açık (6 haneli PIN korumalı)' : 'Kapalı', 'account:two_step', (prefs.two_step_enabled || u.two_step_pin_hash) ? 'Aktif' : '')}
+        ${subRowHtml('Numara değiştir', esc(u.identifier || ''), 'account:change_number')}
+        ${subRowHtml('Hesap bilgilerini talep et', 'KVKK / GDPR hesap & denetim raporu indir', 'account:export_info')}
+        ${subRowHtml('Hesap ekle', 'Çoklu hesap ekle veya hızlı geçiş yap', 'account:add_account')}
+        ${subRowHtml('Hesabımı sil', 'Hesabı ve tüm mesajları kalıcı olarak sil', 'account:delete_account')}
+        <div style="margin-top:20px;">
+          <button type="button" class="btn btn-secondary" data-wp-action="logout">Bu Cihazdan Çıkış Yap</button>
+        </div>`;
+      return;
+    }
+
+    if (route === 'account:security_notifications') {
+      setDetailTitle('Güvenlik bildirimleri');
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>Uçtan uca şifreleme doğrulaması</strong>
+          <div class="wp-t-sub">Mesajlarınız, aramalarınız, medya dosyalarınız ve durumlarınız Quantum RSA-4096 + Double Ratchet PFS ile korunur.</div>
+        </div>
+        ${toggleHtml('Bu cihazda güvenlik bildirimlerini göster', 'Bir kişinin RSA-4096 güvenlik numarası değiştiğinde bildirim al.', 'security_notifications', prefs.security_notifications)}
+        <button type="button" class="btn btn-secondary" data-wp-action="open-inspector-from-settings">Güvenlik Numarasını ve BB84 Denetimini Aç</button>`;
+      return;
+    }
+
+    if (route === 'account:passkeys') {
+      setDetailTitle('Geçiş anahtarları (Passkeys)');
+      const list = prefs.passkeys || [];
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>Parolasız, biyometrik giriş</strong>
+          <div class="wp-t-sub">Parmak izi, yüz tanıma veya cihaz ekran kilidiyle (WebAuthn FIDO2) hesabınızı doğrulayın.</div>
+        </div>
+        <button type="button" class="btn btn-primary" data-wp-action="add-passkey">+ Geçiş Anahtarı Oluştur</button>
+        <h3>Kayıtlı Geçiş Anahtarları (${list.length})</h3>
+        ${list.length ? list.map((pk, idx) => `
+          <div class="wp-device-row">
+            <div>
+              <div class="wp-t-title">🔑 ${esc(pk.label)}</div>
+              <div class="wp-t-sub">Eklendi: ${fmtDate(pk.created_at)}</div>
+            </div>
+            <button type="button" class="wp-pill-btn danger" data-wp-action="remove-passkey" data-arg="${idx}">Kaldır</button>
+          </div>`).join('') : '<p class="hint">Henüz geçiş anahtarı eklenmedi.</p>'}`;
+      return;
+    }
+
+    if (route === 'account:email') {
+      setDetailTitle('E-posta adresi');
+      box.innerHTML = `
+        <p class="hint">E-posta adresiniz hesabınıza erişim ve iki adımlı doğrulama kurtarması için kullanılır. Diğer kullanıcılar tarafından görülmez.</p>
+        <label class="field-label" for="wp-rec-email">Kurtarma E-postası</label>
+        <input type="email" id="wp-rec-email" placeholder="ornek@alanadi.com" value="${esc(u.recovery_email || '')}">
+        <button type="button" class="btn btn-primary" data-wp-action="save-email">E-postayı Kaydet</button>`;
+      return;
+    }
+
+    if (route === 'account:two_step') {
+      setDetailTitle('İki adımlı doğrulama');
+      const active = Boolean(prefs.two_step_enabled || u.two_step_pin_hash);
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>Durum: ${active ? '✅ Açık (PBKDF2-SHA256 100K Korumalı)' : '⚠ Kapalı'}</strong>
+          <div class="wp-t-sub">PIN kodunuz cihazınızda 100.000 turlu PBKDF2-SHA256 ile özetlenir; sunucuya asla düz metin PIN gönderilmez.</div>
+        </div>
+        <label class="field-label" for="wp-2fa-pin">6 Haneli Yeni PIN</label>
+        <input type="password" id="wp-2fa-pin" maxlength="6" inputmode="numeric" placeholder="••••••">
+        <label class="field-label" for="wp-2fa-pin2">PIN Tekrar</label>
+        <input type="password" id="wp-2fa-pin2" maxlength="6" inputmode="numeric" placeholder="••••••">
+        <button type="button" class="btn btn-primary" data-wp-action="save-2fa-pin">${active ? 'PIN Kodunu Güncelle' : 'İki Adımlı Doğrulamayı Aç'}</button>
+        ${active ? '<button type="button" class="btn btn-danger-soft" data-wp-action="disable-2fa-pin">İki Adımlı Doğrulamayı Kapat</button>' : ''}`;
+      return;
+    }
+
+    if (route === 'account:change_number') {
+      setDetailTitle('Numara değiştir');
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>Hesap bilgilerinizi, gruplarınızı ve ayarlarınızı taşıyın</strong>
+          <div class="wp-t-sub">Sunucu tarafında %100 parametreli işlemle numaranız güncellenir ve HttpOnly oturum çereziniz otomatik yenilenir.</div>
+        </div>
+        <label class="field-label" for="wp-old-phone">Mevcut Telefon Numaranız</label>
+        <input type="tel" id="wp-old-phone" placeholder="5xx xxx xx xx" value="${esc((u.identifier || '').replace(/^\+90/, ''))}">
+        <label class="field-label" for="wp-new-phone">Yeni Telefon Numaranız</label>
+        <input type="tel" id="wp-new-phone" placeholder="5xx xxx xx xx">
+        <button type="button" class="btn btn-primary" data-wp-action="change-phone">Numarayı Değiştir</button>`;
+      return;
+    }
+
+    if (route === 'account:export_info') {
+      setDetailTitle('Hesap bilgilerini talep et');
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>KVKK / GDPR Hesap Raporu</strong>
+          <div class="wp-t-sub">Profil bilgileriniz, bağlı cihazlarınız, engellenen kişileriniz, rehberiniz ve güvenlik denetim günlüğünüz tek bir JSON raporunda indirilir.</div>
+        </div>
+        <button type="button" class="btn btn-primary" data-wp-action="download-account-info">Raporu Oluştur ve İndir (.json)</button>`;
+      return;
+    }
+
+    if (route === 'account:add_account') {
+      setDetailTitle('Hesaplar');
+      const saved = prefs.saved_accounts || [];
+      box.innerHTML = `
+        <div class="wp-device-row current">
+          <div style="display:flex; align-items:center; gap:10px;">
+            ${renderProfileAvatarHtml(42)}
+            <div>
+              <div class="wp-t-title">${esc(u.display_name || 'Quantro')}</div>
+              <div class="wp-t-sub">${esc(u.identifier || '')}</div>
+            </div>
+          </div>
+          <span class="wp-badge ok">Aktif</span>
+        </div>
+        ${saved.filter((a) => a.identifier !== u.identifier).map((a) => `
+          <div class="wp-device-row">
+            <div>
+              <div class="wp-t-title">${esc(a.display_name)}</div>
+              <div class="wp-t-sub">${esc(a.identifier)}</div>
+            </div>
+            <button type="button" class="wp-pill-btn" data-wp-action="switch-account" data-arg="${esc(a.identifier)}|${esc(a.display_name)}">Geç</button>
+          </div>`).join('')}
+        <button type="button" class="btn btn-primary" data-wp-action="add-new-account">+ Yeni Hesap Ekle</button>
+        <p class="hint">Güvenlik gereği geçiş sırasında mevcut HttpOnly çerezi sunucuda sıfırlanır ve yeni hesapla güvenli giriş ekranı açılır.</p>`;
+      return;
+    }
+
+    if (route === 'account:delete_account') {
+      setDetailTitle('Hesabımı sil');
+      box.innerHTML = `
+        <div class="wp-danger-banner">
+          <strong>⚠ Bu işlem geri alınamaz!</strong>
+          <div class="wp-t-sub">Hesabınız, gruplarınız, mesaj geçmişiniz, bağlı cihazlarınız ve tüm ayarlarınız kalıcı olarak silinir.</div>
+        </div>
+        <label class="field-label" for="wp-del-phone">Onaylamak için telefon numaranızı yazın (${esc(u.identifier || '')})</label>
+        <input type="tel" id="wp-del-phone" placeholder="5xx xxx xx xx">
+        <button type="button" class="btn btn-danger" data-wp-action="delete-account-confirm">Hesabımı Kalıcı Olarak Sil</button>`;
+      return;
+    }
+
+    // ---- 4. GİZLİLİK VE TÜM 14 ALT DALI ----
+    if (route === 'privacy') {
+      setDetailTitle('Gizlilik');
+      const { score } = computePrivacyScore(u, prefs);
+      box.innerHTML = `
+        <div class="wp-checkup-banner" role="button" tabindex="0" data-wp-action="nav" data-arg="privacy:checkup">
+          <div>
+            <div class="wp-t-title">🛡 Gizlilik Kontrolü</div>
+            <div class="wp-t-sub">Güvenlik skorunuz: <b>${score}/100</b> — Adım adım güçlendirin</div>
+          </div>
+          <span class="wp-chev">›</span>
+        </div>
+        <div class="wp-section-cap">Kişisel Bilgilerimi Kimler Görebilir</div>
+        ${subRowHtml('Son görülme ve çevrimiçi', `${scopeText(prefs.last_seen_scope)} · ${scopeText(prefs.online_scope)}`, 'privacy:last_seen')}
+        ${subRowHtml('Profil fotoğrafı', scopeText(prefs.photo_scope), 'privacy:photo')}
+        ${subRowHtml('Hakkımda & Durum', `Hakkımda: ${scopeText(prefs.about_scope)} · Durum: ${scopeText(prefs.status_scope)}`, 'privacy:about_status')}
+        ${toggleHtml('Okundu bilgisi', 'Kapatırsanız siz de başkalarının okundu bilgisini göremezsiniz.', 'read_receipts_enabled_db', u.read_receipts_enabled !== false)}
+        <div class="wp-section-cap">Süreli Mesajlar</div>
+        ${subRowHtml('Varsayılan mesaj süresi', timerText(prefs.default_timer_sec), 'privacy:default_timer')}
+        <div class="wp-section-cap">Etkileşim & Güvenlik</div>
+        ${subRowHtml('Gruplar, Aramalar ve Canlı Konum', `Gruplar: ${scopeText(prefs.groups_scope)} · Bilinmeyenler: ${prefs.silence_unknown_callers ? 'Sessiz' : 'Açık'}`, 'privacy:groups_calls')}
+        ${subRowHtml('Engellenmiş kişiler', cachedBlocked ? `${cachedBlocked.length} engelli kişi` : 'Engellenen numaraları yönet', 'privacy:blocked')}
+        ${subRowHtml('Uygulama kilidi', prefs.app_lock_enabled ? `Açık (${prefs.app_lock_timeout_min === 0 ? 'Hemen' : prefs.app_lock_timeout_min + ' dk'})` : 'Kapalı', 'privacy:app_lock')}
+        ${subRowHtml('Sohbet kilidi', `${(prefs.locked_room_ids || []).length} kilitli sohbet`, 'privacy:chat_lock')}
+        ${subRowHtml('Gelişmiş gizlilik', 'Aramalarda IP koruma, bağlantı önizlemeleri, spam kalkanı', 'privacy:advanced')}`;
+      return;
+    }
+
+    if (route === 'privacy:checkup') {
+      setDetailTitle('Gizlilik Kontrolü');
+      const { score, checks } = computePrivacyScore(u, prefs);
+      box.innerHTML = `
+        <div class="wp-score-card">
+          <div class="wp-score-num">${score}<span>/100</span></div>
+          <div class="wp-t-sub">Zero-Trust Gizlilik & Güvenlik Skoru</div>
+        </div>
+        ${checks.map((c) => `
+          <div class="wp-device-row">
+            <div>
+              <div class="wp-t-title">${c.ok ? '✅' : '⚠️'} ${esc(c.label)}</div>
+              <div class="wp-t-sub">+${c.points} puan</div>
+            </div>
+            ${!c.ok && c.jump ? `<button type="button" class="wp-pill-btn" data-wp-action="nav" data-arg="${c.jump}">Aç</button>` : '<span class="wp-badge ok">Tamam</span>'}
+          </div>`).join('')}`;
+      return;
+    }
+
+    if (route === 'privacy:last_seen') {
+      setDetailTitle('Son görülme ve çevrimiçi');
+      box.innerHTML = `
+        <h3>Son görülme zamanımı kimler görebilir?</h3>
+        ${radioGroupHtml('last_seen_scope', prefs.last_seen_scope, [
+          { val: 'everyone', label: 'Herkes' },
+          { val: 'contacts', label: 'Kişilerim' },
+          { val: 'nobody', label: 'Hiç kimse' },
+        ])}
+        <h3>Çevrimiçi olduğumu kimler görebilir?</h3>
+        ${radioGroupHtml('online_scope', prefs.online_scope, [
+          { val: 'everyone', label: 'Herkes' },
+          { val: 'same_as_last_seen', label: 'Son görülme zamanıyla aynı' },
+        ])}`;
+      return;
+    }
+
+    if (route === 'privacy:photo') {
+      setDetailTitle('Profil fotoğrafı');
+      box.innerHTML = `
+        <h3>Profil fotoğrafımı kimler görebilir?</h3>
+        ${radioGroupHtml('photo_scope', prefs.photo_scope, [
+          { val: 'everyone', label: 'Herkes' },
+          { val: 'contacts', label: 'Kişilerim' },
+          { val: 'nobody', label: 'Hiç kimse' },
+        ])}`;
+      return;
+    }
+
+    if (route === 'privacy:about_status') {
+      setDetailTitle('Hakkımda ve Durum');
+      box.innerHTML = `
+        <h3>Hakkımda bilgimi kimler görebilir?</h3>
+        ${radioGroupHtml('about_scope', prefs.about_scope, [
+          { val: 'everyone', label: 'Herkes' },
+          { val: 'contacts', label: 'Kişilerim' },
+          { val: 'nobody', label: 'Hiç kimse' },
+        ])}
+        <h3>24 saatlik Durum güncellemelerimi kimler görebilir?</h3>
+        ${radioGroupHtml('status_scope', prefs.status_scope, [
+          { val: 'contacts', label: 'Kişilerim' },
+          { val: 'everyone', label: 'Herkes' },
+          { val: 'private', label: 'Sadece ben' },
+        ])}`;
+      return;
+    }
+
+    if (route === 'privacy:default_timer') {
+      setDetailTitle('Varsayılan mesaj süresi');
+      box.innerHTML = `
+        <p class="hint">Yeni birebir sohbetleri seçtiğiniz süre sonunda otomatik silinecek şekilde başlatın. Mevcut sohbetleri etkilemez.</p>
+        ${radioGroupHtml('default_timer_sec', Number(prefs.default_timer_sec || 0), [
+          { val: 86400, label: '24 saat' },
+          { val: 604800, label: '7 gün' },
+          { val: 7776000, label: '90 gün' },
+          { val: 0, label: 'Kapalı' },
+        ])}`;
+      return;
+    }
+
+    if (route === 'privacy:groups_calls') {
+      setDetailTitle('Gruplar, Aramalar ve Konum');
+      box.innerHTML = `
+        <h3>Beni gruplara kimler ekleyebilir?</h3>
+        ${radioGroupHtml('groups_scope', prefs.groups_scope, [
+          { val: 'everyone', label: 'Herkes' },
+          { val: 'contacts', label: 'Kişilerim' },
+          { val: 'nobody', label: 'Hiç kimse (yalnızca davet linki)' },
+        ])}
+        <h3>Aramalar</h3>
+        ${toggleHtml('Bilinmeyen arayanları sessize al', 'Rehberinizde olmayan numaralardan gelen aramalar çalmaz, arama kaydında görünür.', 'silence_unknown_callers', prefs.silence_unknown_callers)}
+        <h3>Canlı Konum</h3>
+        ${toggleHtml('Canlı konum paylaşımına izin ver', prefs.live_location_active ? 'Aktif konum izni açık.' : 'Şu anda hiçbir sohbette canlı konum paylaşmıyorsunuz.', 'live_location_active', prefs.live_location_active)}`;
+      return;
+    }
+
+    if (route === 'privacy:blocked') {
+      setDetailTitle('Engellenmiş kişiler');
+      let blocked = cachedBlocked || [];
+      if (!ctx.isDemoMode()) {
+        try {
+          const r = await ctx.apiFetch('/api/settings?resource=blocked');
+          blocked = r.blocked || [];
+          cachedBlocked = blocked;
+        } catch { /* ignore */ }
+      }
+      box.innerHTML = `
+        <h3>Numara Engelle</h3>
+        <div style="display:flex; gap:8px;">
+          <input type="tel" id="wp-block-phone" placeholder="5xx xxx xx xx" style="flex:1;">
+          <button type="button" class="wp-pill-btn danger" data-wp-action="block-phone">Engelle</button>
+        </div>
+        <h3>Engellenenler (${blocked.length})</h3>
+        ${blocked.length ? blocked.map((b) => `
+          <div class="wp-device-row">
+            <div>
+              <div class="wp-t-title">🚫 ${esc(b.blocked_phone)}</div>
+              <div class="wp-t-sub">Engellendi: ${fmtDate(b.created_at)}</div>
+            </div>
+            <button type="button" class="wp-pill-btn" data-wp-action="unblock-phone" data-arg="${esc(b.blocked_phone)}">Engeli Kaldır</button>
+          </div>`).join('') : '<p class="hint">Engellenmiş kişi yok.</p>'}`;
+      return;
+    }
+
+    if (route === 'privacy:app_lock') {
+      setDetailTitle('Uygulama kilidi');
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>Uygulama Kilidi: ${prefs.app_lock_enabled ? '🔒 Aktif' : '🔓 Kapalı'}</strong>
+          <div class="wp-t-sub">Quantro Messenger açılırken 6 haneli PIN kodu ister.</div>
+        </div>
+        <label class="field-label" for="wp-lock-pin">6 Haneli Kilit PIN'i</label>
+        <input type="password" id="wp-lock-pin" maxlength="6" inputmode="numeric" placeholder="6 haneli rakam">
+        <button type="button" class="btn btn-primary" data-wp-action="enable-app-lock">${prefs.app_lock_enabled ? 'Kilit PIN\'ini Değiştir' : 'Uygulama Kilidini Etkinleştir'}</button>
+        ${prefs.app_lock_enabled ? `
+          <h3>Otomatik kilitle</h3>
+          ${radioGroupHtml('app_lock_timeout_min', Number(prefs.app_lock_timeout_min ?? 1), [
+            { val: 0, label: 'Hemen' },
+            { val: 1, label: '1 dakika sonra' },
+            { val: 30, label: '30 dakika sonra' },
+          ])}
+          <button type="button" class="btn btn-secondary" data-wp-action="lock-now">🔒 Şimdi Kilitle</button>
+          <button type="button" class="btn btn-danger-soft" data-wp-action="disable-app-lock">Uygulama Kilidini Kapat</button>` : ''}`;
+      return;
+    }
+
+    if (route === 'privacy:chat_lock') {
+      setDetailTitle('Sohbet kilidi');
+      const rooms = ctx.getRooms() || [];
+      const lockedSet = new Set(prefs.locked_room_ids || []);
+      box.innerHTML = `
+        <p class="hint">Kilitli sohbetler ana listeden gizlenir ve yalnızca "Kilitli" filtresinden PIN ile açılır.</p>
+        ${rooms.length ? rooms.map((r) => `
+          <label class="wp-toggle-row">
+            <div class="wp-toggle-text">
+              <div class="wp-t-title">${lockedSet.has(r.room_id) ? '🔒 ' : ''}${esc(r.other_name || r.room_name)}</div>
+              <div class="wp-t-sub">${r.is_direct ? 'Birebir sohbet' : 'Grup sohbeti'}</div>
+            </div>
+            <input type="checkbox" class="wp-switch" data-wp-change="toggle-room-lock" data-arg="${esc(r.room_id)}" ${lockedSet.has(r.room_id) ? 'checked' : ''}>
+          </label>`).join('') : '<p class="hint">Henüz sohbet bulunmuyor.</p>'}`;
+      return;
+    }
+
+    if (route === 'privacy:advanced') {
+      setDetailTitle('Gelişmiş gizlilik');
+      box.innerHTML = `
+        ${toggleHtml('Aramalarda IP adresini koru', 'WebRTC aramalarında doğrudan P2P yerine aktarım (relay) tercih ederek IP adresinizin karşı tarafa görünmesini zorlaştırır.', 'protect_ip_calls', prefs.protect_ip_calls)}
+        ${toggleHtml('Bağlantı önizlemelerini devre dışı bırak', 'Sohbetlerde gönderilen linkler için harici sunuculara önizleme isteği yapılmaz (IP sızıntısı önlenir).', 'disable_link_previews', prefs.disable_link_previews)}
+        ${toggleHtml('Bilinmeyen hesap mesajlarını engelle', 'Rehberinizde olmayan hesaplardan yüksek hacimli mesaj gelirse otomatik engeller.', 'block_unknown_messages', prefs.block_unknown_messages)}`;
+      return;
+    }
+
+    // ---- 5. LİSTELER ----
+    if (route === 'lists') {
+      setDetailTitle('Listeler');
+      let lists = ctx.getContactLists() || [];
+      if (!ctx.isDemoMode()) {
+        try {
+          const r = await ctx.apiFetch('/api/rooms?resource=lists');
+          lists = r.lists || [];
+          ctx.setContactLists(lists);
+        } catch { /* ignore */ }
+      }
+      const rooms = ctx.getRooms() || [];
+      box.innerHTML = `
+        <div class="wp-section-cap">Hazır Akıllı Listeler</div>
+        <div class="wp-quick-chips" style="margin-bottom:16px;">
+          <span class="wp-badge">Tümü (${rooms.length})</span>
+          <span class="wp-badge">Gruplar (${rooms.filter((r) => !r.is_direct).length})</span>
+          <span class="wp-badge">Sabitli (${rooms.filter((r) => r.pinned).length})</span>
+          <span class="wp-badge">Kilitli (${(prefs.locked_room_ids || []).length})</span>
+        </div>
+        <h3>Yeni Özel Liste Oluştur</h3>
+        <div style="display:flex; gap:8px;">
+          <input type="text" id="wp-list-new-name" placeholder="Örn: Aile, İş, VIP" maxlength="32" style="flex:1;">
+          <button type="button" class="wp-pill-btn active" data-wp-action="create-list-wp">+ Ekle</button>
+        </div>
+        <h3>Özel Listelerim (${lists.length})</h3>
+        ${lists.length ? lists.map((l) => `
+          <div class="wp-plan-card" style="padding:12px 14px;">
+            <div class="wp-plan-head" style="margin-bottom:6px;">
+              <div class="wp-t-title">📁 ${esc(l.name)} <span class="wp-t-sub">(${(l.room_ids || []).length} sohbet)</span></div>
+              <div style="display:flex; gap:6px;">
+                <button type="button" class="wp-pill-btn" data-wp-action="edit-list-members" data-arg="${esc(l.id)}">Sohbetleri Yönet</button>
+                <button type="button" class="wp-pill-btn danger" data-wp-action="delete-list-wp" data-arg="${esc(l.id)}">Sil</button>
+              </div>
+            </div>
+            ${activeListEditId === l.id ? `
+              <div style="margin-top:8px; border-top:1px solid var(--line); padding-top:8px;">
+                ${rooms.length ? rooms.map((rm) => {
+                  const inList = (l.room_ids || []).includes(rm.room_id);
+                  return `<label class="wp-toggle-row" style="padding:8px 0;">
+                    <span class="wp-t-title">${esc(rm.other_name || rm.room_name)}</span>
+                    <input type="checkbox" class="wp-switch" data-wp-change="assign-list-room" data-arg="${esc(l.id)}|${esc(rm.room_id)}" ${inList ? 'checked' : ''}>
+                  </label>`;
+                }).join('') : '<p class="hint">Listeye eklenecek sohbet yok.</p>'}
+              </div>` : ''}
+          </div>`).join('') : '<p class="hint">Henüz özel liste oluşturmadınız.</p>'}`;
+      return;
+    }
+
+    // ---- 6. SOHBETLER VE ALT DALLARI ----
+    if (route === 'chats') {
+      setDetailTitle('Sohbetler');
+      box.innerHTML = `
+        <div class="wp-section-cap">Görünüm</div>
+        ${subRowHtml('Tema ve Sohbet Rengi', `Aktif tema: ${esc(u.theme || 'dark')}`, 'appearance')}
+        ${subRowHtml('Duvar kağıdı', `Aktif: ${esc(ctx.getWallpaper())} · Karartma %${prefs.wallpaper_dim || 0}`, 'chats:wallpaper')}
+        <div class="wp-section-cap">Sohbet Ayarları</div>
+        ${toggleHtml('Enter tuşu ile gönder', 'Enter tuşu mesajınızı doğrudan gönderir.', 'enter_to_send_db', u.enter_to_send !== false)}
+        ${toggleHtml('Medya görünürlüğü', 'Yeni indirilen şifreli medyaları galeri/önizlemede göster.', 'media_visibility', prefs.media_visibility)}
+        ${toggleHtml('Sesli mesaj dökümleri', 'Gelen sesli mesajların yanında metin dökümü butonu göster (Web Speech).', 'voice_transcripts', prefs.voice_transcripts)}
+        ${toggleHtml('Arşivlenen sohbetleri arşivde tut', 'Yeni mesaj gelse bile arşivlenmiş sohbetler arşivde kalır.', 'keep_chats_archived', prefs.keep_chats_archived)}
+        <h3>Yazı tipi boyutu</h3>
+        <div class="choice-row">
+          <button type="button" class="${(u.font_scale || 'normal') === 'normal' ? 'active' : ''}" data-wp-action="set-font-db" data-arg="normal">Orta</button>
+          <button type="button" class="${u.font_scale === 'large' ? 'active' : ''}" data-wp-action="set-font-db" data-arg="large">Büyük</button>
+          <button type="button" class="${u.font_scale === 'xlarge' ? 'active' : ''}" data-wp-action="set-font-db" data-arg="xlarge">Çok Büyük</button>
+        </div>
+        <div class="wp-section-cap">Yedekleme ve Geçmiş</div>
+        ${subRowHtml('Sohbet yedeği', prefs.last_backup_at ? `Son yedek: ${fmtDate(prefs.last_backup_at)}` : 'AES-256-GCM parola korumalı .qbackup', 'chats:backup')}
+        ${subRowHtml('Sohbetleri aktar', 'Şifreli transfer paketiyle başka cihaza taşı', 'chats:transfer')}
+        ${subRowHtml('Sohbet geçmişi', 'Dışa aktar, tümünü arşivle, temizle veya sil', 'chats:history')}`;
+      return;
+    }
+
+    if (route === 'chats:wallpaper') {
+      setDetailTitle('Duvar kağıdı');
+      const curWp = ctx.getWallpaper();
+      box.innerHTML = `
+        <div class="wp-wallpaper-grid">
+          ${[
+            { id: 'default', label: 'Varsayılan' },
+            { id: 'grid', label: 'Kuantum Izgara' },
+            { id: 'nebula', label: 'Nebula' },
+            { id: 'matte', label: 'Mat Siyah' },
+          ].map((w) => `
+            <button type="button" class="wp-wp-tile wp-prev-${w.id} ${curWp === w.id ? 'active' : ''}" data-wp-action="set-wp" data-arg="${w.id}">
+              <span>${esc(w.label)}</span>
+            </button>`).join('')}
+        </div>
+        <h3>Duvar Kağıdı Karartma (%${prefs.wallpaper_dim || 0})</h3>
+        <input type="range" min="0" max="70" step="5" value="${prefs.wallpaper_dim || 0}" data-wp-input="wallpaper-dim" style="width:100%;">
+        <h3>Özel Fotoğraf Yükle</h3>
+        <label class="wp-pill-btn" style="display:inline-block;">
+          Galeriden Duvar Kağıdı Seç
+          <input type="file" accept="image/png,image/jpeg,image/webp" class="visually-hidden" data-wp-change="pick-wallpaper">
+        </label>
+        ${prefs.custom_wallpaper ? '<button type="button" class="wp-pill-btn danger" style="margin-left:8px;" data-wp-action="clear-custom-wp">Özel Resmi Kaldır</button>' : ''}`;
+      return;
+    }
+
+    if (route === 'chats:backup') {
+      setDetailTitle('Sohbet yedeği');
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>🔒 Uçtan Uca Şifreli Yedekleme (.qbackup)</strong>
+          <div class="wp-t-sub">Yedeğiniz PBKDF2-SHA256 (100.000 tur) + AES-256-GCM ile yalnızca sizin bildiğiniz parolayla şifrelenir.<br>Son yedek: <b>${fmtDate(prefs.last_backup_at)}</b></div>
+        </div>
+        <h3>Otomatik yedekleme sıklığı</h3>
+        ${radioGroupHtml('auto_backup_freq', prefs.auto_backup_freq || 'weekly', [
+          { val: 'off', label: 'Kapalı' },
+          { val: 'daily', label: 'Günlük' },
+          { val: 'weekly', label: 'Haftalık' },
+          { val: 'monthly', label: 'Aylık' },
+        ])}
+        <h3>Şifreli Yedek Oluştur (.qbackup)</h3>
+        <input type="password" id="wp-backup-pass" placeholder="Yedekleme parolası (en az 6 karakter)">
+        <button type="button" class="btn btn-primary" data-wp-action="export-encrypted-backup">Şifreli Yedeği İndir (.qbackup)</button>
+        <h3>Yedekten Geri Yükle</h3>
+        <input type="file" id="wp-backup-file" accept=".qbackup,application/json">
+        <input type="password" id="wp-restore-pass" placeholder="Yedek parolası" style="margin-top:8px;">
+        <button type="button" class="btn btn-secondary" data-wp-action="import-encrypted-backup">Yedeği Çöz ve Geri Yükle</button>`;
+      return;
+    }
+
+    if (route === 'chats:transfer') {
+      setDetailTitle('Sohbetleri aktar');
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>Cihazlar Arası Şifreli Aktarım</strong>
+          <div class="wp-t-sub">Ayarlarınızı, yıldızlı mesajlarınızı, RSA-4096 kimliğinizi ve sohbet tercihlerinizi şifreli paketle yeni cihaza taşıyın.</div>
+        </div>
+        <button type="button" class="btn btn-primary" data-wp-action="nav" data-arg="chats:backup">Şifreli Aktarım Paketi Oluştur / Yükle</button>`;
+      return;
+    }
+
+    if (route === 'chats:history') {
+      setDetailTitle('Sohbet geçmişi');
+      box.innerHTML = `
+        <div class="wp-sub-row" tabindex="0" role="button" data-wp-action="export-active-chat">
+          <div class="wp-set-body">
+            <div class="wp-set-title">📤 Sohbeti dışa aktar (.txt)</div>
+            <div class="wp-t-sub">Aktif veya tüm sohbet listesini metin olarak indir</div>
+          </div>
+        </div>
+        <div class="wp-sub-row" tabindex="0" role="button" data-wp-action="archive-all-chats">
+          <div class="wp-set-body">
+            <div class="wp-set-title">📦 Tüm sohbetleri arşivle</div>
+            <div class="wp-t-sub">Ana sohbet listesini temizle, sohbetler arşivde kalsın</div>
+          </div>
+        </div>
+        <div class="wp-sub-row" tabindex="0" role="button" data-wp-action="clear-all-chats">
+          <div class="wp-set-body">
+            <div class="wp-set-title" style="color:var(--amber);">🧹 Tüm mesajlarımı temizle</div>
+            <div class="wp-t-sub">Gönderdiğiniz mesaj içeriklerini temizler, odalar kalır</div>
+          </div>
+        </div>
+        <div class="wp-sub-row" tabindex="0" role="button" data-wp-action="delete-all-chats">
+          <div class="wp-set-body">
+            <div class="wp-set-title" style="color:var(--danger);">🗑 Tüm sohbetleri sil</div>
+            <div class="wp-t-sub">Tüm sohbet odalarından ayrılır ve geçmişi temizler</div>
+          </div>
+        </div>`;
+      return;
+    }
+
+    // ---- 7. GÖRÜNÜM ----
+    if (route === 'appearance') {
+      setDetailTitle('Görünüm');
+      const curTheme = u.theme || 'dark';
+      const curColor = u.bubble_color || '#3ed6c4';
+      const curIcon = prefs.app_icon || 'classic';
+      box.innerHTML = `
+        <h3>Uygulama teması</h3>
+        <div class="choice-row">
+          <button type="button" class="${curTheme === 'system' ? 'active' : ''}" data-wp-action="set-theme-db" data-arg="system">Sistem</button>
+          <button type="button" class="${curTheme === 'light' ? 'active' : ''}" data-wp-action="set-theme-db" data-arg="light">Açık</button>
+          <button type="button" class="${curTheme === 'dark' ? 'active' : ''}" data-wp-action="set-theme-db" data-arg="dark">Koyu</button>
+          <button type="button" class="${curTheme === 'amoled' ? 'active' : ''}" data-wp-action="set-theme-db" data-arg="amoled">AMOLED</button>
+        </div>
+        <h3>Sohbet teması & Önizleme</h3>
+        <div class="wp-theme-preview">
+          <div class="wp-prev-bubble them">Merhaba! Kuantum RSA aktif mi?</div>
+          <div class="wp-prev-bubble me" style="background:${esc(curColor)};">Evet, Double Ratchet PFS ile uçtan uca şifreli 🔒</div>
+        </div>
+        <div class="wp-swatch-grid">
+          ${CHAT_THEMES.map((th) => `
+            <button type="button" class="wp-swatch ${curColor.toLowerCase() === th.bubble.toLowerCase() ? 'active' : ''}" data-wp-action="set-chat-theme" data-arg="${th.id}" title="${esc(th.label)}">
+              <span class="wp-swatch-dot" style="background:${th.bubble};"></span>
+              <span>${esc(th.label)}</span>
+            </button>`).join('')}
+        </div>
+        <div style="display:flex; align-items:center; gap:10px; margin-top:10px;">
+          <label class="field-label" style="margin:0;">Özel Balon Rengi:</label>
+          <input type="color" value="${esc(curColor)}" data-wp-change="set-custom-bubble-color" style="width:48px; height:34px; padding:2px; border-radius:8px;">
+        </div>
+        <h3>Uygulama simgesi</h3>
+        <div class="wp-icon-grid">
+          ${APP_ICONS.map((ic) => `
+            <button type="button" class="wp-app-icon-tile ${curIcon === ic.id ? 'active' : ''}" data-wp-action="set-app-icon" data-arg="${ic.id}">
+              <div class="wp-app-icon-svg">${buildAppIconSvg(ic.id)}</div>
+              <span>${esc(ic.label)}</span>
+            </button>`).join('')}
+        </div>`;
+      return;
+    }
+
+    // ---- 8. BİLDİRİMLER ----
+    if (route === 'notifications') {
+      setDetailTitle('Bildirimler');
+      box.innerHTML = `
+        ${toggleHtml('Konuşma sesleri', 'Gelen ve giden mesajlarda hafif tıklama sesi çal.', 'conversation_tones', prefs.conversation_tones)}
+        ${toggleHtml('Hatırlatıcılar', 'Görmediğiniz önemli mesajlar için periyodik hatırlatma.', 'reminders', prefs.reminders)}
+        <div class="wp-section-cap">Mesajlar</div>
+        <div class="wp-tone-row">
+          <div style="flex:1;">
+            <label class="field-label" style="margin-top:0;">Bildirim sesi</label>
+            <select class="wp-select" data-wp-change="set-pref" data-arg="msg_tone">
+              ${NOTIFICATION_TONES.map((tn) => `<option value="${tn.id}" ${prefs.msg_tone === tn.id ? 'selected' : ''}>${esc(tn.label)}</option>`).join('')}
+            </select>
+          </div>
+          <button type="button" class="wp-pill-btn" data-wp-action="preview-tone" data-arg="msg_tone">▶ Dinle</button>
+        </div>
+        <label class="field-label">Titreşim</label>
+        <select class="wp-select" data-wp-change="set-pref" data-arg="msg_vibrate">
+          ${[['off', 'Kapalı'], ['short', 'Kısa'], ['default', 'Varsayılan'], ['long', 'Uzun']].map(([v, l]) =>
+            `<option value="${v}" ${prefs.msg_vibrate === v ? 'selected' : ''}>${l}</option>`).join('')}
+        </select>
+        ${toggleHtml('Yüksek öncelikli bildirimler', 'Ekranın üst kısmında bildirim önizlemesi göster.', 'msg_high_priority', prefs.msg_high_priority)}
+        ${toggleHtml('Tepki bildirimleri', 'Mesajlarınıza gelen emoji tepkilerinde bildir.', 'reaction_notifications', prefs.reaction_notifications)}
+        <div class="wp-section-cap">Gruplar</div>
+        <div class="wp-tone-row">
+          <div style="flex:1;">
+            <label class="field-label" style="margin-top:0;">Grup bildirim sesi</label>
+            <select class="wp-select" data-wp-change="set-pref" data-arg="group_tone">
+              ${NOTIFICATION_TONES.map((tn) => `<option value="${tn.id}" ${prefs.group_tone === tn.id ? 'selected' : ''}>${esc(tn.label)}</option>`).join('')}
+            </select>
+          </div>
+          <button type="button" class="wp-pill-btn" data-wp-action="preview-tone" data-arg="group_tone">▶ Dinle</button>
+        </div>
+        <div class="wp-section-cap">Aramalar</div>
+        <div class="wp-tone-row">
+          <div style="flex:1;">
+            <label class="field-label" style="margin-top:0;">Zil sesi</label>
+            <select class="wp-select" data-wp-change="set-pref" data-arg="call_ringtone">
+              ${CALL_RINGTONES.map((tn) => `<option value="${tn.id}" ${prefs.call_ringtone === tn.id ? 'selected' : ''}>${esc(tn.label)}</option>`).join('')}
+            </select>
+          </div>
+          <button type="button" class="wp-pill-btn" data-wp-action="preview-tone" data-arg="call_ringtone">▶ Dinle</button>
+        </div>
+        <div style="display:flex; gap:8px; margin-top:16px;">
+          <button type="button" class="btn btn-primary" style="margin-top:0;" data-wp-action="enable-push">Tarayıcı Bildirim İzni Ver</button>
+          <button type="button" class="btn btn-secondary" style="margin-top:0;" data-wp-action="reset-notifications">Sıfırla</button>
+        </div>`;
+      return;
+    }
+
+    // ---- 9. DEPOLAMA VE VERİLER ----
+    if (route === 'storage') {
+      setDetailTitle('Depolama ve veriler');
+      const est = await estimateStorageUsage();
+      const queued = await ctx.listOfflineOutbox();
+      const ns = prefs.net_stats || {};
+      box.innerHTML = `
+        ${subRowHtml('Depolamayı yönet', `${fmtBytes(est.usageBytes)} kullanılıyor · ${queued.length} bekleyen çevrimdışı mesaj`, 'storage:manage')}
+        ${subRowHtml('Ağ kullanımı', `${ns.sent_messages || 0} gönderilen · ${ns.recv_messages || 0} alınan mesaj`, 'storage:network')}
+        ${toggleHtml('Aramalar için daha az veri kullan', 'WebRTC ses/görüntü bit hızını düşürerek mobil veri tasarrufu sağlar.', 'use_less_data_calls', prefs.use_less_data_calls)}
+        ${subRowHtml('Proxy', prefs.proxy_enabled && prefs.proxy_host ? `Aktif: ${prefs.proxy_host}` : 'Kapalı', 'storage:proxy')}
+        <div class="wp-section-cap">Medya Kalitesi ve Otomatik İndirme</div>
+        ${subRowHtml('Medya yükleme kalitesi', prefs.media_upload_quality === 'hd' ? 'HD Kalite' : 'Standart Kalite', 'storage:autodownload')}
+        ${subRowHtml('Otomatik indirme kuralları', 'Mobil veri, Wi-Fi ve dolaşım ayarları', 'storage:autodownload')}`;
+      return;
+    }
+
+    if (route === 'storage:manage') {
+      setDetailTitle('Depolamayı yönet');
+      const est = await estimateStorageUsage();
+      const queued = await ctx.listOfflineOutbox();
+      const pct = est.quotaBytes ? Math.min(100, Math.max(2, Math.round((est.usageBytes / est.quotaBytes) * 100))) : 5;
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>Kullanılan Depolama: ${fmtBytes(est.usageBytes)}</strong>
+          <div class="wp-t-sub">Tarayıcı kotası: ${est.quotaBytes ? fmtBytes(est.quotaBytes) : 'Dinamik'} · Çevrimdışı kuyruk: ${queued.length} mesaj</div>
+          <div class="wp-bar-track"><div class="wp-bar-fill" style="width:${pct}%;"></div></div>
+        </div>
+        <button type="button" class="btn btn-primary" data-wp-action="flush-outbox-wp">Çevrimdışı Kuyruğu Şimdi Gönder (${queued.length})</button>
+        <button type="button" class="btn btn-secondary" data-wp-action="clear-media-cache">Şifreli Medya Önbelleğini Temizle</button>`;
+      return;
+    }
+
+    if (route === 'storage:network') {
+      setDetailTitle('Ağ kullanımı');
+      const ns = prefs.net_stats || {};
+      box.innerHTML = `
+        <div class="q-stat-grid">
+          <div class="q-stat"><div class="q-stat-label">Gönderilen Mesaj</div><div class="q-stat-val">${ns.sent_messages || 0}</div></div>
+          <div class="q-stat"><div class="q-stat-label">Alınan Mesaj</div><div class="q-stat-val">${ns.recv_messages || 0}</div></div>
+          <div class="q-stat"><div class="q-stat-label">Gönderilen Medya</div><div class="q-stat-val">${ns.media_sent_kb || 0} KB</div></div>
+          <div class="q-stat"><div class="q-stat-label">QRNG Entropi Çağrısı</div><div class="q-stat-val">${ns.qrng_calls || 1}</div></div>
+        </div>
+        <button type="button" class="btn btn-secondary" data-wp-action="reset-net-stats">İstatistikleri Sıfırla</button>`;
+      return;
+    }
+
+    if (route === 'storage:proxy') {
+      setDetailTitle('Proxy');
+      box.innerHTML = `
+        <p class="hint">Sadece doğrudan erişim kesildiğinde güvenilir bir kurumsal proxy kullanın. Uçtan uca Quantum RSA şifrelemesi proxy üzerinden de korunur.</p>
+        ${toggleHtml('Proxy kullan', 'Özel aktarım sunucusu yapılandırması', 'proxy_enabled', prefs.proxy_enabled)}
+        <label class="field-label" for="wp-proxy-host">Proxy Sunucu Adresi</label>
+        <input type="text" id="wp-proxy-host" placeholder="proxy.sirket.com:443" value="${esc(prefs.proxy_host || '')}">
+        <button type="button" class="btn btn-primary" data-wp-action="save-proxy">Proxy Ayarını Kaydet</button>`;
+      return;
+    }
+
+    if (route === 'storage:autodownload') {
+      setDetailTitle('Medya kalitesi ve otomatik indirme');
+      const renderDlGroup = (key, title) => {
+        const obj = prefs[key] || {};
+        return `
+          <h3>${title}</h3>
+          <div class="wp-dl-grid">
+            ${[['photo', 'Fotoğraflar'], ['audio', 'Ses'], ['video', 'Videolar'], ['doc', 'Belgeler']].map(([m, lbl]) => `
+              <label class="wp-dl-item">
+                <input type="checkbox" data-wp-change="toggle-autodl" data-arg="${key}|${m}" ${obj[m] ? 'checked' : ''}>
+                <span>${lbl}</span>
+              </label>`).join('')}
+          </div>`;
+      };
+      box.innerHTML = `
+        <h3>Medya yükleme kalitesi</h3>
+        ${radioGroupHtml('media_upload_quality', prefs.media_upload_quality || 'hd', [
+          { val: 'standard', label: 'Standart kalite', sub: 'Daha hızlı gönderim, daha az veri' },
+          { val: 'hd', label: 'HD kalite', sub: 'Yüksek çözünürlüklü E2EE dosya eki' },
+        ])}
+        ${renderDlGroup('auto_dl_mobile', 'Mobil veri kullanırken')}
+        ${renderDlGroup('auto_dl_wifi', 'Wi-Fi ağına bağlıyken')}
+        ${renderDlGroup('auto_dl_roaming', 'Dolaşımdayken (Roaming)')}`;
+      return;
+    }
+
+    // ---- 10. ERİŞİLEBİLİRLİK ----
+    if (route === 'accessibility') {
+      setDetailTitle('Erişilebilirlik');
+      box.innerHTML = `
+        ${toggleHtml('Kontrastı artır', 'Metin, kenarlık ve butonlarda WCAG AAA yüksek kontrastlı görünüm uygular.', 'high_contrast', prefs.high_contrast)}
+        ${toggleHtml('Animasyonları azalt', 'Geçiş efektlerini, hareketli çıkartmaları ve nabız animasyonlarını durdurur.', 'reduce_motion_db', !!u.reduce_motion)}
+        ${toggleHtml('Büyük dokunma alanları', 'Buton ve satır yüksekliklerini artırarak kolay tıklama sağlar.', 'large_targets', prefs.large_targets)}
+        ${toggleHtml('Ekran okuyucu canlı duyurular', 'Gelen mesajları aria-live bölgesi üzerinden sesli okuyuculara bildirir.', 'screen_reader_live', prefs.screen_reader_live)}
+        <h3>Yazı tipi boyutu</h3>
+        <div class="choice-row">
+          <button type="button" class="${(u.font_scale || 'normal') === 'normal' ? 'active' : ''}" data-wp-action="set-font-db" data-arg="normal">Normal</button>
+          <button type="button" class="${u.font_scale === 'large' ? 'active' : ''}" data-wp-action="set-font-db" data-arg="large">Büyük</button>
+          <button type="button" class="${u.font_scale === 'xlarge' ? 'active' : ''}" data-wp-action="set-font-db" data-arg="xlarge">Çok Büyük</button>
+        </div>`;
+      return;
+    }
+
+    // ---- 11. UYGULAMA DİLİ ----
+    if (route === 'language') {
+      setDetailTitle('Uygulama dili');
+      const cur = u.app_language || 'tr';
+      box.innerHTML = `
+        ${toggleHtml('Cihaz dilini kullan (Otomatik)', 'Tarayıcı dilinize göre otomatik seçer.', 'use_device_language', prefs.use_device_language)}
+        <div class="wp-radio-group" style="margin-top:12px;">
+          ${LANGUAGES.map((l) => `
+            <label class="wp-radio-row ${l.code === cur ? 'active' : ''}" data-wp-action="set-lang-db" data-arg="${l.code}">
+              <input type="radio" name="app-lang" ${l.code === cur ? 'checked' : ''}>
+              <div class="wp-t-title">${l.flag} ${esc(l.label)}</div>
+            </label>`).join('')}
+        </div>`;
+      return;
+    }
+
+    // ---- 12. YARDIM VE GERİ BİLDİRİM ----
+    if (route === 'help') {
+      setDetailTitle('Yardım ve geri bildirim');
+      box.innerHTML = `
+        ${subRowHtml('Yardım Merkezi', 'Sık sorulan sorular ve Quantum RSA rehberi', 'help:faq')}
+        ${subRowHtml('Bize ulaşın', 'Hata bildir, öneri veya güvenlik geri bildirimi gönder', 'help:contact')}
+        ${subRowHtml('Koşullar ve Gizlilik İlkesi', 'Zero-Trust veri işleme ve KVKK/GDPR ilkesi', 'help:terms')}
+        ${subRowHtml('Güvenlik Denetim Günlüğü', 'Hesabınızdaki giriş, cihaz ve kilit olayları (Audit Log)', 'help:audit', 'Canlı')}
+        ${subRowHtml('Uygulama bilgisi', 'Quantro Messenger v7.0.0 · Sistem durumu', 'help:info')}`;
+      return;
+    }
+
+    if (route === 'help:faq') {
+      setDetailTitle('Yardım Merkezi');
+      const faqs = [
+        ['Mesajlarımı sunucu okuyabilir mi?', 'Hayır. Tüm mesajlar, anketler ve dosya ekleri cihazınızda RSA-OAEP-4096 + AES-256-GCM + Double Ratchet PFS ile şifrelenir. Sunucu yalnızca şifreli metin görür.'],
+        ['Oturumum nasıl hatırlanıyor?', 'Sunucu tarafında AES-256-GCM ile şifrelenmiş HttpOnly + Secure + SameSite=Strict çerezi kullanılır. JavaScript bu çerezi okuyamaz; XSS ile çalınamaz.'],
+        ['SQL Injection ve IDOR nasıl önleniyor?', 'Frontend hiçbir zaman doğrudan veritabanına bağlanmaz. Tüm çağrılar sunucu BFF API üzerinden %100 parametreli PL/pgSQL RPC fonksiyonlarına ve PostgreSQL FORCE ROW LEVEL SECURITY politikalarına gider.'],
+        ['İki adımlı doğrulama PIN\'im güvende mi?', 'PIN\'iniz tarayıcınızda 100.000 turlu PBKDF2-SHA256 ile özetlenir; düz metin PIN asla saklanmaz.'],
+      ];
+      box.innerHTML = faqs.map(([q, a]) => `
+        <div class="q-card">
+          <div class="q-card-title"><span>${esc(q)}</span></div>
+          <p class="hint" style="margin:0;">${esc(a)}</p>
+        </div>`).join('');
+      return;
+    }
+
+    if (route === 'help:contact') {
+      setDetailTitle('Bize ulaşın');
+      box.innerHTML = `
+        <label class="field-label" for="wp-fb-cat">Kategori</label>
+        <select id="wp-fb-cat" class="wp-select">
+          <option value="feature">Özellik Önerisi</option>
+          <option value="bug">Hata Bildirimi</option>
+          <option value="security">Güvenlik Bildirimi</option>
+          <option value="account">Hesap Sorunu</option>
+          <option value="other">Diğer</option>
+        </select>
+        <label class="field-label" for="wp-fb-msg">Açıklamanız</label>
+        <textarea id="wp-fb-msg" rows="5" maxlength="2000" placeholder="Nasıl yardımcı olabiliriz? (en az 5 karakter)"></textarea>
+        <label class="wp-toggle-row" style="margin-top:8px;">
+          <span class="wp-t-title">Anonim teknik sürüm bilgisini ekle</span>
+          <input type="checkbox" id="wp-fb-diag" class="wp-switch" checked>
+        </label>
+        <button type="button" class="btn btn-primary" data-wp-action="submit-feedback">Geri Bildirimi Gönder</button>`;
+      return;
+    }
+
+    if (route === 'help:terms') {
+      setDetailTitle('Koşullar ve Gizlilik İlkesi');
+      box.innerHTML = `
+        <div class="q-card">
+          <div class="q-card-title"><span>Zero-Trust Gizlilik Taahhüdü</span></div>
+          <p class="hint">1. Mesaj ve medya anahtarları yalnızca kullanıcı cihazlarında üretilir ve saklanır.<br><br>
+          2. Veritabanı anahtarları ve bağlantıları tarayıcı koduna gömülmez.<br><br>
+          3. İstediğiniz an Hesap → Hesap bilgilerini talep et ile tüm verilerinizi indirebilir veya Hesabımı sil ile kalıcı olarak silebilirsiniz.</p>
+        </div>`;
+      return;
+    }
+
+    if (route === 'help:audit') {
+      setDetailTitle('Güvenlik Denetim Günlüğü');
+      let logs = cachedAudit || [];
+      if (!ctx.isDemoMode()) {
+        try {
+          const r = await ctx.apiFetch('/api/settings?resource=audit');
+          logs = r.logs || [];
+          cachedAudit = logs;
+        } catch { /* ignore */ }
+      }
+      box.innerHTML = `
+        <p class="hint">Hesabınızda gerçekleşen son güvenlik olayları (yalnızca sizin oturumunuz görebilir — değiştirilemez append-only kayıt).</p>
+        ${logs.length ? logs.map((l) => `
+          <div class="wp-device-row">
+            <div>
+              <div class="wp-t-title mono">${esc(l.action)}</div>
+              <div class="wp-t-sub">${fmtDate(l.created_at)}</div>
+            </div>
+            <span class="wp-badge ok">Doğrulandı</span>
+          </div>`).join('') : '<p class="hint">Henüz güvenlik olayı kaydı yok.</p>'}`;
+      return;
+    }
+
+    if (route === 'help:info') {
+      setDetailTitle('Uygulama bilgisi');
+      let health = null;
+      try {
+        const resp = await fetch('/api/health', { cache: 'no-store' });
+        health = await resp.json();
+      } catch { /* ignore */ }
+      box.innerHTML = `
+        <div class="wp-qr-card">
+          <div class="wp-avatar-svg" style="width:76px;height:76px;">${buildAppIconSvg(prefs.app_icon || 'classic')}</div>
+          <div class="wp-qr-name">Quantro Messenger</div>
+          <div class="wp-qr-sub mono">Sürüm ${esc(health?.version || '7.0.0')} · Zero-Trust Quantum RSA</div>
+          <div class="q-stat-grid" style="width:100%; margin-top:12px;">
+            <div class="q-stat"><div class="q-stat-label">Veritabanı</div><div class="q-stat-val">${health?.database_configured ? '✅ Bağlı' : 'Demo'}</div></div>
+            <div class="q-stat"><div class="q-stat-label">CSP Politikası</div><div class="q-stat-val">script-src 'self'</div></div>
+            <div class="q-stat"><div class="q-stat-label">Şifreleme</div><div class="q-stat-val">RSA-4096 + PFS</div></div>
+            <div class="q-stat"><div class="q-stat-label">Oturum</div><div class="q-stat-val">HttpOnly AES-GCM</div></div>
+          </div>
+        </div>`;
+      return;
+    }
+
+    // ---- 13. KİŞİ DAVET ET ----
+    if (route === 'invite') {
+      setDetailTitle('Kişi davet et');
+      const link = `${window.location.origin}/?invite=${encodeURIComponent(u.username || 'quantro')}`;
+      const inviteText = `Kuantum RSA-4096 uçtan uca şifreli Quantro Messenger'a katıl: ${link}`;
+      let contacts = [];
+      if (!ctx.isDemoMode()) {
+        try { contacts = (await ctx.apiFetch('/api/rooms?resource=contacts')).contacts || []; } catch { /* ignore */ }
+      }
+      const unregistered = contacts.filter((c) => !c.is_registered);
+      box.innerHTML = `
+        <div class="wp-qr-card">
+          <div class="wp-t-title">Arkadaşlarını Quantro'ya Davet Et</div>
+          <div class="wp-qr-frame">${generateOfflineQrSvg(link, 160)}</div>
+          <div class="wp-readonly-box mono" style="width:100%; font-size:12px;">${esc(link)}</div>
+          <div style="display:flex; gap:8px; width:100%;">
+            <button type="button" class="btn btn-primary" style="margin-top:0;" data-wp-action="copy-text" data-arg="${esc(inviteText)}">Daveti Kopyala</button>
+            <button type="button" class="btn btn-secondary" style="margin-top:0;" data-wp-action="share-link" data-arg="${esc(link)}">Paylaş</button>
+          </div>
+        </div>
+        <h3>Rehberden Davet Et (${unregistered.length})</h3>
+        ${unregistered.length ? unregistered.map((c) => `
+          <div class="wp-device-row">
+            <div>
+              <div class="wp-t-title">${esc(c.saved_name)}</div>
+              <div class="wp-t-sub">${esc(c.phone)}</div>
+            </div>
+            <button type="button" class="wp-pill-btn" data-wp-action="copy-text" data-arg="${esc(inviteText)}">Davet Et</button>
+          </div>`).join('') : '<p class="hint">Rehberinizdeki tüm kayıtlı kişiler zaten Quantro kullanıyor veya henüz kişi eklenmemiş.</p>'}`;
+      return;
+    }
+
+    // ---- 14. KUANTUM RSA GÜVENLİK ----
+    if (route === 'quantum') {
+      setDetailTitle('Kuantum RSA Güvenlik');
+      const bits = ctx.getModulusLength();
+      box.innerHTML = `
+        <h3>RSA Anahtar Boyutu</h3>
+        <div class="choice-row">
+          <button type="button" class="${bits === 4096 ? 'active' : ''}" data-action="switch-rsa" data-arg="4096">4096-bit</button>
+          <button type="button" class="${bits === 2048 ? 'active' : ''}" data-action="switch-rsa" data-arg="2048">2048-bit</button>
+        </div>
+        <button type="button" class="btn btn-primary" data-action="export-rsa">RSA Anahtar Yedeğini İndir (.json)</button>
+        <input type="file" id="rsa-import-file" accept="application/json" style="margin-top:12px;">
+        <button type="button" class="btn btn-secondary" data-action="import-rsa">Anahtarı İçe Aktar</button>
+        <button type="button" class="btn btn-secondary" data-wp-action="open-inspector-from-settings">Canlı BB84 & Güvenlik Numarası Denetimi</button>
+        <div id="qrsa-settings-status" class="hint"></div>`;
+      return;
+    }
+
+    // ---- 15. REHBER ----
+    if (route === 'contacts') {
+      setDetailTitle('Rehber');
+      let contacts = [];
+      if (!ctx.isDemoMode()) {
+        try { contacts = (await ctx.apiFetch('/api/rooms?resource=contacts')).contacts || []; } catch { /* ignore */ }
+      }
+      box.innerHTML = `
+        <h3>Yeni Kişi Ekle</h3>
+        <input type="text" id="contact-name" placeholder="İsim" maxlength="32">
+        <input type="tel" id="contact-phone" placeholder="5xx xxx xx xx" style="margin-top:8px;">
+        <button type="button" class="btn btn-primary" data-wp-action="save-contact-wp">Kişiyi Kaydet</button>
+        <h3>Kişilerim (${contacts.length})</h3>
+        ${contacts.length ? contacts.map((c) => `
+          <div class="wp-device-row">
+            <div>
+              <div class="wp-t-title">${esc(c.saved_name)} ${c.is_registered ? '<span class="wp-badge ok">Quantro</span>' : ''}</div>
+              <div class="wp-t-sub">${esc(c.phone)}</div>
+            </div>
+            <div style="display:flex; gap:6px;">
+              ${c.is_registered ? `<button type="button" class="wp-pill-btn active" data-wp-action="chat-with-contact" data-arg="${esc(c.phone)}">Mesaj</button>` : ''}
+              <button type="button" class="wp-pill-btn danger" data-wp-action="delete-contact-wp" data-arg="${esc(c.phone)}">Sil</button>
+            </div>
+          </div>`).join('') : '<p class="hint">Henüz kayıtlı kişi yok.</p>'}`;
+    }
+  }
+
+  // ---------------- Delegated Event Handlers (Zero Inline JS!) ----------------
+  async function handleAction(action, arg) {
+    const u = getUser() || {};
+    const prefs = getPrefs();
+
+    switch (action) {
+      case 'toggle-search':
+        searchOpen = !searchOpen;
+        document.getElementById('wp-settings-search-bar')?.classList.toggle('hidden', !searchOpen);
+        if (searchOpen) document.getElementById('wp-settings-search-input')?.focus();
+        else { searchQuery = ''; renderRootList(); }
+        return;
+      case 'nav': return navigate(arg, true);
+      case 'fill-about': {
+        const el = document.getElementById('wp-prof-about');
+        if (el) el.value = arg;
+        return;
+      }
+      case 'clear-avatar':
+        await ctx.updateProfileExt({ avatar_data: '' });
+        toast('Profil fotoğrafı kaldırıldı');
+        return renderRoute('profile_edit');
+      case 'save-profile-ext': {
+        const display_name = document.getElementById('wp-prof-name')?.value.trim();
+        const username = document.getElementById('wp-prof-user')?.value.trim().replace(/^@+/, '');
+        const about = document.getElementById('wp-prof-about')?.value.trim();
+        try {
+          await ctx.updateProfileExt({ display_name, username, about });
+          toast('Profil güncellendi ✓');
+          renderRootList();
+        } catch (err) { toast(err.message, true); }
+        return;
+      }
+      case 'copy-text':
+        await navigator.clipboard?.writeText(arg);
+        toast('Panoya kopyalandı ✓');
+        return;
+      case 'share-link':
+        if (navigator.share) {
+          try { await navigator.share({ title: 'Quantro Messenger', text: 'Quantro Messenger ile uçtan uca şifreli sohbet et', url: arg }); return; } catch { /* fallback */ }
+        }
+        await navigator.clipboard?.writeText(arg);
+        toast('Link panoya kopyalandı ✓');
+        return;
+      case 'set-plan':
+        try {
+          await ctx.setSubscriptionPlan(arg);
+          toast('Abonelik planı güncellendi ✓');
+          return renderRoute('subscriptions');
+        } catch (err) { toast(err.message, true); return; }
+      case 'generate-device-code':
+        activePairingCode = generatePairingCode();
+        return renderRoute('devices');
+      case 'register-this-device': {
+        const dev = detectDeviceInfo();
+        try {
+          const r = await ctx.linkDevice({
+            device_name: dev.name,
+            platform: dev.platform,
+            fingerprint: ctx.getIdentityFingerprint() || '',
+            pairing_code: activePairingCode || '',
+          });
+          activePairingCode = null;
+          if (r?.device) cachedDevices = [r.device, ...(cachedDevices || [])];
+          toast('Cihaz güvenle bağlandı ✓');
+          return renderRoute('devices');
+        } catch (err) { toast(err.message, true); return; }
+      }
+      case 'revoke-device':
+        try {
+          await ctx.revokeDevice(arg);
+          cachedDevices = (cachedDevices || []).filter((d) => d.id !== arg);
+          toast('Cihaz oturumu kapatıldı ✓');
+          return renderRoute('devices');
+        } catch (err) { toast(err.message, true); return; }
+      case 'revoke-all-devices':
+        try {
+          await ctx.revokeAllDevices();
+          cachedDevices = [];
+          toast('Tüm diğer cihazlardan çıkış yapıldı ✓');
+          return renderRoute('devices');
+        } catch (err) { toast(err.message, true); return; }
+      case 'open-inspector-from-settings':
+        closeAll();
+        return ctx.openInspector();
+      case 'add-passkey':
+        try {
+          const pk = await registerWebAuthnPasskey(u);
+          await ctx.patchPrefs({ passkeys: [...(prefs.passkeys || []), pk] });
+          toast('Geçiş anahtarı (Passkey) eklendi ✓');
+          return renderRoute('account:passkeys');
+        } catch (err) { toast(err.message, true); return; }
+      case 'remove-passkey': {
+        const next = (prefs.passkeys || []).filter((_, i) => i !== Number(arg));
+        await ctx.patchPrefs({ passkeys: next });
+        toast('Geçiş anahtarı kaldırıldı');
+        return renderRoute('account:passkeys');
+      }
+      case 'save-email': {
+        const email = document.getElementById('wp-rec-email')?.value.trim() || '';
+        try {
+          await ctx.updateProfileExt({ recovery_email: email });
+          toast('Kurtarma e-postası kaydedildi ✓');
+        } catch (err) { toast(err.message, true); }
+        return;
+      }
+      case 'save-2fa-pin': {
+        const p1 = document.getElementById('wp-2fa-pin')?.value.trim() || '';
+        const p2 = document.getElementById('wp-2fa-pin2')?.value.trim() || '';
+        if (!/^\d{6}$/.test(p1)) { toast('PIN tam olarak 6 rakam olmalıdır.', true); return; }
+        if (p1 !== p2) { toast('PIN kodları eşleşmiyor.', true); return; }
+        try {
+          const hash = await hashPinPBKDF2(p1);
+          await ctx.setTwoStepPin(hash);
+          await ctx.patchPrefs({ two_step_enabled: true });
+          toast('İki adımlı doğrulama PIN kodu etkinleştirildi ✓');
+          return renderRoute('account:two_step');
+        } catch (err) { toast(err.message, true); return; }
+      }
+      case 'disable-2fa-pin':
+        try {
+          await ctx.setTwoStepPin(null);
+          await ctx.patchPrefs({ two_step_enabled: false });
+          toast('İki adımlı doğrulama kapatıldı');
+          return renderRoute('account:two_step');
+        } catch (err) { toast(err.message, true); return; }
+      case 'change-phone': {
+        const oldP = ctx.normalizePhone(document.getElementById('wp-old-phone')?.value.trim());
+        const newP = ctx.normalizePhone(document.getElementById('wp-new-phone')?.value.trim());
+        if (!oldP || !newP) { toast('Geçerli telefon numaraları girin (5xx xxx xx xx).', true); return; }
+        try {
+          await ctx.changePhone(oldP, newP);
+          toast('Telefon numaranız güncellendi ve oturum çerezi yenilendi ✓');
+          return renderRoute('account');
+        } catch (err) { toast(err.message, true); return; }
+      }
+      case 'download-account-info': {
+        try {
+          const report = await ctx.exportAccountInfo();
+          const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
+          const a = document.createElement('a');
+          a.href = url; a.download = `quantro-hesap-bilgileri-${Date.now()}.json`;
+          document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+          toast('KVKK / GDPR hesap raporu indirildi ✓');
+        } catch (err) { toast(err.message, true); }
+        return;
+      }
+      case 'add-new-account': {
+        const saved = prefs.saved_accounts || [];
+        if (u.identifier && !saved.some((a) => a.identifier === u.identifier)) {
+          await ctx.patchPrefs({ saved_accounts: [...saved, { identifier: u.identifier, display_name: u.display_name }] });
+        }
+        closeAll();
+        return ctx.logout();
+      }
+      case 'switch-account': {
+        const [phone, name] = arg.split('|');
+        closeAll();
+        await ctx.logout();
+        const nameEl = document.getElementById('auth-name');
+        const idEl = document.getElementById('auth-id');
+        if (nameEl) nameEl.value = name || '';
+        if (idEl) idEl.value = (phone || '').replace(/^\+90/, '');
+        toast('Hesap seçildi — giriş yapmak için Devam Et\'e basın');
+        return;
+      }
+      case 'delete-account-confirm': {
+        const typed = ctx.normalizePhone(document.getElementById('wp-del-phone')?.value.trim());
+        if (!typed || typed !== u.identifier) { toast('Telefon numarası hesabınızla eşleşmiyor.', true); return; }
+        if (!confirm('Hesabınız ve tüm verileriniz kalıcı olarak silinecek. Emin misiniz?')) return;
+        try {
+          await ctx.deleteAccount();
+          closeAll();
+        } catch (err) { toast(err.message, true); }
+        return;
+      }
+      case 'block-phone': {
+        const phone = ctx.normalizePhone(document.getElementById('wp-block-phone')?.value.trim());
+        if (!phone) { toast('Geçerli telefon numarası girin (5xx xxx xx xx).', true); return; }
+        try {
+          await ctx.blockUser(phone);
+          cachedBlocked = [{ blocked_phone: phone, created_at: new Date().toISOString() }, ...(cachedBlocked || []).filter((x) => x.blocked_phone !== phone)];
+          toast(`${phone} engellendi`);
+          return renderRoute('privacy:blocked');
+        } catch (err) { toast(err.message, true); return; }
+      }
+      case 'unblock-phone':
+        try {
+          await ctx.unblockUser(arg);
+          cachedBlocked = (cachedBlocked || []).filter((x) => x.blocked_phone !== arg);
+          toast(`${arg} engeli kaldırıldı`);
+          return renderRoute('privacy:blocked');
+        } catch (err) { toast(err.message, true); return; }
+      case 'enable-app-lock': {
+        const pin = document.getElementById('wp-lock-pin')?.value.trim() || '';
+        if (!/^\d{6}$/.test(pin)) { toast('Kilit PIN\'i tam olarak 6 rakam olmalıdır.', true); return; }
+        const hash = await hashPinPBKDF2(pin);
+        await ctx.patchPrefs({ app_lock_enabled: true, app_lock_pin_hash: hash });
+        toast('Uygulama kilidi etkinleştirildi 🔒');
+        return renderRoute('privacy:app_lock');
+      }
+      case 'disable-app-lock':
+        await ctx.patchPrefs({ app_lock_enabled: false, app_lock_pin_hash: '' });
+        toast('Uygulama kilidi kapatıldı');
+        return renderRoute('privacy:app_lock');
+      case 'lock-now':
+        closeAll();
+        return ctx.lockAppNow();
+      case 'create-list-wp': {
+        const name = document.getElementById('wp-list-new-name')?.value.trim();
+        if (!name || name.length < 2) { toast('Liste adı en az 2 karakter olmalıdır.', true); return; }
+        try {
+          await ctx.createList(name);
+          toast('Liste oluşturuldu ✓');
+          return renderRoute('lists');
+        } catch (err) { toast(err.message, true); return; }
+      }
+      case 'edit-list-members':
+        activeListEditId = activeListEditId === arg ? null : arg;
+        return renderRoute('lists');
+      case 'delete-list-wp':
+        try {
+          await ctx.deleteList(arg);
+          toast('Liste silindi');
+          return renderRoute('lists');
+        } catch (err) { toast(err.message, true); return; }
+      case 'set-wp':
+        await ctx.setWallpaper(arg);
+        toast('Duvar kağıdı uygulandı ✓');
+        return renderRoute('chats:wallpaper');
+      case 'clear-custom-wp':
+        await ctx.patchPrefs({ custom_wallpaper: '' });
+        ctx.applyPreferences();
+        return renderRoute('chats:wallpaper');
+      case 'export-encrypted-backup': {
+        const pass = document.getElementById('wp-backup-pass')?.value || '';
+        try {
+          const payload = await ctx.collectBackupData();
+          const bundle = await encryptBackupBundle(payload, pass);
+          const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
+          const a = document.createElement('a');
+          a.href = url; a.download = `quantro-yedek-${Date.now()}.qbackup`;
+          document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+          await ctx.patchPrefs({ last_backup_at: new Date().toISOString() });
+          toast('Şifreli .qbackup yedeği indirildi 🔒');
+          return renderRoute('chats:backup');
+        } catch (err) { toast(err.message, true); return; }
+      }
+      case 'import-encrypted-backup': {
+        const file = document.getElementById('wp-backup-file')?.files?.[0];
+        const pass = document.getElementById('wp-restore-pass')?.value || '';
+        if (!file) { toast('Önce bir .qbackup dosyası seçin.', true); return; }
+        try {
+          const parsed = JSON.parse(await file.text());
+          const restored = await decryptBackupBundle(parsed, pass);
+          await ctx.applyBackupData(restored);
+          toast('Yedek başarıyla çözüldü ve geri yüklendi ✓');
+        } catch (err) { toast('Geri yükleme başarısız: ' + (err.message || 'Yanlış parola'), true); }
+        return;
+      }
+      case 'export-active-chat': {
+        const txt = ctx.buildChatExportText();
+        const url = URL.createObjectURL(new Blob([txt], { type: 'text/plain;charset=utf-8' }));
+        const a = document.createElement('a');
+        a.href = url; a.download = `quantro-sohbet-${Date.now()}.txt`;
+        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+        toast('Sohbet geçmişi dışa aktarıldı ✓');
+        return;
+      }
+      case 'archive-all-chats':
+        if (!confirm('Tüm sohbetleriniz arşivlensin mi?')) return;
+        try { await ctx.archiveAllChats(); toast('Tüm sohbetler arşivlendi ✓'); } catch (err) { toast(err.message, true); }
+        return;
+      case 'clear-all-chats':
+        if (!confirm('Gönderdiğiniz tüm mesaj içerikleri temizlensin mi?')) return;
+        try { await ctx.clearAllChats(); toast('Tüm mesajlarınız temizlendi ✓'); } catch (err) { toast(err.message, true); }
+        return;
+      case 'delete-all-chats':
+        if (!confirm('Tüm sohbet odalarından ayrılıp sohbet listesi silinsin mi?')) return;
+        try { await ctx.deleteAllChats(); toast('Tüm sohbetler silindi'); } catch (err) { toast(err.message, true); }
+        return;
+      case 'set-theme-db':
+        await ctx.saveDbSettings({ theme: arg });
+        return renderRoute('appearance');
+      case 'set-chat-theme': {
+        const th = CHAT_THEMES.find((x) => x.id === arg);
+        if (!th) return;
+        await ctx.saveDbSettings({ bubble_color: th.bubble });
+        await ctx.patchPrefs({ chat_theme_preset: th.id });
+        await ctx.setWallpaper(th.bg);
+        toast(`${th.label} teması uygulandı ✓`);
+        return renderRoute('appearance');
+      }
+      case 'set-app-icon':
+        await ctx.patchPrefs({ app_icon: arg });
+        applyDynamicAppIcon(arg);
+        toast('Uygulama simgesi güncellendi ✓');
+        return renderRoute('appearance');
+      case 'set-font-db':
+        await ctx.saveDbSettings({ font_scale: arg });
+        return renderRoute(navStack[navStack.length - 1]?.route || 'accessibility');
+      case 'set-lang-db':
+        await ctx.patchPrefs({ use_device_language: false });
+        await ctx.saveDbSettings({ app_language: arg });
+        return renderRoute('language');
+      case 'preview-tone': {
+        const toneId = prefs[arg] || 'quantro_pulse';
+        playSynthTone(toneId);
+        return;
+      }
+      case 'enable-push': {
+        if (typeof Notification === 'undefined') { toast('Bu tarayıcı masaüstü bildirimlerini desteklemiyor.', true); return; }
+        const perm = await Notification.requestPermission();
+        if (perm === 'granted') {
+          await ctx.saveDbSettings({ notifications_enabled: true });
+          toast('Bildirim izni verildi ✓');
+        } else {
+          toast('Bildirim izni reddedildi.', true);
+        }
+        return;
+      }
+      case 'reset-notifications':
+        await ctx.patchPrefs({
+          conversation_tones: true, reminders: true, msg_tone: 'quantro_pulse',
+          msg_vibrate: 'default', msg_high_priority: true, reaction_notifications: true,
+          group_tone: 'crystal', call_ringtone: 'ring_quantro',
+        });
+        toast('Bildirim ayarları varsayılana sıfırlandı ✓');
+        return renderRoute('notifications');
+      case 'flush-outbox-wp':
+        await ctx.flushOutbox();
+        toast('Çevrimdışı kuyruk kontrol edildi ✓');
+        return renderRoute('storage:manage');
+      case 'clear-media-cache':
+        ctx.clearDecryptedMediaCache();
+        toast('Şifreli medya önbelleği temizlendi ✓');
+        return renderRoute('storage:manage');
+      case 'reset-net-stats':
+        await ctx.patchPrefs({ net_stats: { sent_messages: 0, recv_messages: 0, media_sent_kb: 0, media_recv_kb: 0, call_seconds: 0, qrng_calls: 0 } });
+        toast('Ağ istatistikleri sıfırlandı ✓');
+        return renderRoute('storage:network');
+      case 'save-proxy': {
+        const host = document.getElementById('wp-proxy-host')?.value.trim() || '';
+        await ctx.patchPrefs({ proxy_host: host });
+        toast('Proxy ayarı kaydedildi ✓');
+        return;
+      }
+      case 'submit-feedback': {
+        const category = document.getElementById('wp-fb-cat')?.value || 'other';
+        const message = document.getElementById('wp-fb-msg')?.value.trim() || '';
+        const include_diagnostics = Boolean(document.getElementById('wp-fb-diag')?.checked);
+        if (message.length < 5) { toast('Lütfen en az 5 karakter açıklama yazın.', true); return; }
+        try {
+          await ctx.submitFeedback({ category, message, include_diagnostics });
+          document.getElementById('wp-fb-msg').value = '';
+          toast('Geri bildiriminiz iletildi, teşekkürler ✓');
+        } catch (err) { toast(err.message, true); }
+        return;
+      }
+      case 'save-contact-wp': {
+        const name = document.getElementById('contact-name')?.value.trim();
+        const phone = ctx.normalizePhone(document.getElementById('contact-phone')?.value.trim());
+        if (!name || !phone) { toast('Geçerli isim ve telefon numarası girin.', true); return; }
+        try {
+          await ctx.saveContact(name, phone);
+          toast('Kişi kaydedildi ✓');
+          return renderRoute('contacts');
+        } catch (err) { toast(err.message, true); return; }
+      }
+      case 'delete-contact-wp':
+        try {
+          await ctx.deleteContact(arg);
+          toast('Kişi silindi');
+          return renderRoute('contacts');
+        } catch (err) { toast(err.message, true); return; }
+      case 'chat-with-contact':
+        closeAll();
+        return ctx.openDirectByPhone(arg);
+      case 'logout':
+        closeAll();
+        return ctx.logout();
+      default: break;
+    }
+  }
+
+  async function handleChange(changeType, arg, target) {
+    const prefs = getPrefs();
+    if (changeType === 'toggle-pref') {
+      const checked = Boolean(target.checked);
+      if (arg === 'read_receipts_enabled_db') { await ctx.saveDbSettings({ read_receipts_enabled: checked }); return; }
+      if (arg === 'enter_to_send_db') { await ctx.saveDbSettings({ enter_to_send: checked }); return; }
+      if (arg === 'reduce_motion_db') { await ctx.saveDbSettings({ reduce_motion: checked }); return; }
+      await ctx.patchPrefs({ [arg]: checked });
+      if (arg === 'use_device_language' && checked) {
+        const navLang = (navigator.language || 'tr').slice(0, 2).toLowerCase();
+        const supported = LANGUAGES.some((l) => l.code === navLang) ? navLang : 'tr';
+        await ctx.saveDbSettings({ app_language: supported });
+      }
+      return;
+    }
+    if (changeType === 'set-pref') {
+      const val = /^\d+$/.test(target.value) ? Number(target.value) : target.value;
+      await ctx.patchPrefs({ [arg]: val });
+      if (arg === 'last_seen_scope') {
+        await ctx.saveDbSettings({ last_seen_visible: val !== 'nobody' });
+      }
+      if (arg === 'default_timer_sec') {
+        ctx.setDefaultTtl(Number(val));
+      }
+      const curRoute = navStack[navStack.length - 1]?.route;
+      if (curRoute) await renderRoute(curRoute);
+      return;
+    }
+    if (changeType === 'toggle-autodl') {
+      const [group, media] = arg.split('|');
+      const nextGroup = { ...(prefs[group] || {}), [media]: Boolean(target.checked) };
+      await ctx.patchPrefs({ [group]: nextGroup });
+      return;
+    }
+    if (changeType === 'toggle-room-lock') {
+      const set = new Set(prefs.locked_room_ids || []);
+      if (target.checked) set.add(arg); else set.delete(arg);
+      await ctx.patchPrefs({ locked_room_ids: Array.from(set) });
+      ctx.refreshRoomList();
+      return;
+    }
+    if (changeType === 'assign-list-room') {
+      const [listId, roomId] = arg.split('|');
+      try {
+        await ctx.assignRoomToList(listId, roomId, Boolean(target.checked));
+        toast(target.checked ? 'Sohbet listeye eklendi ✓' : 'Sohbet listeden çıkarıldı');
+      } catch (err) { toast(err.message, true); }
+      return;
+    }
+    if (changeType === 'set-custom-bubble-color') {
+      await ctx.saveDbSettings({ bubble_color: target.value });
+      return renderRoute('appearance');
+    }
+    if (changeType === 'pick-avatar' || changeType === 'pick-wallpaper') {
+      const file = target.files?.[0];
+      target.value = '';
+      if (!file) return;
+      const maxSize = changeType === 'pick-avatar' ? 90_000 : 250_000;
+      const reader = new FileReader();
+      reader.addEventListener('load', async () => {
+        const dataUrl = String(reader.result || '');
+        if (dataUrl.length > maxSize * 1.45) {
+          toast(`Dosya çok büyük (maks. ${Math.round(maxSize / 1000)}KB).`, true);
+          return;
+        }
+        try {
+          if (changeType === 'pick-avatar') {
+            await ctx.updateProfileExt({ avatar_data: dataUrl });
+            toast('Profil fotoğrafı güncellendi ✓');
+            await renderRoute('profile_edit');
+          } else {
+            await ctx.patchPrefs({ custom_wallpaper: dataUrl });
+            ctx.applyPreferences();
+            toast('Özel duvar kağıdı uygulandı ✓');
+            await renderRoute('chats:wallpaper');
+          }
+        } catch (err) { toast(err.message, true); }
+      });
+      reader.readAsDataURL(file);
+    }
+  }
+
+  function bindEvents() {
+    const overlay = document.getElementById('settings-overlay');
+    if (!overlay || overlay.dataset.wpBound === '1') return;
+    overlay.dataset.wpBound = '1';
+
+    overlay.addEventListener('click', (ev) => {
+      const el = ev.target.closest('[data-wp-action]');
+      if (!el) return;
+      handleAction(el.dataset.wpAction, el.dataset.arg || '');
+    });
+
+    overlay.addEventListener('change', (ev) => {
+      const el = ev.target.closest('[data-wp-change]');
+      if (!el) return;
+      handleChange(el.dataset.wpChange, el.dataset.arg || '', el);
+    });
+
+    overlay.addEventListener('input', (ev) => {
+      if (ev.target.id === 'wp-settings-search-input') {
+        searchQuery = ev.target.value;
+        renderRootList();
+        return;
+      }
+      if (ev.target.dataset?.wpInput === 'wallpaper-dim') {
+        const val = Number(ev.target.value) || 0;
+        ctx.patchPrefs({ wallpaper_dim: val });
+      }
+    });
+  }
+
+  return {
+    openRoot,
+    openRoute: async (route) => {
+      openRoot();
+      await navigate(route, true);
+    },
+    closeAll,
+    goBack,
+    bindEvents,
+    renderRootList,
+  };
+}

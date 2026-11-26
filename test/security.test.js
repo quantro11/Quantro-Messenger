@@ -38,6 +38,8 @@ test('ZERO-LEAK AUDIT: frontend (index.html, js/*, sw.js) has ZERO DB URLs, keys
     'index.html',
     'sw.js',
     'js/app.js',
+    'js/wp-settings.js',
+    'js/wp-extras.js',
     'js/quantum-rsa.js',
     'js/storage.js',
     'js/webrtc-call.js',
@@ -61,13 +63,12 @@ test('ZERO-LEAK AUDIT: frontend (index.html, js/*, sw.js) has ZERO DB URLs, keys
 });
 
 test('STRICT CSP AUDIT: index.html and js/* have ZERO inline JS handlers (onclick/oninput/etc.) and vercel.json enforces script-src self', () => {
-  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
-
   const inlineHandlerRe = /\bon(click|input|change|submit|keydown|keyup|load|error)\s*=/i;
-  assert.equal(inlineHandlerRe.test(html), false, 'index.html must contain ZERO inline JS event handlers');
-  assert.equal(inlineHandlerRe.test(appJs), false, 'js/app.js templates must contain ZERO inline JS event handlers');
-  assert.equal(/\beval\s*\(/.test(appJs), false, 'js/app.js must not use eval()');
+  for (const rel of ['index.html', 'js/app.js', 'js/wp-settings.js', 'js/wp-extras.js']) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.equal(inlineHandlerRe.test(src), false, `${rel} must contain ZERO inline JS event handlers`);
+    assert.equal(/\beval\s*\(/.test(src), false, `${rel} must not use eval()`);
+  }
 
   const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
   const cspHeader = (cfg.headers || [])

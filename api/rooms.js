@@ -13,7 +13,7 @@ import {
 import { callSupabaseRpc, getSupabaseConfig } from './_supabase.js';
 import { ensureFreshDbSession } from './auth.js';
 
-const VALID_THEMES = new Set(['dark', 'light']);
+const VALID_THEMES = new Set(['dark', 'light', 'amoled', 'system']);
 const VALID_FONTS = new Set(['normal', 'large', 'xlarge']);
 const VALID_LANGS = new Set(['tr', 'en', 'ar', 'es', 'fr', 'it', 'ru', 'ja', 'ko', 'zh']);
 

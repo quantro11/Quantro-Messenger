@@ -12,7 +12,7 @@ export default function handler(req, res) {
   return res.status(200).json({
     ok: true,
     service: 'quantro-messenger',
-    version: '6.0.0',
+    version: '7.0.0',
     architecture: 'Zero-Trust BFF (Zero DB credentials or SDK in frontend)',
     database_configured: db.configured,
     env_diagnostics: {
