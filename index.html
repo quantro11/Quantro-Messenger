@@ -40,24 +40,13 @@
   </button>
 </div>
 
-<!-- ======================= INSTANT SPLASH SCREEN ======================= -->
-<div id="screen-splash" class="screen wp-splash-screen" role="status" aria-label="Oturum kontrol ediliyor">
-  <div class="wp-splash-center">
-    <div class="wp-splash-mark" aria-hidden="true">
-      <svg class="q-launch-svg" viewBox="0 0 64 64" fill="none">
-        <path class="q-orbit" d="M11.5 40.5 C 7.5 30, 23 15.5, 51.5 22.5" stroke-width="1.6" stroke-linecap="round"/>
-        <circle class="q-ring" cx="32" cy="31" r="15.5" stroke-width="2.6" stroke-linecap="round"/>
-        <path class="q-tail" d="M40.5 39.5 L48.5 47.5" stroke-width="2.6" stroke-linecap="round"/>
-      </svg>
-    </div>
-    <div class="splash-brand">Quantro</div>
-    <div id="splash-status" class="splash-sub">Oturum hazırlanıyor</div>
-    <div class="wp-splash-line" aria-hidden="true"><div class="wp-splash-line-sweep"></div></div>
-  </div>
-  <div class="wp-splash-footer">
-    <svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-    <span>Uçtan uca şifreli</span>
-  </div>
+<!-- ======================= INSTANT ZERO-ANIMATION LAUNCH COVER ======================= -->
+<div id="screen-splash" class="screen wp-splash-screen" role="status" aria-label="Quantro">
+  <svg class="q-launch-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <path d="M11.5 40.5 C 7.5 30, 23 15.5, 51.5 22.5" stroke="var(--cyan)" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="32" cy="31" r="15.5" stroke="var(--text)" stroke-width="2.8"/>
+    <path d="M40.5 39.5 L48.5 47.5" stroke="var(--text)" stroke-width="2.8" stroke-linecap="round"/>
+  </svg>
 </div>
 
 <!-- ======================= AUTH / FIRST-TIME ONBOARDING SCREEN ======================= -->

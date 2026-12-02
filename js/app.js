@@ -95,6 +95,7 @@ let sseSource = null;
 let sseCursor = null;
 let lastTypingSentAt = 0;
 let typingClearTimer = null;
+let identityReadyPromise = null;
 let wpSettings = null;
 
 function createInitialState() {
@@ -239,23 +240,7 @@ function applyLanguage() {
 }
 
 function show(id) {
-  const splash = document.getElementById('screen-splash');
-  if (id !== 'screen-splash' && splash && !splash.classList.contains('hidden')) {
-    ['screen-auth', 'screen-main'].forEach((s) => document.getElementById(s)?.classList.toggle('hidden', s !== id));
-    splash.classList.add('splash-leaving');
-    clearTimeout(splash._leaveTimer);
-    splash._leaveTimer = setTimeout(() => {
-      splash.classList.add('hidden');
-      splash.classList.remove('splash-leaving');
-    }, 320);
-    return;
-  }
-  ['screen-splash', 'screen-auth', 'screen-main'].forEach((s) => {
-    const el = document.getElementById(s);
-    if (!el) return;
-    el.classList.remove('splash-leaving');
-    el.classList.toggle('hidden', s !== id);
-  });
+  ['screen-splash', 'screen-auth', 'screen-main'].forEach((s) => document.getElementById(s)?.classList.toggle('hidden', s !== id));
 }
 function renderHeaderAvatar() {
   const el = document.getElementById('me-initial');
@@ -347,7 +332,14 @@ async function refreshQuantumEntropyPool() {
 }
 
 async function initQuantumIdentity(modulusLength = state.qrsa.modulusLength, forceRegenerate = false) {
-  await refreshQuantumEntropyPool();
+  // Instant CSPRNG seed (0.05ms); ANU QRNG mixes asynchronously in background without ever blocking launch!
+  if (!state.qrsa.quantumEntropy) {
+    const seed = randomBytes(64);
+    state.qrsa.quantumEntropy = seed;
+    state.qrsa.qrngSource = 'webcrypto-csprng';
+    state.qrsa.shannonEntropy = calculateShannonEntropy(seed);
+  }
+  refreshQuantumEntropyPool().catch(() => {});
   state.qrsa.modulusLength = modulusLength;
 
   if (!forceRegenerate) {
@@ -371,15 +363,17 @@ async function initQuantumIdentity(modulusLength = state.qrsa.modulusLength, for
   });
 
   try {
-    const stars = await vaultGet('starred_ids');
+    const [stars, wp, savedPrefs, pins, vo] = await Promise.all([
+      vaultGet('starred_ids'),
+      vaultGet('chat_wallpaper'),
+      vaultGet('wp_prefs_v7'),
+      vaultGet('pinned_by_room'),
+      vaultGet('viewed_once_ids'),
+    ]);
     if (Array.isArray(stars)) state.starredIds = new Set(stars);
-    const wp = await vaultGet('chat_wallpaper');
     if (wp) { state.wallpaper = wp; applyWallpaper(); }
-    const savedPrefs = await vaultGet('wp_prefs_v7');
     if (savedPrefs) state.wpPrefs = mergeWpPrefs({ ...savedPrefs, ...(state.user?.preferences || {}) });
-    const pins = await vaultGet('pinned_by_room');
     if (pins && typeof pins === 'object') state.pinnedByRoom = pins;
-    const vo = await vaultGet('viewed_once_ids');
     if (Array.isArray(vo)) state.viewedOnceIds = new Set(vo);
   } catch { /* noop */ }
 
@@ -416,6 +410,7 @@ async function handleIncomingPublicKey(userId, rawBundle) {
 }
 
 async function encryptOutgoingText(plaintext, roomId) {
+  if (!state.qrsa.identity && identityReadyPromise) await identityReadyPromise;
   if (!state.qrsa.enabled || !state.qrsa.identity) return plaintext;
   const recipientBundles = {};
   if (state.activeRoom?.other_id && state.qrsa.peerBundles[state.activeRoom.other_id]) {
@@ -460,6 +455,7 @@ async function decryptIncomingMessage(m) {
     return { encrypted: true, plaintext: '🔑 Kuantum RSA açık anahtar değişimi tamamlandı', verified: true, mode: 'key-exchange' };
   }
   if (!isEncryptedWire(m.content)) return { encrypted: false, plaintext: m.content, verified: false, mode: 'plaintext' };
+  if (!state.qrsa.identity && identityReadyPromise) await identityReadyPromise;
   try {
     const res = await decryptMessage({
       wire: m.content, roomId: m.room_id, senderId: m.sender_id,
@@ -538,9 +534,9 @@ async function handleRegister() {
   if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).'); setStep(1, 'error'); return; }
 
   setStep(1, 'done'); setLine('1-2', true); setStep(2, 'active');
-  btn.disabled = true; btn.textContent = 'Kuantum RSA-4096 & kayıt oluşturuluyor...';
+  btn.disabled = true; btn.textContent = 'Kayıt oluşturuluyor...';
   try {
-    await initQuantumIdentity(4096);
+    identityReadyPromise = identityReadyPromise || initQuantumIdentity(4096).catch(() => {});
     const otpCode = state.otpToken ? document.getElementById('auth-otp').value.trim() : null;
     const res = await apiFetch('/api/auth', {
       method: 'POST',
@@ -558,7 +554,6 @@ async function handleRegister() {
     state.demoMode = false;
     state.user = res.user;
     state.otpVerified = !!res.user?.otp_verified;
-    // Register this device in Linked Devices automatically (best-effort)
     const dev = detectDeviceInfo();
     apiFetch('/api/settings', {
       method: 'POST',
@@ -569,7 +564,7 @@ async function handleRegister() {
     setStep(2, 'error');
     showError('auth-error', err.message || 'Kayıt başarısız.');
   } finally {
-    btn.disabled = false; btn.textContent = 'Kayıt Ol ve Sohbete Başla';
+    btn.disabled = false; btn.textContent = 'Kayıt Ol ve Başla';
   }
 }
 
@@ -580,13 +575,10 @@ async function handlePhoneSignIn() {
   const btn = document.getElementById('signin-submit');
   if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).'); setStep(1, 'error'); return; }
 
-  setStep(1, 'done'); setLine('1-2', true); setStep(2, 'active');
-  btn.disabled = true; btn.textContent = 'Hesabın doğrulanıyor...';
+  btn.disabled = true; btn.textContent = 'Giriş yapılıyor...';
   try {
-    const [, res] = await Promise.all([
-      initQuantumIdentity(4096),
-      apiFetch('/api/auth', { method: 'POST', body: { action: 'login_phone', phone } }),
-    ]);
+    identityReadyPromise = identityReadyPromise || initQuantumIdentity(4096).catch(() => {});
+    const res = await apiFetch('/api/auth', { method: 'POST', body: { action: 'login_phone', phone } });
     state.demoMode = false;
     state.user = res.user;
     state.otpVerified = !!res.user?.otp_verified;
@@ -608,25 +600,19 @@ async function handlePhoneSignIn() {
 
 async function tryAutoRestoreSession() {
   if (typeof window === 'undefined') return false;
-  const splashStatus = document.getElementById('splash-status');
-  let user = await loadPersistedSession();
+  // Warm up RSA-4096 identity in parallel while server verifies HttpOnly cookie
+  identityReadyPromise = initQuantumIdentity(4096).catch(() => {});
+  const user = await loadPersistedSession();
   if (!user) {
     show('screen-auth');
     return false;
   }
 
-  if (splashStatus) splashStatus.textContent = `Hoş geldin, ${user.display_name}! Sohbetler açılıyor...`;
-  try {
-    await initQuantumIdentity(4096);
-    state.demoMode = false;
-    state.user = user;
-    state.otpVerified = !!user.otp_verified;
-    await enterMainScreen();
-    return true;
-  } catch {
-    show('screen-auth');
-    return false;
-  }
+  state.demoMode = false;
+  state.user = user;
+  state.otpVerified = !!user.otp_verified;
+  await enterMainScreen();
+  return true;
 }
 
 async function handleStartDemoMode() {
@@ -912,22 +898,21 @@ async function enterMainScreen() {
   renderHeaderAvatar();
   initCallManager();
   initWhatsAppSettings();
-  setStep(2, 'done'); setLine('2-3', true); setStep(3, 'active');
-  if (!state.demoMode) {
-    await loadRooms();
-    apiFetch('/api/rooms?resource=lists').then((r) => { state.contactLists = r.lists || []; renderListFilterRow(); }).catch(() => {});
-    startBffSyncPolling();
-  } else {
-    renderListFilterRow();
-    renderRoomList();
-  }
-  setStep(3, 'done');
-  await new Promise((r) => setTimeout(r, 200));
-  show('screen-main');
   applyUserPreferences(); applyWallpaper(); applyLanguage(); updateQuantumStatusPill();
+
+  // Instant snap open ("tık") — NEVER block screen render on network round-trips or artificial delays!
+  show('screen-main');
+  renderListFilterRow();
+  renderRoomList();
   startDisappearingWatcher();
   if (state.wpPrefs.app_lock_enabled && state.wpPrefs.app_lock_pin_hash && !state.lockedUnlocked) {
     document.getElementById('app-lock-overlay')?.classList.remove('hidden');
+  }
+
+  if (!state.demoMode) {
+    loadRooms();
+    apiFetch('/api/rooms?resource=lists').then((r) => { state.contactLists = r.lists || []; renderListFilterRow(); }).catch(() => {});
+    startBffSyncPolling();
   }
 }
 
