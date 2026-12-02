@@ -110,3 +110,39 @@ test('v10 Health API reports version 10.0.0 + all_unicode_emoji_reactions and SQ
   assert.equal(/\bEXECUTE\s+'/i.test(v10Sql), false);
   assert.equal(/\bEXECUTE\s+format\s*\(/i.test(v10Sql), false);
 });
+
+test('v10.4 Premium In-Site View-Once Viewer exists in HTML/JS (zero browser alert) and E2EE attachment preserves viewOnce + caption', async () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  assert.ok(html.includes('id="view-once-viewer-overlay"'));
+  assert.ok(html.includes('id="media-view-once-btn"'));
+  assert.ok(appSrc.includes('openViewOnceViewer'));
+  assert.ok(appSrc.includes('closeViewOnceViewer'));
+  assert.equal(appSrc.includes('alert(`① Tek Seferlik'), false, 'View-once must use in-site premium viewer, never browser alert()');
+
+  const { decryptMessage, encryptAttachment, generateIdentityKeyPair, importPeerPublicBundle } = await import('../js/quantum-rsa.js');
+  const alice = await generateIdentityKeyPair({ modulusLength: 2048 });
+  const bob = await generateIdentityKeyPair({ modulusLength: 2048 });
+  const { metaWire } = await encryptAttachment({
+    bytes: new Uint8Array([1, 2, 3, 4]),
+    fileName: 'secret.jpg',
+    mimeType: 'image/jpeg',
+    roomId: 'room-vo',
+    senderId: 'alice',
+    senderIdentity: alice,
+    recipientBundles: { bob: await importPeerPublicBundle(bob.publicBundle) },
+    viewOnce: true,
+    caption: 'Sadece bir kez gör',
+  });
+  const dec = await decryptMessage({
+    wire: metaWire,
+    roomId: 'room-vo',
+    senderId: 'alice',
+    myUserId: 'bob',
+    myIdentity: bob,
+    peerBundles: { alice: await importPeerPublicBundle(alice.publicBundle) },
+  });
+  const desc = JSON.parse(dec.plaintext);
+  assert.equal(desc.viewOnce, true);
+  assert.equal(desc.caption, 'Sadece bir kez gör');
+});

@@ -156,6 +156,11 @@ function createInitialState() {
     disappearingTtlSec: 0,
     viewOnceNext: false,
     viewedOnceIds: new Set(),
+    viewOnceRegistry: {},
+    activeViewOnceId: null,
+    activeViewOnceBlobUrl: null,
+    viewOnceCountdownInterval: null,
+    mediaViewOnceNext: false,
     pinnedByRoom: {},
     statusBgColor: '#134e4a',
     lockedUnlocked: false,
@@ -1968,7 +1973,159 @@ function clearPendingMediaPreview() {
   state.pendingMediaFile = null;
   state.pendingMediaType = null;
   state.pendingMediaPreviewUrl = null;
+  state.mediaViewOnceNext = false;
+  const voBtn = document.getElementById('media-view-once-btn');
+  if (voBtn) { voBtn.classList.remove('active'); voBtn.setAttribute('aria-pressed', 'false'); }
   closeOverlay('media-preview-overlay');
+}
+
+function buildViewOnceCardHtml(msgId, { opened = false, mediaType = null } = {}) {
+  const TYPE_LABELS = { image: 'Fotoğraf', video: 'Video', audio: 'Sesli mesaj', file: 'Dosya' };
+  const title = opened ? 'Açıldı' : (mediaType ? (TYPE_LABELS[mediaType] || 'Tek seferlik medya') : 'Tek seferlik mesaj');
+  const sub = opened ? 'Tek seferlik · Görüntülendi' : 'Görüntülemek için dokun';
+  const iconSvg = opened
+    ? '<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="3 4"/><path d="M9 12h6"/></svg>'
+    : '<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="18 5"/><path d="M12 8v8M10 10l2-2"/></svg>';
+  if (opened) {
+    return `<div class="vo-bubble-card opened" data-vo-card="${escapeHtml(msgId)}">
+      <span class="vo-bubble-icon">${iconSvg}</span>
+      <span class="vo-bubble-meta"><span class="vo-bubble-title">${title}</span><span class="vo-bubble-sub">${sub}</span></span>
+    </div>`;
+  }
+  return `<button type="button" class="vo-bubble-card" data-vo-card="${escapeHtml(msgId)}" data-action="reveal-view-once" data-arg="${escapeHtml(msgId)}">
+    <span class="vo-bubble-icon">${iconSvg}</span>
+    <span class="vo-bubble-meta"><span class="vo-bubble-title">${title}</span><span class="vo-bubble-sub">${sub}</span></span>
+  </button>`;
+}
+
+function startViewOnceCountdown(totalSec = 20) {
+  if (state.viewOnceCountdownInterval) clearInterval(state.viewOnceCountdownInterval);
+  const fillEl = document.getElementById('vo-progress-fill');
+  const txtEl = document.getElementById('vo-countdown-text');
+  const startMs = Date.now();
+  const totalMs = totalSec * 1000;
+  if (fillEl) { fillEl.style.transition = 'none'; fillEl.style.transform = 'scaleX(1)'; }
+  if (txtEl) txtEl.textContent = `${totalSec} sn`;
+  state.viewOnceCountdownInterval = setInterval(() => {
+    const elapsed = Date.now() - startMs;
+    const remain = Math.max(0, totalMs - elapsed);
+    if (fillEl) fillEl.style.transform = `scaleX(${(remain / totalMs).toFixed(4)})`;
+    if (txtEl) txtEl.textContent = `${Math.ceil(remain / 1000)} sn`;
+    if (remain <= 0) closeViewOnceViewer();
+  }, 100);
+}
+
+async function openViewOnceViewer(msgId) {
+  if (!msgId || state.viewedOnceIds.has(msgId)) return;
+  const entry = state.viewOnceRegistry[msgId];
+  if (!entry) return;
+
+  state.activeViewOnceId = msgId;
+  const viewer = document.getElementById('view-once-viewer-overlay');
+  const stage = document.getElementById('vo-stage');
+  const avEl = document.getElementById('vo-sender-avatar');
+  const nameEl = document.getElementById('vo-sender-name');
+  const metaEl = document.getElementById('vo-sender-meta');
+  const fillEl = document.getElementById('vo-progress-fill');
+  const txtEl = document.getElementById('vo-countdown-text');
+  if (!viewer || !stage) return;
+
+  const senderName = entry.sender || state.user?.display_name || 'Quantro';
+  const timeStr = entry.created_at ? new Date(entry.created_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }) : '';
+  if (avEl) {
+    avEl.className = `room-avatar small av-${avatarToneIndex(senderName)}`;
+    avEl.textContent = initialOf(senderName);
+  }
+  if (nameEl) nameEl.textContent = senderName;
+  if (metaEl) metaEl.textContent = `${timeStr ? timeStr + ' · ' : ''}Uçtan uca şifreli`;
+  if (fillEl) fillEl.style.transform = 'scaleX(1)';
+  if (txtEl) txtEl.textContent = 'Tek seferlik';
+
+  viewer.classList.remove('hidden', 'vo-privacy-blur');
+
+  if (entry.kind === 'text') {
+    const txt = entry.text || '';
+    const emojiCnt = countStandaloneEmojis(txt);
+    const jumboCls = emojiCnt >= 1 && emojiCnt <= 3 ? ' vo-jumbo' : '';
+    stage.innerHTML = `<div class="vo-text-card${jumboCls}">${formatMessageMarkdown(txt)}</div>`;
+    startViewOnceCountdown(20);
+    return;
+  }
+
+  // View-Once E2EE Media: decrypt strictly on-demand in RAM, NEVER store in decryptedBlobUrls!
+  stage.innerHTML = '<div class="vo-loading">Şifreli medya bellek içinde çözülüyor...</div>';
+  try {
+    const m = entry.message;
+    const desc = entry.descriptor;
+    let blob;
+    if (desc?.__qrsa_type === 'attachment_chunked' && Array.isArray(desc.paths)) {
+      const encryptedChunks = [];
+      for (const cp of desc.paths) {
+        const r = await fetch(`/api/attachments?path=${encodeURIComponent(cp)}`, { credentials: 'same-origin' });
+        if (!r.ok) throw new Error('Parça indirilemedi');
+        encryptedChunks.push(new Uint8Array(await r.arrayBuffer()));
+      }
+      const dec = await decryptChunkedAttachment({ encryptedChunks, descriptor: desc, roomId: m.room_id, senderId: m.sender_id });
+      blob = new Blob([dec.bytes], { type: dec.mimeType });
+    } else {
+      const resp = await fetch(`/api/attachments?path=${encodeURIComponent(m.attachment_url)}`, { credentials: 'same-origin' });
+      if (!resp.ok) throw new Error('Medya indirilemedi');
+      const cipherBytes = new Uint8Array(await resp.arrayBuffer());
+      const dec = await decryptAttachment({ encryptedBytes: cipherBytes, descriptor: desc, roomId: m.room_id, senderId: m.sender_id });
+      blob = new Blob([dec.bytes], { type: dec.mimeType });
+    }
+    if (state.activeViewOnceId !== msgId) return; // user closed early
+    const blobUrl = URL.createObjectURL(blob);
+    state.activeViewOnceBlobUrl = blobUrl;
+    const captionHtml = desc?.caption ? `<div class="vo-caption-bar">${formatMessageMarkdown(desc.caption)}</div>` : '';
+
+    if (m.attachment_type === 'image') {
+      stage.innerHTML = `<img src="${blobUrl}" class="vo-media-img" alt="Tek seferlik fotoğraf" draggable="false">${captionHtml}`;
+      startViewOnceCountdown(20);
+    } else if (m.attachment_type === 'video') {
+      stage.innerHTML = `<video src="${blobUrl}" class="vo-media-video" controls controlsList="nodownload" autoplay playsinline></video>${captionHtml}`;
+    } else if (m.attachment_type === 'audio') {
+      stage.innerHTML = `<div class="vo-text-card"><audio src="${blobUrl}" controls controlsList="nodownload" autoplay style="width:100%;"></audio></div>${captionHtml}`;
+    } else {
+      stage.innerHTML = `<div class="vo-text-card">${escapeHtml(m.attachment_name || 'Tek seferlik dosya')}</div>${captionHtml}`;
+      startViewOnceCountdown(20);
+    }
+  } catch (err) {
+    stage.innerHTML = `<div class="vo-loading">Şifreli medya çözülemedi: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function closeViewOnceViewer() {
+  if (state.viewOnceCountdownInterval) {
+    clearInterval(state.viewOnceCountdownInterval);
+    state.viewOnceCountdownInterval = null;
+  }
+  const msgId = state.activeViewOnceId;
+  state.activeViewOnceId = null;
+
+  if (state.activeViewOnceBlobUrl) {
+    try { URL.revokeObjectURL(state.activeViewOnceBlobUrl); } catch { /* noop */ }
+    state.activeViewOnceBlobUrl = null;
+  }
+
+  const viewer = document.getElementById('view-once-viewer-overlay');
+  const stage = document.getElementById('vo-stage');
+  if (viewer) viewer.classList.add('hidden');
+  if (stage) stage.innerHTML = '';
+
+  if (msgId) {
+    const entry = state.viewOnceRegistry[msgId];
+    const mediaType = entry?.kind === 'media' ? entry.message?.attachment_type : null;
+    delete state.viewOnceRegistry[msgId];
+    state.viewedOnceIds.add(msgId);
+    await vaultSet('viewed_once_ids', Array.from(state.viewedOnceIds)).catch(() => {});
+    const card = document.querySelector(`[data-vo-card="${msgId}"]`);
+    if (card) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = buildViewOnceCardHtml(msgId, { opened: true, mediaType });
+      if (wrap.firstElementChild) card.replaceWith(wrap.firstElementChild);
+    }
+  }
 }
 
 function stopVoiceRecordUi() {
@@ -2369,8 +2526,21 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {
   }
 
   const encAttachmentDesc = (structured?.__qrsa_type === 'attachment' || structured?.__qrsa_type === 'attachment_chunked') ? structured : null;
+  const isViewOnceMedia = Boolean(encAttachmentDesc?.viewOnce);
   let bodyHtml = '';
-  if (structured?.__qrsa_type === 'poll') {
+  if (isViewOnceMedia) {
+    const opened = state.viewedOnceIds.has(m.id);
+    if (!opened) {
+      state.viewOnceRegistry[m.id] = {
+        kind: 'media',
+        message: m,
+        descriptor: encAttachmentDesc,
+        sender: m.sender,
+        created_at: m.created_at,
+      };
+    }
+    bodyHtml = buildViewOnceCardHtml(m.id, { opened, mediaType: m.attachment_type || 'image' });
+  } else if (structured?.__qrsa_type === 'poll') {
     bodyHtml = `<div class="poll-card" data-poll-id="${escapeHtml(structured.id)}">
       <div class="poll-q">${escapeHtml(structured.question)}</div>
       ${structured.options.map((opt, idx) => `<button type="button" class="poll-opt" data-action="vote-poll" data-arg="${escapeHtml(structured.id)}|${idx}" data-opt-idx="${idx}">
@@ -2393,9 +2563,15 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {
     </div>`;
   } else if (structured?.__qrsa_type === 'view_once') {
     const opened = state.viewedOnceIds.has(m.id);
-    bodyHtml = opened
-      ? '<div class="view-once-pill opened">Açıldı · Tek seferlik mesaj</div>'
-      : `<button type="button" class="view-once-pill" data-action="reveal-view-once" data-arg="${escapeHtml(m.id)}" data-vo-text="${escapeHtml(structured.text || '')}">Tek seferlik mesaj — Görüntüle</button>`;
+    if (!opened) {
+      state.viewOnceRegistry[m.id] = {
+        kind: 'text',
+        text: structured.text || '',
+        sender: m.sender,
+        created_at: m.created_at,
+      };
+    }
+    bodyHtml = buildViewOnceCardHtml(m.id, { opened, mediaType: null });
   } else if (structured?.__qrsa_type === 'timed') {
     bodyHtml = `<div class="bubble-text">${formatMessageMarkdown(structured.text)}</div><div style="margin-top:4px;"><span class="ttl-tag">Süreli (${structured.ttlSec}s)</span></div>`;
   } else if (!encAttachmentDesc && dec.plaintext) {
@@ -2426,13 +2602,13 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {
     ${mine || state.activeRoom.is_direct ? '' : `<div class="msg-sender">${escapeHtml(m.sender)}</div>`}
     <div class="msg-bubble-wrap">
       <div class="bubble" data-action="open-msg-actions" data-arg="${escapeHtml(m.id)}">
-        ${replyBlock}${attachmentHtml(m, encAttachmentDesc)}${bodyHtml}
+        ${replyBlock}${isViewOnceMedia ? '' : attachmentHtml(m, encAttachmentDesc)}${bodyHtml}
         <div class="bubble-meta">${starHtml}${pendingHtml}${m.edited_at ? '<span class="edited-tag">düzenlendi</span>' : ''}<span>${time}</span>${mine ? `<span class="msg-tick" data-tick-for="${escapeHtml(m.id || '')}">${state.demoMode ? TICK_SVG.read : TICK_SVG.sent}</span>` : ''}</div>
       </div>
       ${hoverBar}
     </div>
     <div class="reactions-row" id="reactions-${escapeHtml(m.id)}"></div>`;
-  hydrateAttachments(row, m, encAttachmentDesc);
+  if (!isViewOnceMedia) hydrateAttachments(row, m, encAttachmentDesc);
   if (autoScroll) box.scrollTop = box.scrollHeight;
 }
 
@@ -2537,9 +2713,10 @@ function uint8ToBase64(bytes) {
   return btoa(bin);
 }
 
-async function uploadAndSendAttachment(file, type, transcript = null) {
-  if (state.demoMode) { alert('Dosya yükleme canlı oturumda çalışır.'); return; }
-  if (file.size > E2EE_MAX_FILE_BYTES) { alert('Maksimum uçtan uca şifreli dosya sınırı 50 MB.'); return; }
+async function uploadAndSendAttachment(file, type, transcript = null, { viewOnce = false, caption = null } = {}) {
+  if (state.demoMode) { showAppToast('Dosya yükleme canlı oturumda çalışır.'); return; }
+  if (file.size > E2EE_MAX_FILE_BYTES) { showAppToast('Maksimum uçtan uca şifreli dosya sınırı 50 MB.', true); return; }
+  if (!state.qrsa.identity && identityReadyPromise) await identityReadyPromise;
   const input = document.getElementById('msg-input');
   const prev = input.placeholder;
   input.placeholder = 'Dosya AES-256-GCM ile şifreleniyor...'; input.disabled = true;
@@ -2555,7 +2732,7 @@ async function uploadAndSendAttachment(file, type, transcript = null) {
       const { encryptedBytes, metaWire } = await encryptAttachment({
         bytes: rawBytes, fileName: file.name, mimeType: file.type, roomId: state.activeRoom.room_id,
         senderId: state.user.id, senderIdentity: state.qrsa.identity, recipientBundles,
-        quantumEntropy: state.qrsa.quantumEntropy, qrngSource: state.qrsa.qrngSource, transcript,
+        quantumEntropy: state.qrsa.quantumEntropy, qrngSource: state.qrsa.qrngSource, transcript, viewOnce, caption,
       });
       res = await apiFetch('/api/attachments', {
         method: 'POST',
@@ -2569,7 +2746,7 @@ async function uploadAndSendAttachment(file, type, transcript = null) {
       const enc = await encryptChunkedAttachment({
         bytes: rawBytes, fileName: file.name, mimeType: file.type, roomId: state.activeRoom.room_id,
         senderId: state.user.id, senderIdentity: state.qrsa.identity, recipientBundles,
-        quantumEntropy: state.qrsa.quantumEntropy, qrngSource: state.qrsa.qrngSource, transcript,
+        quantumEntropy: state.qrsa.quantumEntropy, qrngSource: state.qrsa.qrngSource, transcript, viewOnce, caption,
       });
       const uploadId = `u${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const chunkPaths = [];
@@ -3152,6 +3329,7 @@ function setupEventDelegation() {
   // Global Escape shortcut closes popovers, overlays, reply/edit, or multi-select cleanly
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (state.activeViewOnceId) { closeViewOnceViewer(); return; }
     document.getElementById('quick-react-bar')?.classList.add('hidden');
     document.getElementById('emoji-autocomplete-bar')?.classList.add('hidden');
     state.emojiAcState = null;
@@ -3161,6 +3339,20 @@ function setupEventDelegation() {
     if (state.multiSelectMode) { exitMultiSelectMode(); return; }
     if (state.editingMessageId) { cancelEdit(); return; }
     if (state.replyingTo) { cancelReply(); return; }
+  });
+  // View-Once Privacy Shield: disable right-click and blur on tab switch / window blur
+  document.getElementById('view-once-viewer-overlay')?.addEventListener('contextmenu', (e) => e.preventDefault());
+  document.addEventListener('visibilitychange', () => {
+    const v = document.getElementById('view-once-viewer-overlay');
+    if (v && state.activeViewOnceId) v.classList.toggle('vo-privacy-blur', document.hidden);
+  });
+  window.addEventListener('blur', () => {
+    const v = document.getElementById('view-once-viewer-overlay');
+    if (v && state.activeViewOnceId) v.classList.add('vo-privacy-blur');
+  });
+  window.addEventListener('focus', () => {
+    const v = document.getElementById('view-once-viewer-overlay');
+    if (v && state.activeViewOnceId) v.classList.remove('vo-privacy-blur');
   });
   document.getElementById('sidebar-search-input')?.addEventListener('input', async (ev) => {
     const val = ev.target.value || '';
@@ -3632,14 +3824,25 @@ function setupEventDelegation() {
       }
       case 'msg-search-prev': return jumpInChatSearch(-1);
       case 'msg-search-next': return jumpInChatSearch(1);
+      case 'toggle-media-view-once': {
+        state.mediaViewOnceNext = !state.mediaViewOnceNext;
+        const btn = document.getElementById('media-view-once-btn');
+        if (btn) {
+          btn.classList.toggle('active', state.mediaViewOnceNext);
+          btn.setAttribute('aria-pressed', String(state.mediaViewOnceNext));
+        }
+        showAppToast(state.mediaViewOnceNext ? 'Medya tek seferlik (1x) gönderilecek.' : 'Tek seferlik medya kapatıldı.');
+        return;
+      }
       case 'confirm-send-media': {
         const file = state.pendingMediaFile;
         const type = state.pendingMediaType || 'file';
         const caption = document.getElementById('media-caption-input')?.value.trim() || '';
+        const viewOnce = Boolean(state.mediaViewOnceNext);
         clearPendingMediaPreview();
         if (!file) return;
-        await uploadAndSendAttachment(file, type);
-        if (caption) {
+        await uploadAndSendAttachment(file, type, null, { viewOnce, caption: viewOnce ? caption : null });
+        if (caption && !viewOnce) {
           document.getElementById('msg-input').value = caption;
           await sendMessage();
         }
@@ -3943,15 +4146,10 @@ function setupEventDelegation() {
         return;
       case 'reveal-view-once': {
         ev.stopPropagation();
-        const txt = el.dataset.voText || '';
-        alert(`① Tek Seferlik Şifreli Mesaj:\n\n${txt}\n\n(Bu mesaj kapatıldığında artık tekrar açılamaz.)`);
-        state.viewedOnceIds.add(arg);
-        await vaultSet('viewed_once_ids', Array.from(state.viewedOnceIds)).catch(() => {});
-        el.textContent = '① Açıldı · Tek seferlik mesaj';
-        el.classList.add('opened');
-        el.disabled = true;
-        return;
+        return openViewOnceViewer(arg);
       }
+      case 'close-view-once-viewer':
+        return closeViewOnceViewer();
       case 'audio-speed': {
         ev.stopPropagation();
         const row = document.querySelector(`[data-message-id="${arg}"]`);

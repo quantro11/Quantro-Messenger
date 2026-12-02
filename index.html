@@ -731,10 +731,47 @@
     <div class="sheet-sub" id="media-preview-meta"></div>
     <div id="media-preview-stage" class="media-preview-stage"></div>
     <label class="field-label" for="media-caption-input">Açıklama / Başlık (isteğe bağlı)</label>
-    <input type="text" id="media-caption-input" placeholder="Bir açıklama ekle..." maxlength="400">
+    <div style="display:flex; gap:8px; align-items:center;">
+      <input type="text" id="media-caption-input" placeholder="Bir açıklama ekle..." maxlength="400" style="flex:1;">
+      <button type="button" id="media-view-once-btn" class="vo-compose-pill" aria-pressed="false" title="Tek seferlik gönder" data-action="toggle-media-view-once">
+        <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><circle cx="12" cy="12" r="9" stroke-dasharray="18 5"/><path d="M12 8v8M10 10l2-2"/></svg>
+        <span>1x</span>
+      </button>
+    </div>
     <button type="button" class="btn btn-primary" data-action="confirm-send-media">Şifrele ve Gönder</button>
     <button type="button" class="link-btn" data-action="cancel-send-media">Vazgeç</button>
   </div>
+</div>
+
+<!-- ======================= PREMIUM IN-SITE VIEW-ONCE VIEWER ======================= -->
+<div id="view-once-viewer-overlay" class="vo-viewer hidden" role="dialog" aria-modal="true" aria-label="Tek seferlik mesaj görüntüleyici">
+  <div class="vo-progress-track" aria-hidden="true"><div id="vo-progress-fill" class="vo-progress-fill"></div></div>
+  <header class="vo-topbar">
+    <div class="vo-sender-wrap">
+      <div id="vo-sender-avatar" class="room-avatar small"></div>
+      <div>
+        <div id="vo-sender-name" class="vo-sender-name"></div>
+        <div id="vo-sender-meta" class="vo-sender-meta"></div>
+      </div>
+    </div>
+    <div class="vo-topbar-right">
+      <span id="vo-countdown-pill" class="vo-badge-pill">
+        <svg class="icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><circle cx="12" cy="12" r="9" stroke-dasharray="18 5"/><path d="M12 8v8M10 10l2-2"/></svg>
+        <span id="vo-countdown-text">Tek seferlik</span>
+      </span>
+      <button type="button" class="vo-close-btn" aria-label="Kapat ve yok et" data-action="close-view-once-viewer">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+  </header>
+  <main id="vo-stage" class="vo-stage"></main>
+  <footer class="vo-footer">
+    <div class="vo-privacy-note">
+      <svg class="icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+      <span>Kapatıldığında bu cihazdan kalıcı olarak silinir · Kopyalanamaz ve iletilemez</span>
+    </div>
+    <button type="button" class="vo-destroy-btn" data-action="close-view-once-viewer">Kapat ve Yok Et</button>
+  </footer>
 </div>
 
 <!-- ======================= REACTION DETAILS SHEET ======================= -->

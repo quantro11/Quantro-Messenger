@@ -668,6 +668,8 @@ export async function encryptAttachment({
   quantumEntropy = null,
   qrngSource = 'csprng-local',
   transcript = null,
+  viewOnce = false,
+  caption = null,
 }) {
   const crypto = getCrypto();
   const plainBytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -693,6 +695,8 @@ export async function encryptAttachment({
     iv: bytesToBase64Url(fileIv),
   };
   if (transcript && typeof transcript === 'string') descObj.transcript = transcript.slice(0, 2000);
+  if (viewOnce) descObj.viewOnce = true;
+  if (caption && typeof caption === 'string') descObj.caption = caption.slice(0, 400);
   const descriptor = JSON.stringify(descObj);
 
   const { wire } = await encryptMessage({
@@ -727,6 +731,8 @@ export async function encryptChunkedAttachment({
   qrngSource = 'csprng-local',
   chunkSize = E2EE_CHUNK_BYTES,
   transcript = null,
+  viewOnce = false,
+  caption = null,
 }) {
   const crypto = getCrypto();
   const plainBytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -767,6 +773,8 @@ export async function encryptChunkedAttachment({
       paths: chunkPaths,
     };
     if (transcript && typeof transcript === 'string') descObj.transcript = transcript.slice(0, 2000);
+    if (viewOnce) descObj.viewOnce = true;
+    if (caption && typeof caption === 'string') descObj.caption = caption.slice(0, 400);
     const { wire } = await encryptMessage({
       plaintext: JSON.stringify(descObj),
       roomId,
