@@ -43,15 +43,19 @@
 <!-- ======================= INSTANT SPLASH SCREEN ======================= -->
 <div id="screen-splash" class="screen wp-splash-screen" role="status" aria-label="Oturum kontrol ediliyor">
   <div class="wp-splash-center">
-    <div class="wp-splash-logo">
-      <svg class="icon" viewBox="0 0 24 24" style="width:38px;height:38px;stroke:var(--cyan);"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+    <div class="wp-splash-mark" aria-hidden="true">
+      <svg class="q-launch-svg" viewBox="0 0 64 64" fill="none">
+        <path class="q-orbit" d="M11.5 40.5 C 7.5 30, 23 15.5, 51.5 22.5" stroke-width="1.6" stroke-linecap="round"/>
+        <circle class="q-ring" cx="32" cy="31" r="15.5" stroke-width="2.6" stroke-linecap="round"/>
+        <path class="q-tail" d="M40.5 39.5 L48.5 47.5" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>
     </div>
-    <div class="splash-brand">Quantro Messenger</div>
-    <div id="splash-status" class="splash-sub">Oturum açılıyor...</div>
-    <div class="wp-splash-bar"><div class="wp-splash-bar-inner"></div></div>
+    <div class="splash-brand">Quantro</div>
+    <div id="splash-status" class="splash-sub">Oturum hazırlanıyor</div>
+    <div class="wp-splash-line" aria-hidden="true"><div class="wp-splash-line-sweep"></div></div>
   </div>
   <div class="wp-splash-footer">
-    <svg class="icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+    <svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
     <span>Uçtan uca şifreli</span>
   </div>
 </div>
@@ -60,9 +64,13 @@
 <div id="screen-auth" class="screen hidden">
   <header class="brand">
     <div class="brand-mark">
-      <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+      <svg viewBox="0 0 64 64" fill="none" style="width:20px;height:20px;">
+        <path d="M11.5 40.5 C 7.5 30, 23 15.5, 51.5 22.5" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity="0.55"/>
+        <circle cx="32" cy="31" r="15.5" stroke="currentColor" stroke-width="4.8"/>
+        <path d="M40.5 39.5 L48.5 47.5" stroke="currentColor" stroke-width="4.8" stroke-linecap="round"/>
+      </svg>
     </div>
-    <div class="brand-name">Quantro Messenger</div>
+    <div class="brand-name">Quantro</div>
   </header>
   <main class="content">
     <div class="stage auth-card">

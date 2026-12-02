@@ -239,7 +239,23 @@ function applyLanguage() {
 }
 
 function show(id) {
-  ['screen-splash', 'screen-auth', 'screen-main'].forEach((s) => document.getElementById(s)?.classList.toggle('hidden', s !== id));
+  const splash = document.getElementById('screen-splash');
+  if (id !== 'screen-splash' && splash && !splash.classList.contains('hidden')) {
+    ['screen-auth', 'screen-main'].forEach((s) => document.getElementById(s)?.classList.toggle('hidden', s !== id));
+    splash.classList.add('splash-leaving');
+    clearTimeout(splash._leaveTimer);
+    splash._leaveTimer = setTimeout(() => {
+      splash.classList.add('hidden');
+      splash.classList.remove('splash-leaving');
+    }, 320);
+    return;
+  }
+  ['screen-splash', 'screen-auth', 'screen-main'].forEach((s) => {
+    const el = document.getElementById(s);
+    if (!el) return;
+    el.classList.remove('splash-leaving');
+    el.classList.toggle('hidden', s !== id);
+  });
 }
 function renderHeaderAvatar() {
   const el = document.getElementById('me-initial');
