@@ -40,13 +40,15 @@
   </button>
 </div>
 
-<!-- ======================= INSTANT ZERO-ANIMATION LAUNCH COVER ======================= -->
-<div id="screen-splash" class="screen wp-splash-screen" role="status" aria-label="Quantro">
-  <svg class="q-launch-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-    <path d="M11.5 40.5 C 7.5 30, 23 15.5, 51.5 22.5" stroke="var(--cyan)" stroke-width="1.8" stroke-linecap="round"/>
-    <circle cx="32" cy="31" r="15.5" stroke="var(--text)" stroke-width="2.8"/>
-    <path d="M40.5 39.5 L48.5 47.5" stroke="var(--text)" stroke-width="2.8" stroke-linecap="round"/>
-  </svg>
+<!-- ======================= MINIMAL LOADING BAR LAUNCH (MAX 1.5s, NO LOGO) ======================= -->
+<div id="screen-splash" class="screen wp-splash-screen" role="status" aria-label="Quantro yükleniyor">
+  <div class="wp-splash-center">
+    <div class="splash-wordmark">Quantro</div>
+    <div class="wp-splash-track" aria-hidden="true">
+      <div id="splash-progress-fill" class="wp-splash-fill"></div>
+    </div>
+  </div>
+  <div class="wp-splash-footer">Uçtan uca şifreli</div>
 </div>
 
 <!-- ======================= AUTH / FIRST-TIME ONBOARDING SCREEN ======================= -->

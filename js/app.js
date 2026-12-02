@@ -239,8 +239,32 @@ function applyLanguage() {
   document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => { el.placeholder = t(el.dataset.i18nPlaceholder); });
 }
 
+function setSplashProgress(pct) {
+  const fill = document.getElementById('splash-progress-fill');
+  if (fill) fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+}
+
 function show(id) {
-  ['screen-splash', 'screen-auth', 'screen-main'].forEach((s) => document.getElementById(s)?.classList.toggle('hidden', s !== id));
+  const splash = document.getElementById('screen-splash');
+  if (id !== 'screen-splash' && splash && !splash.classList.contains('hidden')) {
+    setSplashProgress(100);
+    ['screen-auth', 'screen-main'].forEach((s) => document.getElementById(s)?.classList.toggle('hidden', s !== id));
+    clearTimeout(splash._leaveTimer);
+    splash._leaveTimer = setTimeout(() => {
+      splash.classList.add('splash-leaving');
+      splash._hideTimer = setTimeout(() => {
+        splash.classList.add('hidden');
+        splash.classList.remove('splash-leaving');
+      }, 200);
+    }, 110);
+    return;
+  }
+  ['screen-splash', 'screen-auth', 'screen-main'].forEach((s) => {
+    const el = document.getElementById(s);
+    if (!el) return;
+    el.classList.remove('splash-leaving');
+    el.classList.toggle('hidden', s !== id);
+  });
 }
 function renderHeaderAvatar() {
   const el = document.getElementById('me-initial');
@@ -600,10 +624,20 @@ async function handlePhoneSignIn() {
 
 async function tryAutoRestoreSession() {
   if (typeof window === 'undefined') return false;
+  const startedAt = Date.now();
+  const MAX_SPLASH_MS = 1150; // + 110ms finish beat + 200ms fade <= 1.46s HARD MAX!
+  const MIN_SPLASH_MS = 520;
+
+  requestAnimationFrame(() => setSplashProgress(38));
+
   // Warm up RSA-4096 identity in parallel while server verifies HttpOnly cookie
   identityReadyPromise = initQuantumIdentity(4096).catch(() => {});
   const user = await loadPersistedSession();
+  setSplashProgress(74);
+
   if (!user) {
+    const waitMs = Math.max(0, Math.min(MIN_SPLASH_MS, MAX_SPLASH_MS) - (Date.now() - startedAt));
+    if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
     show('screen-auth');
     return false;
   }
@@ -611,6 +645,18 @@ async function tryAutoRestoreSession() {
   state.demoMode = false;
   state.user = user;
   state.otpVerified = !!user.otp_verified;
+
+  // Race initial rooms fetch against the strict 1.15s budget so launch NEVER exceeds 1.5s total
+  const remainingBudget = Math.max(80, MAX_SPLASH_MS - (Date.now() - startedAt));
+  await Promise.race([
+    loadRooms().catch(() => {}),
+    new Promise((r) => setTimeout(r, remainingBudget)),
+  ]);
+  setSplashProgress(94);
+
+  const minRemain = Math.max(0, MIN_SPLASH_MS - (Date.now() - startedAt));
+  if (minRemain > 0) await new Promise((r) => setTimeout(r, minRemain));
+
   await enterMainScreen();
   return true;
 }
@@ -910,7 +956,7 @@ async function enterMainScreen() {
   }
 
   if (!state.demoMode) {
-    loadRooms();
+    if (!state.roomsLoadedOnce) loadRooms();
     apiFetch('/api/rooms?resource=lists').then((r) => { state.contactLists = r.lists || []; renderListFilterRow(); }).catch(() => {});
     startBffSyncPolling();
   }
