@@ -25,25 +25,32 @@ export default async function handler(req, res) {
   const token = session.sbAccess;
 
   try {
-    // GET /api/messages?room_id=<uuid> -> strictly parameterized room fetch + ticks + reactions
+    // GET /api/messages?room_id=<uuid> -> strictly parameterized room fetch (respects cleared_at + hidden_messages) + ticks + reactions + stars + pin
     if (req.method === 'GET') {
       const roomId = validateUuid(req.query?.room_id);
       if (!roomId) return res.status(400).json({ ok: false, error: 'Geçersiz room_id' });
 
-      const messages = await querySupabaseTable('chat_messages', {
-        method: 'GET',
-        query: {
-          select: '*',
-          room_id: `eq.${roomId}`,
-          order: 'created_at.asc',
-          limit: '200',
-        },
-      }, token);
+      let messages;
+      try {
+        messages = await callSupabaseRpc('get_room_messages_for_me', { p_room_id: roomId, p_limit: 200 }, token);
+      } catch {
+        messages = await querySupabaseTable('chat_messages', {
+          method: 'GET',
+          query: {
+            select: '*',
+            room_id: `eq.${roomId}`,
+            order: 'created_at.asc',
+            limit: '200',
+          },
+        }, token);
+      }
 
-      // Mark delivered & read + fetch ticks & reactions in parallel
-      const [ticks, reactions] = await Promise.all([
+      // Mark delivered & read + fetch ticks, reactions, stars, and pinned message in parallel
+      const [ticks, reactions, starredRows, pinRows] = await Promise.all([
         callSupabaseRpc('get_message_status', { p_room_id: roomId }, token).catch(() => []),
         callSupabaseRpc('get_room_reactions', { p_room_id: roomId }, token).catch(() => []),
+        callSupabaseRpc('list_starred_messages', { p_room_id: roomId }, token).catch(() => []),
+        callSupabaseRpc('get_room_pin', { p_room_id: roomId }, token).catch(() => []),
         callSupabaseRpc('mark_delivered', { p_room_id: roomId }, token).catch(() => null),
         callSupabaseRpc('mark_read', { p_room_id: roomId }, token).catch(() => null),
       ]);
@@ -53,6 +60,8 @@ export default async function handler(req, res) {
         messages: messages || [],
         ticks: ticks || [],
         reactions: reactions || [],
+        starred_ids: (starredRows || []).map((r) => r.message_id),
+        pinned_message: Array.isArray(pinRows) && pinRows[0] ? pinRows[0] : null,
       });
     }
 
@@ -129,6 +138,38 @@ export default async function handler(req, res) {
         single: true,
       }, token);
       return res.status(200).json({ ok: true, message: updated });
+    }
+
+    if (action === 'delete_for_me') {
+      const messageId = validateUuid(body.message_id);
+      if (!messageId) return res.status(400).json({ ok: false, error: 'Geçersiz message_id' });
+      await callSupabaseRpc('hide_message_for_me', { p_message_id: messageId }, token);
+      return res.status(200).json({ ok: true, hidden: true });
+    }
+
+    if (action === 'star') {
+      const messageId = validateUuid(body.message_id);
+      if (!messageId) return res.status(400).json({ ok: false, error: 'Geçersiz message_id' });
+      const starred = await callSupabaseRpc('toggle_star_message', { p_message_id: messageId }, token);
+      return res.status(200).json({ ok: true, starred: Boolean(starred) });
+    }
+
+    if (action === 'bulk_delete') {
+      const ids = (Array.isArray(body.message_ids) ? body.message_ids : [])
+        .map(validateUuid)
+        .filter(Boolean)
+        .slice(0, 50);
+      if (!ids.length) return res.status(400).json({ ok: false, error: 'En az bir geçerli mesaj ID gerekli' });
+      const mode = body.mode === 'for_everyone' ? 'for_everyone' : 'for_me';
+      for (const id of ids) {
+        if (mode === 'for_everyone') {
+          await callSupabaseRpc('delete_message', { p_message_id: id }, token).catch(() =>
+            callSupabaseRpc('hide_message_for_me', { p_message_id: id }, token));
+        } else {
+          await callSupabaseRpc('hide_message_for_me', { p_message_id: id }, token);
+        }
+      }
+      return res.status(200).json({ ok: true, count: ids.length, mode });
     }
 
     if (action === 'react') {

@@ -28,6 +28,8 @@ export const DEFAULT_WP_PREFS = Object.freeze({
   app_lock_timeout_min: 1,            // 0 | 1 | 30
   app_lock_pin_hash: '',
   locked_room_ids: [],
+  chat_lock_pin_hash: '',
+  chat_lock_hide_folder: false,
   protect_ip_calls: true,
   disable_link_previews: true,
   block_unknown_messages: false,
@@ -289,6 +291,35 @@ export async function verifyPinPBKDF2(pin, storedHash) {
     const salt = base64UrlToBytes(parts[1]);
     const expected = parts[2];
     const computed = await hashPinPBKDF2(pin, salt);
+    const actual = computed.split(':')[2];
+    if (actual.length !== expected.length) return false;
+    let diff = 0;
+    for (let i = 0; i < actual.length; i++) diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+    return diff === 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function hashSecretCodePBKDF2(code, saltBytes = null) {
+  const clean = String(code || '').trim();
+  if (clean.length < 4 || clean.length > 24) throw new Error('Kilit PIN / gizli kodu 4-24 karakter olmalıdır.');
+  const salt = saltBytes || crypto.getRandomValues(new Uint8Array(16));
+  const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(clean), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, keyMat, 256);
+  return `pbkdf2_sc_v1:${bytesToBase64Url(salt)}:${bytesToBase64Url(new Uint8Array(bits))}`;
+}
+
+export async function verifySecretCodePBKDF2(code, storedHash) {
+  if (!storedHash || typeof storedHash !== 'string') return false;
+  if (storedHash.startsWith('pbkdf2_v1:')) return verifyPinPBKDF2(code, storedHash);
+  if (!storedHash.startsWith('pbkdf2_sc_v1:')) return false;
+  const parts = storedHash.split(':');
+  if (parts.length !== 3) return false;
+  try {
+    const salt = base64UrlToBytes(parts[1]);
+    const expected = parts[2];
+    const computed = await hashSecretCodePBKDF2(code, salt);
     const actual = computed.split(':')[2];
     if (actual.length !== expected.length) return false;
     let diff = 0;

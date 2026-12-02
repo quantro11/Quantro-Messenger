@@ -34,10 +34,24 @@ import { CALL_STATES, WebRtcCallManager } from './webrtc-call.js';
 import {
   applyDynamicAppIcon,
   detectDeviceInfo,
+  hashSecretCodePBKDF2,
   mergeWpPrefs,
   playSynthTone,
   verifyPinPBKDF2,
+  verifySecretCodePBKDF2,
 } from './wp-extras.js';
+import {
+  EMOJI_CATEGORIES,
+  buildContactCardPayload,
+  buildLocationCardPayload,
+  buildSingleRoomExportText,
+  filterRoomsForSidebar,
+  formatDateDividerLabel,
+  formatMessageMarkdown,
+  formatMuteUntilLabel,
+  isRoomLocked,
+  isRoomMuted,
+} from './chat-features.js';
 import { createWhatsAppSettingsController } from './wp-settings.js';
 
 /**
@@ -51,7 +65,9 @@ const TTL_STEPS = [
   { sec: 0, label: 'Kapalı' },
   { sec: 30, label: '30 sn' },
   { sec: 300, label: '5 dk' },
-  { sec: 86400, label: '24 sa' },
+  { sec: 86400, label: '24 saat' },
+  { sec: 604800, label: '7 gün' },
+  { sec: 7776000, label: '90 gün' },
 ];
 
 const TICK_SVG = {
@@ -93,6 +109,21 @@ function createInitialState() {
     editingMessageId: null,
     mediaRecorder: null,
     showArchived: false,
+    showLocked: false,
+    lockedFolderUnlocked: false,
+    chatLockModalMode: 'unlock',
+    chatLockPendingRoomId: null,
+    muteTargetRoomId: null,
+    listsTargetRoomId: null,
+    draftsByRoom: {},
+    multiSelectMode: false,
+    selectedMessageIds: new Set(),
+    deleteModalMessageIds: [],
+    deleteModalCanEveryone: false,
+    activeMessagesCache: [],
+    activeTicksMap: {},
+    emojiCategory: 'faces',
+    lastRenderedDateKey: '',
     searchOpen: false,
     otpToken: null,
     otpVerified: false,
@@ -821,8 +852,12 @@ async function patchWpPrefs(patch) {
 
 async function enterMainScreen() {
   try {
-    const localPrefs = await vaultGet('wp_prefs_v7');
+    const [localPrefs, savedDrafts] = await Promise.all([
+      vaultGet('wp_prefs_v7'),
+      vaultGet('drafts_by_room'),
+    ]);
     state.wpPrefs = mergeWpPrefs({ ...(localPrefs || {}), ...(state.user?.preferences || {}) });
+    if (savedDrafts && typeof savedDrafts === 'object') state.draftsByRoom = savedDrafts;
   } catch {
     state.wpPrefs = mergeWpPrefs(state.user?.preferences || null);
   }
@@ -1042,75 +1077,108 @@ async function loadRooms() {
   } catch { /* ignore transient offline */ }
 }
 
+function showAppToast(msg, isError = false) {
+  const el = document.getElementById('app-toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.toggle('err', Boolean(isError));
+  el.classList.remove('hidden');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.add('hidden'), 2800);
+}
+
+function getRoomDisplayName(r) {
+  if (!r) return 'Sohbet';
+  return r.is_direct ? (r.other_name || r.room_name) : r.room_name;
+}
+
 function renderRoomList() {
   const box = document.getElementById('room-list');
   if (!box) return;
-  const lockedSet = new Set(state.wpPrefs?.locked_room_ids || []);
-  let rooms = state.rooms;
 
-  if (state.activeListFilter === '__unread__') {
-    rooms = rooms.filter((r) => getEffectiveUnread(r) > 0 && !lockedSet.has(r.room_id));
-  } else if (state.activeListFilter === '__groups__') {
-    rooms = rooms.filter((r) => !r.is_direct && !lockedSet.has(r.room_id));
-  } else if (state.activeListFilter === '__pinned__') {
-    rooms = rooms.filter((r) => r.pinned && !lockedSet.has(r.room_id));
-  } else if (state.activeListFilter === '__locked__') {
-    rooms = rooms.filter((r) => lockedSet.has(r.room_id));
-  } else if (state.activeListFilter) {
-    const list = (state.contactLists || []).find((l) => l.id === state.activeListFilter);
-    const allowed = new Set(list ? list.room_ids : []);
-    rooms = rooms.filter((r) => allowed.has(r.room_id) && !lockedSet.has(r.room_id));
-  } else {
-    rooms = rooms.filter((r) => !lockedSet.has(r.room_id));
-  }
+  const lockedRooms = (state.rooms || []).filter((r) => isRoomLocked(r, state.wpPrefs));
+  const archivedCount = (state.rooms || []).filter((r) => r.archived && !isRoomLocked(r, state.wpPrefs)).length;
+  const q = (state.sidebarSearch || '').trim();
 
-  const archivedCount = state.rooms.filter((r) => r.archived && !lockedSet.has(r.room_id)).length;
-  if (state.activeListFilter !== '__locked__') {
-    rooms = rooms.filter((r) => (state.showArchived ? r.archived : !r.archived));
-  }
+  const rooms = filterRoomsForSidebar({
+    rooms: state.rooms || [],
+    wpPrefs: state.wpPrefs,
+    activeFilter: state.activeListFilter,
+    showArchived: state.showArchived,
+    showLocked: state.showLocked,
+    searchQuery: q,
+    contactLists: state.contactLists,
+    getUnread: getEffectiveUnread,
+  });
 
-  const q = (state.sidebarSearch || '').trim().toLowerCase();
-  if (q) {
-    rooms = rooms.filter((r) => {
-      const label = (r.is_direct ? (r.other_name || r.room_name) : r.room_name) || '';
-      return label.toLowerCase().includes(q);
-    });
-  }
-
+  const lockSvg = '<svg class="icon" viewBox="0 0 24 24" style="width:19px;height:19px;color:var(--cyan);"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
   const archiveSvg = '<svg class="icon" viewBox="0 0 24 24" style="width:19px;height:19px;color:var(--cyan);"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>';
-  const filterBanner = archivedCount && !q ? `<div class="room-item" tabindex="0" role="button" data-action="toggle-archived">
-    <div class="room-avatar">${archiveSvg}</div>
-    <div class="room-info"><div class="rname">${state.showArchived ? 'Sohbetlere dön' : 'Arşivlenmiş'}</div>
-    ${state.showArchived ? '' : `<div class="rpreview">${archivedCount} sohbet</div>`}</div></div>` : '';
+
+  const hideLockedFolder = Boolean(state.wpPrefs?.chat_lock_hide_folder) && !state.lockedFolderUnlocked;
+  let topBanners = '';
+  if (state.showLocked) {
+    topBanners += `<div class="room-item" tabindex="0" role="button" data-action="close-locked-folder">
+      <div class="room-avatar">${lockSvg}</div>
+      <div class="room-info"><div class="rname">Kilitli sohbetlerden çık</div><div class="rpreview">${lockedRooms.length} kilitli sohbet · Tekrar kilitle</div></div></div>`;
+  } else if (lockedRooms.length > 0 && !hideLockedFolder && !q && !state.showArchived) {
+    topBanners += `<div class="room-item" tabindex="0" role="button" data-action="open-locked-folder">
+      <div class="room-avatar">${lockSvg}</div>
+      <div class="room-info"><div class="rname">Kilitli sohbetler</div><div class="rpreview">${lockedRooms.length} sohbet</div></div></div>`;
+  }
+
+  if (archivedCount > 0 && !q && !state.showLocked) {
+    topBanners += `<div class="room-item" tabindex="0" role="button" data-action="toggle-archived">
+      <div class="room-avatar">${archiveSvg}</div>
+      <div class="room-info"><div class="rname">${state.showArchived ? 'Sohbetlere dön' : 'Arşivlenmiş'}</div>
+      ${state.showArchived ? '' : `<div class="rpreview">${archivedCount} sohbet</div>`}</div></div>`;
+  }
 
   if (!rooms.length) {
-    box.innerHTML = filterBanner + `<div class="empty-sidebar">${q ? 'Eşleşen sohbet bulunamadı.' : escapeHtml(t('emptySidebar'))}</div>`;
+    const emptyText = q
+      ? 'Eşleşen sohbet bulunamadı.'
+      : (state.showLocked ? 'Kilitli sohbet yok.' : (state.showArchived ? 'Arşivlenmiş sohbet yok.' : t('emptySidebar')));
+    box.innerHTML = topBanners + `<div class="empty-sidebar">${escapeHtml(emptyText)}</div>`;
     return;
   }
 
   const moreSvg = '<svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>';
-  box.innerHTML = filterBanner + rooms.map((r) => {
-    const label = r.is_direct ? (r.other_name || r.room_name) : r.room_name;
-    const previewText = escapeHtml(getRoomPreviewText(r));
+  const pinSvg = '<svg class="icon" viewBox="0 0 24 24" aria-label="Sabitli"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
+  const muteSvg = '<svg class="icon" viewBox="0 0 24 24" aria-label="Sessiz"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+  const favSvg = '<svg class="icon" viewBox="0 0 24 24" aria-label="Favori" style="color:var(--amber);"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+
+  box.innerHTML = topBanners + rooms.map((r) => {
+    const label = getRoomDisplayName(r);
+    const draft = (state.draftsByRoom[r.room_id] || '').trim();
+    const previewHtml = draft
+      ? `<span class="room-draft-tag">Taslak:</span> ${escapeHtml(draft)}`
+      : escapeHtml(getRoomPreviewText(r));
     const time = r.last_at ? new Date(r.last_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }) : '';
     const unread = getEffectiveUnread(r);
+    const hasManualUnread = Boolean(r.marked_unread) && unread === 0;
     const isJustArrived = state.justArrivedRooms.has(r.room_id);
     const active = state.activeRoom?.room_id === r.room_id ? 'active' : '';
-    const unreadCls = unread > 0 ? 'has-unread' : '';
+    const unreadCls = (unread > 0 || hasManualUnread) ? 'has-unread' : '';
     const arrivedCls = isJustArrived ? 'just-arrived' : '';
-    return `<div class="room-item ${active} ${unreadCls} ${arrivedCls}" tabindex="0" role="button" data-action="select-room" data-arg="${escapeHtml(r.room_id)}">
+    const badges = [
+      r.favorite ? favSvg : '',
+      isRoomMuted(r) ? muteSvg : '',
+      r.pinned ? pinSvg : '',
+    ].filter(Boolean).join('');
+
+    return `<div class="room-item ${active} ${unreadCls} ${arrivedCls}" tabindex="0" role="button" data-action="select-room" data-arg="${escapeHtml(r.room_id)}" data-room-id="${escapeHtml(r.room_id)}">
       <div class="room-avatar-wrap">
         ${buildAvatarHtml(label, r.other_avatar, false)}
-        ${unread > 0 ? '<span class="room-unread-dot" aria-hidden="true"></span>' : ''}
+        ${(unread > 0 || hasManualUnread) ? '<span class="room-unread-dot" aria-hidden="true"></span>' : ''}
       </div>
       <div class="room-info">
         <div class="rname">${escapeHtml(label)}</div>
-        <div class="rpreview">${previewText}</div>
+        <div class="rpreview">${previewHtml}</div>
       </div>
       <div class="room-meta-col">
         <div class="room-time">${time}</div>
         <div class="room-meta-bottom">
-          ${unread > 0 ? `<span class="unread-badge" aria-label="${unread} okunmamış mesaj">${unread > 99 ? '99+' : unread}</span>` : ''}
+          ${badges ? `<span class="room-badges-inline">${badges}</span>` : ''}
+          ${unread > 0 ? `<span class="unread-badge" aria-label="${unread} okunmamış mesaj">${unread > 99 ? '99+' : unread}</span>` : (hasManualUnread ? '<span class="unread-dot-only" aria-label="Okunmadı işaretli"></span>' : '')}
           <button type="button" class="icon-btn ghost room-more-btn" aria-label="Sohbet seçenekleri" data-action="room-quick-actions" data-arg="${escapeHtml(r.room_id)}">${moreSvg}</button>
         </div>
       </div></div>`;
@@ -1120,34 +1188,516 @@ function renderRoomList() {
 function renderListFilterRow() {
   const row = document.getElementById('list-filter-row');
   if (!row) return;
-  const lockedSet = new Set(state.wpPrefs?.locked_room_ids || []);
-  const lockedCount = lockedSet.size;
-  const unreadRooms = (state.rooms || []).filter((r) => !lockedSet.has(r.room_id) && !r.archived && getEffectiveUnread(r) > 0).length;
+  const visibleRooms = (state.rooms || []).filter((r) => !isRoomLocked(r, state.wpPrefs) && !r.archived);
+  const unreadRooms = visibleRooms.filter((r) => getEffectiveUnread(r) > 0 || Boolean(r.marked_unread)).length;
+  const favCount = visibleRooms.filter((r) => Boolean(r.favorite)).length;
   const chips = [
-    `<div class="filter-chip ${!state.activeListFilter ? 'active' : ''}" data-action="list-filter" data-arg="">Tümü</div>`,
+    `<div class="filter-chip ${!state.activeListFilter && !state.showLocked ? 'active' : ''}" data-action="list-filter" data-arg="">Tümü</div>`,
     `<div class="filter-chip ${state.activeListFilter === '__unread__' ? 'active' : ''}" data-action="list-filter" data-arg="__unread__">Okunmamış${unreadRooms ? ` (${unreadRooms})` : ''}</div>`,
+    `<div class="filter-chip ${state.activeListFilter === '__favorites__' ? 'active' : ''}" data-action="list-filter" data-arg="__favorites__">Favoriler${favCount ? ` (${favCount})` : ''}</div>`,
     `<div class="filter-chip ${state.activeListFilter === '__groups__' ? 'active' : ''}" data-action="list-filter" data-arg="__groups__">Gruplar</div>`,
     `<div class="filter-chip ${state.activeListFilter === '__pinned__' ? 'active' : ''}" data-action="list-filter" data-arg="__pinned__">Sabitli</div>`,
   ];
-  if (lockedCount > 0) {
-    chips.push(`<div class="filter-chip ${state.activeListFilter === '__locked__' ? 'active' : ''}" data-action="list-filter" data-arg="__locked__">Kilitli (${lockedCount})</div>`);
-  }
   for (const l of (state.contactLists || [])) {
     chips.push(`<div class="filter-chip ${state.activeListFilter === l.id ? 'active' : ''}" data-action="list-filter" data-arg="${escapeHtml(l.id)}">${escapeHtml(l.name)}</div>`);
   }
   row.innerHTML = chips.join('');
 }
 
+// ---------------- v9.0 Full Chat Controls (Delete, Clear, Lock PIN, Mute, Info, Lists, Export, Multi-Select, Emoji) ----------------
+async function updateRoomState(roomId, patch, toastMsg = '') {
+  const r = state.rooms.find((x) => x.room_id === roomId);
+  if (!r) return;
+  if (state.demoMode) {
+    Object.assign(r, patch);
+    if (patch.muted_duration === 'off') { r.muted = false; r.muted_until = null; }
+    else if (patch.muted_duration === '8h') { r.muted = true; r.muted_until = new Date(Date.now() + 8 * 3600 * 1000).toISOString(); }
+    else if (patch.muted_duration === '1w') { r.muted = true; r.muted_until = new Date(Date.now() + 7 * 86400 * 1000).toISOString(); }
+    else if (patch.muted_duration === 'always') { r.muted = true; r.muted_until = null; }
+    if (patch.custom_wallpaper !== undefined) r.custom_wallpaper = patch.custom_wallpaper === 'default' ? null : patch.custom_wallpaper;
+    if (state.activeRoom?.room_id === roomId) Object.assign(state.activeRoom, r);
+  } else {
+    await apiFetch('/api/rooms', { method: 'POST', body: { action: 'set_state', room_id: roomId, ...patch } });
+    await loadRooms();
+    if (state.activeRoom?.room_id === roomId) {
+      const fresh = state.rooms.find((x) => x.room_id === roomId);
+      if (fresh) state.activeRoom = fresh;
+    }
+  }
+  if (patch.locked !== undefined) {
+    const set = new Set(state.wpPrefs?.locked_room_ids || []);
+    if (patch.locked) set.add(roomId); else set.delete(roomId);
+    await patchWpPrefs({ locked_room_ids: Array.from(set) });
+    if (patch.locked && state.activeRoom?.room_id === roomId) closeActiveRoom();
+  }
+  if (patch.archived && state.activeRoom?.room_id === roomId && !state.showArchived) {
+    closeActiveRoom();
+  }
+  renderListFilterRow();
+  renderRoomList();
+  applyWallpaper();
+  if (toastMsg) showAppToast(toastMsg);
+}
+
+function openRoomQuickActions(roomId) {
+  const r = state.rooms.find((x) => x.room_id === roomId);
+  if (!r) return;
+  state.quickActionRoomId = roomId;
+  const locked = isRoomLocked(r, state.wpPrefs);
+  const muted = isRoomMuted(r);
+  const unread = getEffectiveUnread(r) > 0 || Boolean(r.marked_unread);
+
+  document.getElementById('qa-room-title').textContent = getRoomDisplayName(r);
+  document.getElementById('qa-info-label').textContent = r.is_direct ? 'Kişi ve sohbet bilgisi' : 'Grup ve sohbet bilgisi';
+  document.getElementById('qa-pin-label').textContent = r.pinned ? 'Sabitlemeyi kaldır' : 'Sohbeti sabitle';
+  document.getElementById('qa-favorite-label').textContent = r.favorite ? 'Favorilerden çıkar' : 'Favorilere ekle';
+  document.getElementById('qa-unread-label').textContent = unread ? 'Okundu olarak işaretle' : 'Okunmadı olarak işaretle';
+  document.getElementById('qa-mute-label').textContent = muted ? `Sesi aç (${formatMuteUntilLabel(r)})` : 'Bildirimleri sessize al';
+  document.getElementById('qa-archive-label').textContent = r.archived ? 'Arşivden çıkar' : 'Sohbeti arşivle';
+  document.getElementById('qa-lock-label').textContent = locked ? 'Sohbet kilidini kaldır' : 'Sohbeti kilitle (PIN)';
+  document.getElementById('qa-delete-label').textContent = r.is_direct ? 'Sohbeti sil' : 'Gruptan ayrıl ve sil';
+
+  const multiBtn = document.getElementById('qa-multiselect-btn');
+  if (multiBtn) multiBtn.classList.toggle('hidden', state.activeRoom?.room_id !== roomId);
+
+  const isSelf = r.is_direct && r.other_id === state.user?.id;
+  const blockBtn = document.getElementById('qa-block-btn');
+  if (blockBtn) {
+    blockBtn.classList.toggle('hidden', !r.is_direct || isSelf || !r.other_phone);
+    document.getElementById('qa-block-label').textContent = r.is_blocked ? 'Kişinin engelini kaldır' : 'Kişiyi engelle';
+  }
+  document.getElementById('room-quick-actions-overlay').classList.remove('hidden');
+}
+
+function openMuteSheet(roomId) {
+  const r = state.rooms.find((x) => x.room_id === roomId);
+  if (!r) return;
+  state.muteTargetRoomId = roomId;
+  document.getElementById('mute-off-btn')?.classList.toggle('hidden', !isRoomMuted(r));
+  document.getElementById('mute-duration-overlay')?.classList.remove('hidden');
+}
+
+function openChatLockModal(mode, roomId = null) {
+  state.chatLockModalMode = mode;
+  state.chatLockPendingRoomId = roomId;
+  const titleEl = document.getElementById('chat-lock-title');
+  const subEl = document.getElementById('chat-lock-sub');
+  const inputEl = document.getElementById('chat-lock-pin-input');
+  const hideRow = document.getElementById('chat-lock-hide-row');
+  const hideSwitch = document.getElementById('chat-lock-hide-switch');
+  const errEl = document.getElementById('chat-lock-error');
+
+  if (inputEl) inputEl.value = '';
+  if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+
+  if (mode === 'setup_and_lock') {
+    if (titleEl) titleEl.textContent = 'Sohbet Kilidi PIN / Gizli Kodu Oluştur';
+    if (subEl) subEl.textContent = 'Kilitli sohbetlerini korumak için 4-24 karakterlik bir PIN veya gizli kod belirle.';
+    hideRow?.classList.remove('hidden');
+    if (hideSwitch) hideSwitch.checked = Boolean(state.wpPrefs?.chat_lock_hide_folder);
+  } else if (mode === 'change_code') {
+    if (titleEl) titleEl.textContent = 'Sohbet Kilidi Gizli Kodunu Güncelle';
+    if (subEl) subEl.textContent = 'Yeni PIN veya gizli kodunu gir.';
+    hideRow?.classList.remove('hidden');
+    if (hideSwitch) hideSwitch.checked = Boolean(state.wpPrefs?.chat_lock_hide_folder);
+  } else {
+    if (titleEl) titleEl.textContent = 'Kilitli sohbetler';
+    if (subEl) subEl.textContent = 'Kilitli sohbetleri görmek için PIN veya gizli kodunu gir.';
+    hideRow?.classList.add('hidden');
+  }
+  document.getElementById('chat-lock-pin-overlay')?.classList.remove('hidden');
+  setTimeout(() => inputEl?.focus(), 60);
+}
+
+async function handleSubmitChatLockPin() {
+  const inputEl = document.getElementById('chat-lock-pin-input');
+  const errEl = document.getElementById('chat-lock-error');
+  const code = (inputEl?.value || '').trim();
+  const showLockErr = (msg) => {
+    if (!errEl) return;
+    errEl.textContent = msg;
+    errEl.classList.remove('hidden');
+  };
+
+  if (state.chatLockModalMode === 'setup_and_lock' || state.chatLockModalMode === 'change_code') {
+    try {
+      const hash = await hashSecretCodePBKDF2(code);
+      const hideFolder = Boolean(document.getElementById('chat-lock-hide-switch')?.checked);
+      await patchWpPrefs({ chat_lock_pin_hash: hash, chat_lock_hide_folder: hideFolder });
+      closeOverlay('chat-lock-pin-overlay');
+      if (state.chatLockModalMode === 'setup_and_lock' && state.chatLockPendingRoomId) {
+        await updateRoomState(state.chatLockPendingRoomId, { locked: true }, 'Sohbet kilitlendi ve Kilitli Sohbetler klasörüne taşındı.');
+      } else {
+        showAppToast('Sohbet kilidi gizli kodu güncellendi.');
+      }
+    } catch (err) {
+      showLockErr(err.message);
+    }
+    return;
+  }
+
+  const storedHash = state.wpPrefs?.chat_lock_pin_hash || state.wpPrefs?.app_lock_pin_hash;
+  if (!storedHash) {
+    state.lockedFolderUnlocked = true;
+    state.showLocked = true;
+    state.showArchived = false;
+    closeOverlay('chat-lock-pin-overlay');
+    renderListFilterRow();
+    renderRoomList();
+    return;
+  }
+  const ok = await verifySecretCodePBKDF2(code, storedHash);
+  if (!ok) { showLockErr('Hatalı PIN veya gizli kod.'); return; }
+  state.lockedFolderUnlocked = true;
+  state.showLocked = true;
+  state.showArchived = false;
+  state.activeListFilter = null;
+  closeOverlay('chat-lock-pin-overlay');
+  renderListFilterRow();
+  renderRoomList();
+  showAppToast('Kilitli sohbetler açıldı.');
+}
+
+async function toggleRoomLock(roomId) {
+  const r = state.rooms.find((x) => x.room_id === roomId);
+  if (!r) return;
+  const currentlyLocked = isRoomLocked(r, state.wpPrefs);
+  if (!currentlyLocked) {
+    const existingPin = state.wpPrefs?.chat_lock_pin_hash || state.wpPrefs?.app_lock_pin_hash;
+    if (!existingPin) {
+      openChatLockModal('setup_and_lock', roomId);
+      return;
+    }
+    await updateRoomState(roomId, { locked: true }, 'Sohbet kilitlendi.');
+  } else {
+    await updateRoomState(roomId, { locked: false }, 'Sohbet kilidi kaldırıldı.');
+  }
+}
+
+function openRoomListsSheet(roomId) {
+  state.listsTargetRoomId = roomId;
+  const body = document.getElementById('room-lists-body');
+  if (!body) return;
+  const lists = state.contactLists || [];
+  if (!lists.length) {
+    body.innerHTML = '<p class="hint" style="margin-bottom:12px;">Henüz özel listen yok. Ayarlar → Listeler bölümünden yeni liste oluşturabilirsin.</p>';
+  } else {
+    body.innerHTML = lists.map((l) => {
+      const checked = Array.isArray(l.room_ids) && l.room_ids.includes(roomId);
+      return `<label class="wp-toggle-row">
+        <div class="wp-toggle-text"><div class="wp-t-title">${escapeHtml(l.name)}</div></div>
+        <input type="checkbox" class="wp-switch" data-room-list-id="${escapeHtml(l.id)}" ${checked ? 'checked' : ''}>
+      </label>`;
+    }).join('');
+  }
+  document.getElementById('room-lists-overlay')?.classList.remove('hidden');
+}
+
+async function clearRoomChat(roomId) {
+  const r = state.rooms.find((x) => x.room_id === roomId);
+  if (!r) return;
+  if (!confirm(`"${getRoomDisplayName(r)}" sohbetindeki tüm mesajları sadece senin için temizlemek istiyor musun?`)) return;
+  if (state.demoMode) {
+    state.demoMessages[roomId] = [];
+    r.last_message = null;
+    r.unread_count = 0;
+  } else {
+    await apiFetch('/api/rooms', { method: 'POST', body: { action: 'clear_room', room_id: roomId } });
+    await loadRooms();
+  }
+  delete state.pinnedByRoom[roomId];
+  if (state.activeRoom?.room_id === roomId) {
+    state.renderedMsgSig = '';
+    renderPinnedBar();
+    await loadMessages(false);
+  }
+  showAppToast('Sohbet geçmişi temizlendi.');
+}
+
+async function deleteRoomChat(roomId) {
+  const r = state.rooms.find((x) => x.room_id === roomId);
+  if (!r) return;
+  const label = getRoomDisplayName(r);
+  if (!confirm(`"${label}" sohbetini tamamen silmek istediğine emin misin?`)) return;
+  if (state.demoMode) {
+    state.rooms = state.rooms.filter((x) => x.room_id !== roomId);
+    delete state.demoMessages[roomId];
+  } else {
+    await apiFetch('/api/rooms', { method: 'POST', body: { action: 'delete_room', room_id: roomId } });
+    await loadRooms();
+  }
+  delete state.draftsByRoom[roomId];
+  delete state.pinnedByRoom[roomId];
+  const lockSet = new Set(state.wpPrefs?.locked_room_ids || []);
+  if (lockSet.delete(roomId)) await patchWpPrefs({ locked_room_ids: Array.from(lockSet) });
+  if (state.activeRoom?.room_id === roomId) closeActiveRoom();
+  renderListFilterRow();
+  renderRoomList();
+  showAppToast('Sohbet silindi.');
+}
+
+async function exportSingleRoomChat(roomId) {
+  const r = state.rooms.find((x) => x.room_id === roomId);
+  if (!r) return;
+  let exportRows = [];
+  if (state.activeRoom?.room_id === roomId && state.activeMessagesCache.length) {
+    exportRows = state.activeMessagesCache;
+  } else if (state.demoMode) {
+    exportRows = (state.demoMessages[roomId] || []).map((m) => ({
+      created_at: m.created_at,
+      mine: m.sender_id === state.user?.id,
+      sender: m.sender,
+      deleted: Boolean(m.deleted_at),
+      plaintext: isEncryptedWire(m.content) ? '[Şifreli mesaj]' : m.content,
+    }));
+  } else {
+    const res = await apiFetch(`/api/messages?room_id=${encodeURIComponent(roomId)}`);
+    for (const m of (res.messages || [])) {
+      const dec = m.deleted_at ? { plaintext: '' } : await decryptIncomingMessage(m);
+      exportRows.push({
+        created_at: m.created_at,
+        mine: m.sender_id === state.user?.id,
+        sender: m.sender,
+        deleted: Boolean(m.deleted_at),
+        plaintext: dec.plaintext,
+      });
+    }
+  }
+  const txt = buildSingleRoomExportText({ room: r, messages: exportRows, myName: state.user?.display_name || 'Ben' });
+  const url = URL.createObjectURL(new Blob([txt], { type: 'text/plain;charset=utf-8' }));
+  const a = document.createElement('a');
+  const safeName = getRoomDisplayName(r).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || 'sohbet';
+  a.href = url;
+  a.download = `quantro-${safeName}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showAppToast('Sohbet .txt olarak indirildi.');
+}
+
+function openChatInfo(roomId) {
+  const r = state.rooms.find((x) => x.room_id === roomId);
+  if (!r) return;
+  state.quickActionRoomId = roomId;
+  const body = document.getElementById('chat-info-body');
+  if (!body) return;
+
+  const label = getRoomDisplayName(r);
+  const locked = isRoomLocked(r, state.wpPrefs);
+  const muted = isRoomMuted(r);
+  const isSelf = r.is_direct && r.other_id === state.user?.id;
+  const roomMsgs = state.activeRoom?.room_id === roomId ? state.activeMessagesCache : [];
+  const mediaItems = roomMsgs.filter((m) => m.attachment_url && !m.deleted);
+  const linkItems = roomMsgs
+    .filter((m) => !m.deleted && typeof m.plaintext === 'string' && /https?:\/\//i.test(m.plaintext))
+    .flatMap((m) => (m.plaintext.match(/https?:\/\/[^\s<>"']+/gi) || []))
+    .slice(0, 8);
+  const starCount = roomMsgs.filter((m) => state.starredIds.has(m.id)).length;
+  const curTtl = Number(r.disappear_ttl_sec || state.disappearingTtlSec || 0);
+  const curWp = r.custom_wallpaper || 'default';
+
+  const mediaHtml = (mediaItems.length || linkItems.length)
+    ? `<div class="chat-info-media-grid">
+        ${mediaItems.slice(-6).reverse().map((m) => `<button type="button" class="chat-info-media-item" data-action="scroll-msg-close" data-arg="${escapeHtml(m.id)}">${escapeHtml(m.attachment_name || m.attachment_type || 'Medya')}</button>`).join('')}
+        ${linkItems.slice(0, 3).map((u) => `<a class="chat-info-media-item" href="${escapeHtml(u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(u.replace(/^https?:\/\//i, '').slice(0, 22))}</a>`).join('')}
+      </div>`
+    : '<p class="hint">Bu sohbette henüz paylaşılan medya veya bağlantı yok.</p>';
+
+  body.innerHTML = `
+    <div class="chat-info-hero">
+      <div class="room-avatar av-${avatarToneIndex(label)}" style="width:76px;height:76px;font-size:28px;">
+        ${r.other_avatar ? `<img src="${escapeHtml(r.other_avatar)}" alt="${escapeHtml(label)}">` : escapeHtml(initialOf(label))}
+      </div>
+      <div style="font-size:19px;font-weight:600;margin-top:10px;">${escapeHtml(label)}</div>
+      <div style="font-size:13px;color:var(--muted);margin-top:2px;">
+        ${r.is_direct ? `${r.other_username ? '@' + escapeHtml(r.other_username) + ' · ' : ''}${escapeHtml(r.other_phone || '')}` : 'Şifreli Grup Sohbeti'}
+      </div>
+      ${r.other_about ? `<div style="font-size:12.5px;color:var(--muted);margin-top:6px;">${escapeHtml(r.other_about)}</div>` : ''}
+      <div class="chat-info-actions">
+        <button type="button" class="chat-info-act-btn" data-action="ci-call-audio">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+          <span>Sesli Ara</span>
+        </button>
+        <button type="button" class="chat-info-act-btn" data-action="ci-call-video">
+          <svg class="icon" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+          <span>Görüntülü</span>
+        </button>
+        <button type="button" class="chat-info-act-btn" data-action="ci-search">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <span>Ara</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="q-card">
+      <div class="q-card-title"><span>Medya, Bağlantılar ve Belgeler</span><span class="wp-badge">${mediaItems.length + linkItems.length}</span></div>
+      ${mediaHtml}
+    </div>
+
+    <div class="wp-sub-row" data-action="ci-starred">
+      <div class="wp-set-body"><div class="wp-set-title">Yıldızlı mesajlar</div><div class="wp-set-sub">${starCount} yıldızlı mesaj</div></div>
+      <span class="wp-chev">›</span>
+    </div>
+    <div class="wp-sub-row" data-action="qa-mute">
+      <div class="wp-set-body"><div class="wp-set-title">Bildirimleri sessize al</div><div class="wp-set-sub">${escapeHtml(formatMuteUntilLabel(r))}</div></div>
+      <span class="wp-badge ${muted ? 'ok' : ''}">${muted ? 'Sessiz' : 'Açık'}</span>
+    </div>
+
+    <div class="q-card">
+      <div class="q-card-title"><span>Süreli mesajlar (bu sohbet)</span></div>
+      <div class="wp-quick-chips">
+        ${TTL_STEPS.map((st) => `<button type="button" class="wp-pill-btn ${curTtl === st.sec ? 'active' : ''}" data-action="ci-set-ttl" data-arg="${st.sec}">${st.label}</button>`).join('')}
+      </div>
+    </div>
+
+    <div class="q-card">
+      <div class="q-card-title"><span>Bu sohbete özel duvar kağıdı</span></div>
+      <div class="wp-quick-chips">
+        ${[['default', 'Varsayılan'], ['grid', 'Izgara'], ['nebula', 'Bulutsu'], ['matte', 'Mat']].map(([id, lbl]) =>
+          `<button type="button" class="wp-pill-btn ${curWp === id ? 'active' : ''}" data-action="ci-set-wallpaper" data-arg="${id}">${lbl}</button>`
+        ).join('')}
+      </div>
+    </div>
+
+    <div class="wp-sub-row" data-action="ci-toggle-lock">
+      <div class="wp-set-body"><div class="wp-set-title">Sohbet kilidi</div><div class="wp-set-sub">${locked ? 'Bu sohbet PIN / gizli kod ile kilitli' : 'Sohbeti PIN / gizli kod ile gizle ve kilitle'}</div></div>
+      <span class="wp-badge ${locked ? 'ok' : ''}">${locked ? 'Kilitli' : 'Kapalı'}</span>
+    </div>
+    ${(state.wpPrefs?.chat_lock_pin_hash) ? `<div class="wp-sub-row" data-action="ci-change-lock-code"><div class="wp-set-body"><div class="wp-set-title">Kilitli sohbet gizli kodunu değiştir</div><div class="wp-set-sub">${state.wpPrefs?.chat_lock_hide_folder ? 'Klasör listeden gizli' : 'Klasör listede görünür'}</div></div><span class="wp-chev">›</span></div>` : ''}
+
+    <div class="wp-sub-row" data-action="ci-open-inspector">
+      <div class="wp-set-body"><div class="wp-set-title">Şifreleme</div><div class="wp-set-sub">Mesajlar ve aramalar Kuantum RSA-4096 ile uçtan uca şifrelenir. Doğrulamak için dokun.</div></div>
+      <span class="wp-chev">›</span>
+    </div>
+
+    <div class="wp-quick-chips" style="margin:12px 0;">
+      <button type="button" class="wp-pill-btn ${r.favorite ? 'active' : ''}" data-action="qa-favorite">${r.favorite ? 'Favorilerde ✓' : 'Favoriye ekle'}</button>
+      <button type="button" class="wp-pill-btn ${r.pinned ? 'active' : ''}" data-action="qa-pin">${r.pinned ? 'Sabitli ✓' : 'Sabitle'}</button>
+      <button type="button" class="wp-pill-btn ${r.archived ? 'active' : ''}" data-action="qa-archive">${r.archived ? 'Arşivde ✓' : 'Arşivle'}</button>
+      <button type="button" class="wp-pill-btn" data-action="qa-lists">Listeye ekle</button>
+      ${!r.is_direct ? '<button type="button" class="wp-pill-btn" data-action="ci-open-group">Grup üyeleri</button>' : ''}
+    </div>
+
+    <div class="ma-actions" style="margin-top:8px;">
+      <button type="button" class="ma-action" data-action="qa-export"><span>Sohbeti dışa aktar (.txt)</span></button>
+      <button type="button" class="ma-action" data-action="qa-clear"><span>Sohbeti temizle</span></button>
+      <button type="button" class="ma-action danger" data-action="qa-delete"><span>${r.is_direct ? 'Sohbeti sil' : 'Gruptan ayrıl ve sil'}</span></button>
+      ${(r.is_direct && !isSelf && r.other_phone) ? `<button type="button" class="ma-action danger" data-action="qa-block"><span>${r.is_blocked ? 'Engeli kaldır' : 'Kişiyi engelle'}</span></button>` : ''}
+      ${!isSelf ? '<button type="button" class="ma-action danger" data-action="ci-report"><span>Sohbeti şikayet et</span></button>' : ''}
+    </div>
+  `;
+  document.getElementById('chat-info-overlay')?.classList.remove('hidden');
+}
+
+function renderEmojiPicker() {
+  const tabs = document.getElementById('emoji-cat-tabs');
+  const grid = document.getElementById('emoji-grid');
+  if (!tabs || !grid) return;
+  tabs.innerHTML = EMOJI_CATEGORIES.map((c) =>
+    `<button type="button" class="emoji-cat-tab ${state.emojiCategory === c.id ? 'active' : ''}" data-action="emoji-cat" data-arg="${c.id}">${c.label}</button>`
+  ).join('');
+  const cat = EMOJI_CATEGORIES.find((c) => c.id === state.emojiCategory) || EMOJI_CATEGORIES[0];
+  grid.innerHTML = cat.items.map((e) =>
+    `<button type="button" class="emoji-cell" data-action="insert-emoji" data-arg="${e}">${e}</button>`
+  ).join('');
+}
+
+function updateMultiSelectBar() {
+  const bar = document.getElementById('multi-select-bar');
+  const cnt = document.getElementById('multi-select-count');
+  if (bar) bar.classList.toggle('hidden', !state.multiSelectMode);
+  if (cnt) cnt.textContent = `${state.selectedMessageIds.size} seçili`;
+  document.querySelectorAll('#messages .msg-row[data-message-id]').forEach((row) => {
+    row.classList.toggle('selecting', state.multiSelectMode);
+    row.classList.toggle('selected', state.multiSelectMode && state.selectedMessageIds.has(row.dataset.messageId));
+  });
+}
+
+function enterMultiSelectMode(initialMsgId = null) {
+  state.multiSelectMode = true;
+  state.selectedMessageIds = new Set();
+  if (initialMsgId) state.selectedMessageIds.add(initialMsgId);
+  updateMultiSelectBar();
+}
+
+function exitMultiSelectMode() {
+  state.multiSelectMode = false;
+  state.selectedMessageIds = new Set();
+  updateMultiSelectBar();
+}
+
+function openDeleteMessageModal(messageIds) {
+  const ids = Array.isArray(messageIds) ? messageIds.filter(Boolean) : [messageIds].filter(Boolean);
+  if (!ids.length) return;
+  const allMine = ids.every((id) => {
+    const row = document.querySelector(`[data-message-id="${id}"]`);
+    return row && row.classList.contains('me');
+  });
+  state.deleteModalMessageIds = ids;
+  state.deleteModalCanEveryone = allMine;
+  document.getElementById('msg-delete-title').textContent = ids.length > 1 ? `${ids.length} mesajı sil` : 'Mesajı sil';
+  document.getElementById('msg-delete-sub').textContent = allMine
+    ? '"Benden sil" yalnızca sende gizler; "Herkes için sil" tüm katılımcılardan kaldırır.'
+    : 'Bu mesaj yalnızca senin cihazından ve hesabından gizlenecek.';
+  document.getElementById('btn-del-everyone')?.classList.toggle('hidden', !allMine);
+  document.getElementById('msg-delete-overlay')?.classList.remove('hidden');
+}
+
+function openMessageInfoSheet(messageId) {
+  const cached = state.activeMessagesCache.find((m) => m.id === messageId);
+  const meta = state.qrsa.messageMeta[messageId] || {};
+  const tick = state.activeTicksMap[messageId] || (cached?.mine ? 'sent' : 'received');
+  const tickLabel = tick === 'read' ? 'Okundu (Çift Mavi Tik)' : (tick === 'delivered' ? 'İletildi (Çift Tik)' : (tick === 'sent' ? 'Gönderildi (Tek Tik)' : 'Alındı'));
+  const body = document.getElementById('msg-info-body');
+  if (!body) return;
+  body.innerHTML = `
+    <div class="q-card">
+      <div class="q-card-title"><span>Teslimat ve Zaman</span></div>
+      <div class="q-stat-grid">
+        <div class="q-stat"><div class="q-stat-label">Durum</div><div class="q-stat-val">${escapeHtml(tickLabel)}</div></div>
+        <div class="q-stat"><div class="q-stat-label">Gönderen</div><div class="q-stat-val">${escapeHtml(cached?.sender || state.user?.display_name || '-')}</div></div>
+        <div class="q-stat"><div class="q-stat-label">Gönderilme</div><div class="q-stat-val">${cached?.created_at ? escapeHtml(new Date(cached.created_at).toLocaleString('tr-TR')) : '-'}</div></div>
+        <div class="q-stat"><div class="q-stat-label">Düzenlenme</div><div class="q-stat-val">${cached?.edited_at ? escapeHtml(new Date(cached.edited_at).toLocaleString('tr-TR')) : 'Düzenlenmedi'}</div></div>
+      </div>
+    </div>
+    <div class="q-card">
+      <div class="q-card-title"><span>Uçtan Uca Şifreleme (QRSA1)</span></div>
+      <div class="q-stat-grid">
+        <div class="q-stat"><div class="q-stat-label">Protokol</div><div class="q-stat-val">${escapeHtml(meta.alg || 'QRSA1 + AES-256-GCM')}</div></div>
+        <div class="q-stat"><div class="q-stat-label">RSA-PSS İmza</div><div class="q-stat-val">${meta.verified === true ? 'Doğrulandı ✓' : (meta.verified === false ? 'Uyarı' : 'Oda Anahtarı')}</div></div>
+        <div class="q-stat"><div class="q-stat-label">PFS Ratchet</div><div class="q-stat-val">${meta.ratchetIndex !== null && meta.ratchetIndex !== undefined ? '#' + meta.ratchetIndex : 'Standart'}</div></div>
+        <div class="q-stat"><div class="q-stat-label">Kuantum Kaynak</div><div class="q-stat-val">${escapeHtml(meta.qrngSource || state.qrsa.qrngSource || 'CSPRNG')}</div></div>
+      </div>
+    </div>`;
+  document.getElementById('msg-info-overlay')?.classList.remove('hidden');
+}
+
 // ---------------- Active Room & Messages ----------------
 function isMobile() { return window.innerWidth < 860; }
 
 async function openRoom(room) {
+  // Save current room's draft before switching
+  const msgInputEl = document.getElementById('msg-input');
+  if (state.activeRoom && msgInputEl && !state.editingMessageId) {
+    const prevDraft = msgInputEl.value;
+    if (prevDraft.trim()) state.draftsByRoom[state.activeRoom.room_id] = prevDraft;
+    else delete state.draftsByRoom[state.activeRoom.room_id];
+    vaultSet('drafts_by_room', state.draftsByRoom).catch(() => {});
+  }
+
+  exitMultiSelectMode();
+  document.getElementById('emoji-picker-popover')?.classList.add('hidden');
   state.activeRoom = room;
   state.renderedMsgSig = '';
   state.starredFilterOn = false;
   state.inRoomUnread = 0;
+  state.lastRenderedDateKey = '';
+  state.activeMessagesCache = [];
+  state.disappearingTtlSec = Number(room.disappear_ttl_sec || state.wpPrefs?.default_timer_sec || 0);
   state.localReadAt[room.room_id] = Date.now() + 2000;
   room.unread_count = 0;
+  room.marked_unread = false;
   state.justArrivedRooms.delete(room.room_id);
   document.getElementById('scroll-new-pill')?.classList.add('hidden');
   if (state.incomingToastRoomId === room.room_id) {
@@ -1157,7 +1707,7 @@ async function openRoom(room) {
   renderListFilterRow();
   renderRoomList();
 
-  const label = room.is_direct ? (room.other_name || room.room_name) : room.room_name;
+  const label = getRoomDisplayName(room);
   document.getElementById('room-name-label').textContent = label;
   const hdrAv = document.getElementById('room-header-avatar');
   if (hdrAv) {
@@ -1165,7 +1715,11 @@ async function openRoom(room) {
     hdrAv.innerHTML = room.other_avatar ? `<img src="${escapeHtml(room.other_avatar)}" alt="${escapeHtml(label)}">` : escapeHtml(initialOf(label));
   }
   document.getElementById('room-group-badge').classList.toggle('hidden', room.is_direct);
-  document.getElementById('room-sub-label').textContent = state.demoMode ? 'çevrimiçi' : (room.other_last_seen ? 'son görülme: ' + timeAgo(room.other_last_seen) : 'çevrimiçi');
+  document.getElementById('room-sub-label').textContent = state.demoMode
+    ? 'çevrimiçi'
+    : (room.is_blocked ? 'engellendi' : (room.other_last_seen ? 'son görülme: ' + timeAgo(room.other_last_seen) : 'çevrimiçi'));
+  const ttlBtn = document.getElementById('ttl-btn');
+  if (ttlBtn) ttlBtn.style.borderColor = state.disappearingTtlSec > 0 ? 'var(--amber)' : '';
   updateQuantumStatusPill();
 
   document.getElementById('chat-empty').classList.add('hidden');
@@ -1178,6 +1732,7 @@ async function openRoom(room) {
   document.getElementById('messages').innerHTML = '';
   renderTypingUsers([]);
   applyWallpaper(); cancelReply(); cancelEdit(); renderPinnedBar();
+  if (msgInputEl) msgInputEl.value = state.draftsByRoom[room.room_id] || '';
   if (!state.demoMode) startRealtimeStream();
   await loadMessages(false);
 }
@@ -1216,10 +1771,23 @@ async function loadMessages(isPoll = false) {
     data = res.messages || [];
     ticks = res.ticks || [];
     reactions = res.reactions || [];
+    if (Array.isArray(res.starred_ids)) {
+      res.starred_ids.forEach((sid) => state.starredIds.add(sid));
+    }
+    if (res.pinned_message && res.pinned_message.message_id) {
+      state.pinnedByRoom[state.activeRoom.room_id] = {
+        id: res.pinned_message.message_id,
+        text: res.pinned_message.preview || 'Sabitlenen mesaj',
+      };
+      renderPinnedBar();
+    } else if (res.pinned_message === null && state.pinnedByRoom[state.activeRoom.room_id]) {
+      delete state.pinnedByRoom[state.activeRoom.room_id];
+      renderPinnedBar();
+    }
     state.localReadAt[state.activeRoom.room_id] = Date.now() + 2000;
   }
 
-  const sig = `${data.length}:${data[data.length - 1]?.id || ''}:${data[data.length - 1]?.edited_at || ''}:${data[data.length - 1]?.deleted_at || ''}:${reactions.length}`;
+  const sig = `${data.length}:${data[data.length - 1]?.id || ''}:${data[data.length - 1]?.edited_at || ''}:${data[data.length - 1]?.deleted_at || ''}:${reactions.length}:${state.starredIds.size}`;
   if (isPoll && sig === state.renderedMsgSig) {
     applyTicks(ticks);
     return;
@@ -1236,6 +1804,8 @@ async function loadMessages(isPoll = false) {
   let newFromOtherCount = 0;
   if (!isPoll) {
     box.innerHTML = systemPill;
+    state.lastRenderedDateKey = '';
+    state.activeMessagesCache = [];
   }
   if (!data.length) {
     box.innerHTML = systemPill + '<div style="margin:auto; text-align:center; color:var(--muted); padding:28px; font-size:13.5px;">Henüz mesaj yok. İlk mesajını gönder.</div>';
@@ -1259,10 +1829,13 @@ async function loadMessages(isPoll = false) {
   }
   applyTicks(ticks);
   applyReactions(reactions);
+  if (state.multiSelectMode) updateMultiSelectBar();
 }
 
 function applyTicks(ticks) {
+  state.activeTicksMap = {};
   (ticks || []).forEach((row) => {
+    state.activeTicksMap[row.message_id] = row.status;
     const el = document.querySelector(`[data-tick-for="${row.message_id}"]`);
     if (el) el.innerHTML = TICK_SVG[row.status] || TICK_SVG.sent;
   });
@@ -1344,26 +1917,67 @@ function bindSwipeToReply(row, msgId) {
 async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {}) {
   const box = document.getElementById('messages');
   if (!box) return;
-  const emptyHint = box.querySelector('div:not(.e2ee-system-pill):not([data-message-id])');
+  const emptyHint = box.querySelector('div:not(.e2ee-system-pill):not(.date-divider):not([data-message-id])');
   if (emptyHint) emptyHint.remove();
 
   const mine = m.sender_id === state.user.id;
   let row = box.querySelector(`[data-message-id="${m.id}"]`);
   if (!row) {
+    // Insert WhatsApp-style date divider when crossing into a new calendar day
+    if (m.created_at) {
+      const dt = new Date(m.created_at);
+      const dayKey = `${dt.getFullYear()}-${dt.getMonth()}-${dt.getDate()}`;
+      if (dayKey !== state.lastRenderedDateKey) {
+        state.lastRenderedDateKey = dayKey;
+        const lbl = formatDateDividerLabel(dt);
+        if (lbl) {
+          const div = document.createElement('div');
+          div.className = 'date-divider';
+          div.textContent = lbl;
+          box.appendChild(div);
+        }
+      }
+    }
     row = document.createElement('div');
     row.dataset.messageId = m.id || '';
     box.appendChild(row);
     bindSwipeToReply(row, m.id);
   }
-  row.className = 'msg-row ' + (mine ? 'me' : 'them') + (isNewIncoming ? ' msg-incoming-pop' : '');
+  const selCls = state.multiSelectMode ? (' selecting' + (state.selectedMessageIds.has(m.id) ? ' selected' : '')) : '';
+  row.className = 'msg-row ' + (mine ? 'me' : 'them') + (isNewIncoming ? ' msg-incoming-pop' : '') + selCls;
   const time = new Date(m.created_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
-  if (m.deleted_at) { row.innerHTML = '<div class="bubble bubble-deleted">Bu mesaj silindi</div>'; return; }
+  if (m.deleted_at) {
+    row.innerHTML = '<div class="bubble bubble-deleted">Bu mesaj silindi</div>';
+    return;
+  }
 
   const dec = await decryptIncomingMessage(m);
   let structured = null;
   if (dec.plaintext?.startsWith('{"__qrsa_type"')) {
     try { structured = JSON.parse(dec.plaintext); } catch { structured = null; }
   }
+
+  // Track message cache for export, media gallery, copy, and message info
+  const cacheEntry = {
+    id: m.id,
+    sender: m.sender,
+    mine,
+    created_at: m.created_at,
+    edited_at: m.edited_at,
+    deleted: Boolean(m.deleted_at),
+    attachment_url: m.attachment_url,
+    attachment_type: m.attachment_type,
+    attachment_name: m.attachment_name,
+    plaintext: structured?.__qrsa_type === 'timed' ? structured.text
+      : (structured?.__qrsa_type === 'contact' ? `Kişi: ${structured.name} (${structured.phone})`
+      : (structured?.__qrsa_type === 'location' ? `Konum: ${structured.label} (${structured.lat}, ${structured.lng})`
+      : (structured?.__qrsa_type === 'poll' ? `Anket: ${structured.question}`
+      : (structured?.__qrsa_type === 'view_once' ? '[Tek seferlik mesaj]' : dec.plaintext)))),
+  };
+  const existingIdx = state.activeMessagesCache.findIndex((x) => x.id === m.id);
+  if (existingIdx >= 0) state.activeMessagesCache[existingIdx] = cacheEntry;
+  else state.activeMessagesCache.push(cacheEntry);
+
   if (structured?.__qrsa_type === 'timed') {
     row.dataset.expiresAt = String(structured.expiresAt);
     if (Date.now() >= structured.expiresAt) {
@@ -1380,15 +1994,30 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {
       ${structured.options.map((opt, idx) => `<button type="button" class="poll-opt" data-action="vote-poll" data-arg="${escapeHtml(structured.id)}|${idx}" data-opt-idx="${idx}">
         <div class="poll-opt-bar" style="width:0%"></div><span>${escapeHtml(opt)}</span><span class="poll-opt-pct mono" style="font-size:11px; opacity:.8;">0 (0%)</span>
       </button>`).join('')}</div>`;
+  } else if (structured?.__qrsa_type === 'contact') {
+    bodyHtml = `<div class="chat-card-box">
+      <div class="chat-card-head">
+        <div class="room-avatar small av-${avatarToneIndex(structured.name)}">${escapeHtml(initialOf(structured.name))}</div>
+        <div><div class="chat-card-title">${escapeHtml(structured.name)}</div><div class="chat-card-sub">${escapeHtml(structured.phone)}</div></div>
+      </div>
+      <button type="button" class="chat-card-btn" data-action="start-chat-from-card" data-arg="${escapeHtml(structured.phone)}">Mesaj Gönder</button>
+    </div>`;
+  } else if (structured?.__qrsa_type === 'location') {
+    const mapUrl = `https://www.openstreetmap.org/?mlat=${encodeURIComponent(structured.lat)}&mlon=${encodeURIComponent(structured.lng)}#map=16/${encodeURIComponent(structured.lat)}/${encodeURIComponent(structured.lng)}`;
+    bodyHtml = `<div class="chat-card-box">
+      <div class="chat-card-title">${escapeHtml(structured.label || 'Konum')}</div>
+      <div class="chat-card-sub mono">${escapeHtml(String(structured.lat))}, ${escapeHtml(String(structured.lng))}</div>
+      <a class="chat-card-btn" href="${escapeHtml(mapUrl)}" target="_blank" rel="noopener noreferrer">Haritada Aç</a>
+    </div>`;
   } else if (structured?.__qrsa_type === 'view_once') {
     const opened = state.viewedOnceIds.has(m.id);
     bodyHtml = opened
       ? '<div class="view-once-pill opened">Açıldı · Tek seferlik mesaj</div>'
       : `<button type="button" class="view-once-pill" data-action="reveal-view-once" data-arg="${escapeHtml(m.id)}" data-vo-text="${escapeHtml(structured.text || '')}">Tek seferlik mesaj — Görüntüle</button>`;
   } else if (structured?.__qrsa_type === 'timed') {
-    bodyHtml = `<div class="bubble-text">${escapeHtml(structured.text)}</div><div style="margin-top:4px;"><span class="ttl-tag">Süreli (${structured.ttlSec}s)</span></div>`;
+    bodyHtml = `<div class="bubble-text">${formatMessageMarkdown(structured.text)}</div><div style="margin-top:4px;"><span class="ttl-tag">Süreli (${structured.ttlSec}s)</span></div>`;
   } else if (!encAttachmentDesc && dec.plaintext) {
-    bodyHtml = `<div class="bubble-text">${escapeHtml(dec.plaintext)}</div>`;
+    bodyHtml = `<div class="bubble-text">${formatMessageMarkdown(dec.plaintext)}</div>`;
   }
 
   const starHtml = state.starredIds.has(m.id) ? '<span class="star-mark">★</span>' : '';
@@ -1415,6 +2044,11 @@ async function sendMessage() {
   if (!rawContent || !state.activeRoom || !state.user) return;
   const btn = document.getElementById('send-btn');
   btn.disabled = true; input.value = '';
+  document.getElementById('emoji-picker-popover')?.classList.add('hidden');
+  if (state.draftsByRoom[state.activeRoom.room_id]) {
+    delete state.draftsByRoom[state.activeRoom.room_id];
+    vaultSet('drafts_by_room', state.draftsByRoom).catch(() => {});
+  }
 
   try {
     const wireContent = await encryptOutgoingText(rawContent, state.activeRoom.room_id);
@@ -1928,6 +2562,16 @@ function applyWallpaper() {
   const box = document.getElementById('messages');
   if (!box) return;
   box.classList.remove('wp-grid', 'wp-nebula', 'wp-matte');
+  const roomWp = state.activeRoom?.custom_wallpaper;
+  if (roomWp && roomWp !== 'default') {
+    box.style.backgroundImage = '';
+    box.style.backgroundSize = '';
+    box.style.backgroundPosition = '';
+    if (roomWp === 'grid') box.classList.add('wp-grid');
+    else if (roomWp === 'nebula') box.classList.add('wp-nebula');
+    else if (roomWp === 'matte') box.classList.add('wp-matte');
+    return;
+  }
   if (state.wpPrefs?.custom_wallpaper) {
     const dim = Number(state.wpPrefs.wallpaper_dim || 0) / 100;
     box.style.backgroundImage = `linear-gradient(rgba(0,0,0,${dim}), rgba(0,0,0,${dim})), url(${state.wpPrefs.custom_wallpaper})`;
@@ -1988,9 +2632,18 @@ function setupEventDelegation() {
     sendTypingStatus(false);
     if (!state.user || state.user.enter_to_send !== false) sendMessage();
   });
+  let draftSaveTimer = null;
   document.getElementById('msg-input')?.addEventListener('input', () => {
-    if (!state.activeRoom || state.demoMode) return;
-    const hasVal = Boolean(document.getElementById('msg-input')?.value.trim());
+    if (!state.activeRoom) return;
+    const rawVal = document.getElementById('msg-input')?.value || '';
+    if (!state.editingMessageId) {
+      if (rawVal.trim()) state.draftsByRoom[state.activeRoom.room_id] = rawVal;
+      else delete state.draftsByRoom[state.activeRoom.room_id];
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = setTimeout(() => { vaultSet('drafts_by_room', state.draftsByRoom).catch(() => {}); }, 400);
+    }
+    if (state.demoMode) return;
+    const hasVal = Boolean(rawVal.trim());
     if (hasVal) {
       sendTypingStatus(true);
       clearTimeout(typingClearTimer);
@@ -2008,10 +2661,64 @@ function setupEventDelegation() {
     else if (file.type.startsWith('audio/')) type = 'audio';
     await uploadAndSendAttachment(file, type);
   });
-  document.getElementById('sidebar-search-input')?.addEventListener('input', (ev) => {
-    state.sidebarSearch = ev.target.value || '';
+  document.getElementById('sidebar-search-input')?.addEventListener('input', async (ev) => {
+    const val = ev.target.value || '';
+    state.sidebarSearch = val;
+    // WhatsApp Secret Code: typing the hidden chat-lock secret code into search reveals Locked Chats!
+    if (val.trim().length >= 4 && state.wpPrefs?.chat_lock_pin_hash) {
+      const ok = await verifySecretCodePBKDF2(val.trim(), state.wpPrefs.chat_lock_pin_hash);
+      if (ok) {
+        ev.target.value = '';
+        state.sidebarSearch = '';
+        state.lockedFolderUnlocked = true;
+        state.showLocked = true;
+        state.showArchived = false;
+        renderListFilterRow();
+        renderRoomList();
+        showAppToast('Gizli kod doğrulandı — Kilitli sohbetler açıldı.');
+        return;
+      }
+    }
     renderRoomList();
   });
+  document.getElementById('chat-lock-pin-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); handleSubmitChatLockPin(); }
+  });
+  document.getElementById('room-lists-body')?.addEventListener('change', async (ev) => {
+    const cb = ev.target.closest('input[data-room-list-id]');
+    if (!cb || !state.listsTargetRoomId) return;
+    const listId = cb.dataset.roomListId;
+    const assign = Boolean(cb.checked);
+    const list = (state.contactLists || []).find((l) => l.id === listId);
+    if (list) {
+      const s = new Set(list.room_ids || []);
+      if (assign) s.add(state.listsTargetRoomId); else s.delete(state.listsTargetRoomId);
+      list.room_ids = Array.from(s);
+    }
+    if (!state.demoMode) {
+      await apiFetch('/api/settings', { method: 'POST', body: { action: 'assign_room_to_list', list_id: listId, room_id: state.listsTargetRoomId, assign } }).catch(() => {});
+    }
+    renderListFilterRow();
+    showAppToast(assign ? 'Sohbet listeye eklendi.' : 'Sohbet listeden çıkarıldı.');
+  });
+  // Desktop right-click & mobile long-press on any chat list row -> full WhatsApp chat actions sheet
+  const roomListEl = document.getElementById('room-list');
+  roomListEl?.addEventListener('contextmenu', (ev) => {
+    const item = ev.target.closest('.room-item[data-room-id]');
+    if (!item) return;
+    ev.preventDefault();
+    openRoomQuickActions(item.dataset.roomId);
+  });
+  let longPressTimer = null;
+  roomListEl?.addEventListener('touchstart', (ev) => {
+    const item = ev.target.closest('.room-item[data-room-id]');
+    if (!item) return;
+    const rid = item.dataset.roomId;
+    clearTimeout(longPressTimer);
+    longPressTimer = setTimeout(() => { openRoomQuickActions(rid); }, 520);
+  }, { passive: true });
+  roomListEl?.addEventListener('touchend', () => clearTimeout(longPressTimer), { passive: true });
+  roomListEl?.addEventListener('touchmove', () => clearTimeout(longPressTimer), { passive: true });
   document.getElementById('messages')?.addEventListener('scroll', (ev) => {
     const box = ev.target;
     if (box.scrollHeight - box.scrollTop - box.clientHeight < 60 && state.inRoomUnread > 0) {
@@ -2127,38 +2834,209 @@ function setupEventDelegation() {
       }
       case 'select-room': { const r = state.rooms.find((x) => x.room_id === arg); if (r) openRoom(r); return; }
       case 'close-room': return closeActiveRoom();
-      case 'toggle-archived': state.showArchived = !state.showArchived; renderRoomList(); return;
-      case 'list-filter': state.activeListFilter = arg || null; renderListFilterRow(); renderRoomList(); return;
-      case 'room-quick-actions': {
-        ev.stopPropagation();
-        const r = state.rooms.find((x) => x.room_id === arg); if (!r) return;
-        state.quickActionRoomId = arg;
-        const lockedSet = new Set(state.wpPrefs?.locked_room_ids || []);
-        document.getElementById('qa-pin-label').textContent = r.pinned ? 'Sabitlemeyi kaldır' : 'Sohbeti sabitle';
-        document.getElementById('qa-mute-label').textContent = r.muted ? 'Sesi aç' : 'Sessize al';
-        document.getElementById('qa-archive-label').textContent = r.archived ? 'Arşivden çıkar' : 'Arşivle';
-        const lockLbl = document.getElementById('qa-lock-label');
-        if (lockLbl) lockLbl.textContent = lockedSet.has(r.room_id) ? '🔓 Sohbet kilidini kaldır' : '🔒 Sohbeti kilitle';
-        document.getElementById('room-quick-actions-overlay').classList.remove('hidden');
+      case 'toggle-archived': state.showArchived = !state.showArchived; state.showLocked = false; renderRoomList(); return;
+      case 'open-locked-folder':
+        if (state.lockedFolderUnlocked) {
+          state.showLocked = true; state.showArchived = false; renderListFilterRow(); renderRoomList();
+        } else {
+          openChatLockModal('unlock');
+        }
         return;
-      }
-      case 'qa-lock': {
-        const set = new Set(state.wpPrefs?.locked_room_ids || []);
-        if (set.has(state.quickActionRoomId)) set.delete(state.quickActionRoomId);
-        else set.add(state.quickActionRoomId);
-        await patchWpPrefs({ locked_room_ids: Array.from(set) });
-        closeOverlay('room-quick-actions-overlay');
+      case 'close-locked-folder':
+        state.showLocked = false;
+        state.lockedFolderUnlocked = false;
+        if (state.activeRoom && isRoomLocked(state.activeRoom, state.wpPrefs)) closeActiveRoom();
         renderListFilterRow();
         renderRoomList();
+        showAppToast('Kilitli sohbetler klasörü kilitlendi.');
+        return;
+      case 'submit-chat-lock-pin': return handleSubmitChatLockPin();
+      case 'list-filter': state.activeListFilter = arg || null; state.showLocked = false; state.showArchived = false; renderListFilterRow(); renderRoomList(); return;
+      case 'open-active-chat-menu':
+        if (state.activeRoom) openRoomQuickActions(state.activeRoom.room_id);
+        return;
+      case 'open-chat-info':
+        if (state.activeRoom) openChatInfo(state.activeRoom.room_id);
+        return;
+      case 'room-quick-actions':
+        ev.stopPropagation();
+        openRoomQuickActions(arg);
+        return;
+      case 'qa-info':
+        closeOverlay('room-quick-actions-overlay');
+        if (state.quickActionRoomId) openChatInfo(state.quickActionRoomId);
+        return;
+      case 'qa-lock':
+        closeOverlay('room-quick-actions-overlay');
+        if (state.quickActionRoomId) await toggleRoomLock(state.quickActionRoomId);
+        return;
+      case 'qa-pin': {
+        const r = state.rooms.find((x) => x.room_id === state.quickActionRoomId); if (!r) return;
+        closeOverlay('room-quick-actions-overlay');
+        await updateRoomState(r.room_id, { pinned: !r.pinned }, !r.pinned ? 'Sohbet sabitlendi.' : 'Sabitleme kaldırıldı.');
+        if (!document.getElementById('chat-info-overlay')?.classList.contains('hidden')) openChatInfo(r.room_id);
         return;
       }
-      case 'qa-pin': case 'qa-mute': case 'qa-archive': {
+      case 'qa-favorite': {
         const r = state.rooms.find((x) => x.room_id === state.quickActionRoomId); if (!r) return;
-        const field = action === 'qa-pin' ? 'pinned' : action === 'qa-mute' ? 'muted' : 'archived';
-        if (state.demoMode) r[field] = !r[field];
-        else await apiFetch('/api/rooms', { method: 'POST', body: { action: 'set_state', room_id: r.room_id, [field]: !r[field] } });
-        closeOverlay('room-quick-actions-overlay'); await loadRooms(); return;
+        closeOverlay('room-quick-actions-overlay');
+        await updateRoomState(r.room_id, { favorite: !r.favorite }, !r.favorite ? 'Favorilere eklendi.' : 'Favorilerden çıkarıldı.');
+        if (!document.getElementById('chat-info-overlay')?.classList.contains('hidden')) openChatInfo(r.room_id);
+        return;
       }
+      case 'qa-unread': {
+        const r = state.rooms.find((x) => x.room_id === state.quickActionRoomId); if (!r) return;
+        closeOverlay('room-quick-actions-overlay');
+        const currentlyUnread = getEffectiveUnread(r) > 0 || Boolean(r.marked_unread);
+        if (currentlyUnread) {
+          state.localReadAt[r.room_id] = Date.now() + 2000;
+          r.unread_count = 0;
+          await updateRoomState(r.room_id, { marked_unread: false }, 'Okundu olarak işaretlendi.');
+        } else {
+          await updateRoomState(r.room_id, { marked_unread: true }, 'Okunmadı olarak işaretlendi.');
+        }
+        return;
+      }
+      case 'qa-mute':
+        closeOverlay('room-quick-actions-overlay');
+        if (state.quickActionRoomId) openMuteSheet(state.quickActionRoomId);
+        return;
+      case 'apply-mute-duration': {
+        const rid = state.muteTargetRoomId;
+        closeOverlay('mute-duration-overlay');
+        if (!rid) return;
+        const labels = { '8h': '8 saat sessize alındı.', '1w': '1 hafta sessize alındı.', always: 'Her zaman sessize alındı.', off: 'Bildirim sesi açıldı.' };
+        await updateRoomState(rid, { muted_duration: arg }, labels[arg] || 'Bildirim güncellendi.');
+        if (!document.getElementById('chat-info-overlay')?.classList.contains('hidden')) openChatInfo(rid);
+        return;
+      }
+      case 'qa-archive': {
+        const r = state.rooms.find((x) => x.room_id === state.quickActionRoomId); if (!r) return;
+        closeOverlay('room-quick-actions-overlay');
+        await updateRoomState(r.room_id, { archived: !r.archived }, !r.archived ? 'Sohbet arşivlendi.' : 'Sohbet arşivden çıkarıldı.');
+        if (!document.getElementById('chat-info-overlay')?.classList.contains('hidden')) openChatInfo(r.room_id);
+        return;
+      }
+      case 'qa-lists':
+        closeOverlay('room-quick-actions-overlay');
+        if (state.quickActionRoomId) openRoomListsSheet(state.quickActionRoomId);
+        return;
+      case 'qa-multiselect':
+        closeOverlay('room-quick-actions-overlay');
+        if (state.activeRoom) enterMultiSelectMode();
+        return;
+      case 'qa-export':
+        closeOverlay('room-quick-actions-overlay');
+        if (state.quickActionRoomId) await exportSingleRoomChat(state.quickActionRoomId);
+        return;
+      case 'qa-clear':
+        closeOverlay('room-quick-actions-overlay');
+        closeOverlay('chat-info-overlay');
+        if (state.quickActionRoomId) await clearRoomChat(state.quickActionRoomId);
+        return;
+      case 'qa-delete':
+        closeOverlay('room-quick-actions-overlay');
+        closeOverlay('chat-info-overlay');
+        if (state.quickActionRoomId) await deleteRoomChat(state.quickActionRoomId);
+        return;
+      case 'qa-block': {
+        const r = state.rooms.find((x) => x.room_id === state.quickActionRoomId);
+        if (!r || !r.other_phone) return;
+        closeOverlay('room-quick-actions-overlay');
+        const nextBlock = !r.is_blocked;
+        if (nextBlock && !confirm(`${getRoomDisplayName(r)} kişisini engellemek istediğine emin misin?`)) return;
+        if (state.demoMode) {
+          r.is_blocked = nextBlock;
+        } else {
+          await apiFetch('/api/settings', {
+            method: 'POST',
+            body: { action: nextBlock ? 'block_user' : 'unblock_user', phone: r.other_phone },
+          });
+          await loadRooms();
+        }
+        if (state.activeRoom?.room_id === r.room_id) {
+          state.activeRoom.is_blocked = nextBlock;
+          document.getElementById('room-sub-label').textContent = nextBlock ? 'engellendi' : 'çevrimiçi';
+        }
+        if (!document.getElementById('chat-info-overlay')?.classList.contains('hidden')) openChatInfo(r.room_id);
+        showAppToast(nextBlock ? 'Kişi engellendi.' : 'Kişinin engeli kaldırıldı.');
+        return;
+      }
+      case 'ci-call-audio':
+        closeOverlay('chat-info-overlay');
+        if (state.activeRoom && callManager) {
+          return callManager.startCall({ myId: state.user.id, myName: state.user.display_name, peerName: getRoomDisplayName(state.activeRoom), roomId: state.activeRoom.room_id, mode: 'audio', demoMode: state.demoMode });
+        }
+        return;
+      case 'ci-call-video':
+        closeOverlay('chat-info-overlay');
+        if (state.activeRoom && callManager) {
+          return callManager.startCall({ myId: state.user.id, myName: state.user.display_name, peerName: getRoomDisplayName(state.activeRoom), roomId: state.activeRoom.room_id, mode: 'video', demoMode: state.demoMode });
+        }
+        return;
+      case 'ci-search':
+        closeOverlay('chat-info-overlay');
+        state.searchOpen = true;
+        document.getElementById('msg-search-bar')?.classList.remove('hidden');
+        document.getElementById('msg-search-input')?.focus();
+        return;
+      case 'ci-starred':
+        closeOverlay('chat-info-overlay');
+        state.starredFilterOn = true;
+        document.getElementById('star-filter-btn').style.borderColor = 'var(--amber)';
+        document.querySelectorAll('.msg-row').forEach((row) => { row.style.display = state.starredIds.has(row.dataset.messageId) ? '' : 'none'; });
+        showAppToast('Yıldızlı mesajlar filtrelendi.');
+        return;
+      case 'ci-set-ttl': {
+        const sec = Number(arg) || 0;
+        const rid = state.quickActionRoomId || state.activeRoom?.room_id;
+        if (!rid) return;
+        state.disappearingTtlSec = sec;
+        const ttlBtn = document.getElementById('ttl-btn');
+        if (ttlBtn) ttlBtn.style.borderColor = sec > 0 ? 'var(--amber)' : '';
+        await updateRoomState(rid, { disappear_ttl_sec: sec }, sec > 0 ? `Süreli mesajlar aktif (${TTL_STEPS.find((x) => x.sec === sec)?.label || sec + 's'}).` : 'Süreli mesajlar kapatıldı.');
+        openChatInfo(rid);
+        return;
+      }
+      case 'ci-set-wallpaper': {
+        const rid = state.quickActionRoomId || state.activeRoom?.room_id;
+        if (!rid) return;
+        await updateRoomState(rid, { custom_wallpaper: arg }, 'Bu sohbetin duvar kağıdı güncellendi.');
+        openChatInfo(rid);
+        return;
+      }
+      case 'ci-toggle-lock':
+        closeOverlay('chat-info-overlay');
+        if (state.quickActionRoomId) await toggleRoomLock(state.quickActionRoomId);
+        return;
+      case 'ci-change-lock-code':
+        closeOverlay('chat-info-overlay');
+        openChatLockModal('change_code');
+        return;
+      case 'ci-open-inspector':
+        closeOverlay('chat-info-overlay');
+        return openQuantumInspector();
+      case 'ci-open-group':
+        closeOverlay('chat-info-overlay');
+        document.getElementById('room-group-badge')?.click();
+        return;
+      case 'ci-report': {
+        const r = state.rooms.find((x) => x.room_id === state.quickActionRoomId);
+        if (!r || !confirm(`"${getRoomDisplayName(r)}" sohbetini güvenlik ekibine şikayet etmek istiyor musun?`)) return;
+        if (!state.demoMode) {
+          await apiFetch('/api/settings', {
+            method: 'POST',
+            body: { action: 'submit_feedback', category: 'security', message: `Sohbet şikayeti: room_id=${r.room_id} (${getRoomDisplayName(r)})`, include_diagnostics: false },
+          }).catch(() => {});
+        }
+        closeOverlay('chat-info-overlay');
+        showAppToast('Şikayet kaydı güvenle iletildi.');
+        return;
+      }
+      case 'scroll-msg-close':
+        closeOverlay('chat-info-overlay');
+        document.querySelector(`[data-message-id="${arg}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
       case 'nc-mode':
         document.getElementById('nc-tab-direct').classList.toggle('active', arg === 'direct');
         document.getElementById('nc-tab-group').classList.toggle('active', arg === 'group');
@@ -2235,7 +3113,111 @@ function setupEventDelegation() {
         else document.querySelectorAll('.msg-row').forEach((r) => { r.style.display = ''; });
         return;
       }
-      case 'pick-attachment': document.getElementById('attachment-input').click(); return;
+      case 'pick-attachment':
+        closeOverlay('attach-menu-overlay');
+        document.getElementById('attachment-input').click();
+        return;
+      case 'open-attach-menu':
+        document.getElementById('emoji-picker-popover')?.classList.add('hidden');
+        document.getElementById('attach-menu-overlay')?.classList.remove('hidden');
+        return;
+      case 'open-poll-from-attach':
+        closeOverlay('attach-menu-overlay');
+        document.getElementById('poll-overlay')?.classList.remove('hidden');
+        return;
+      case 'open-share-contact':
+        closeOverlay('attach-menu-overlay');
+        document.getElementById('share-contact-overlay')?.classList.remove('hidden');
+        return;
+      case 'open-share-location':
+        closeOverlay('attach-menu-overlay');
+        document.getElementById('share-location-overlay')?.classList.remove('hidden');
+        return;
+      case 'toggle-view-once-from-attach':
+        closeOverlay('attach-menu-overlay');
+        state.viewOnceNext = !state.viewOnceNext;
+        document.getElementById('view-once-btn')?.classList.toggle('active', state.viewOnceNext);
+        showAppToast(state.viewOnceNext ? 'Sonraki mesaj tek seferlik gönderilecek.' : 'Tek seferlik mesaj kapatıldı.');
+        return;
+      case 'detect-gps-location':
+        if (typeof navigator === 'undefined' || !navigator.geolocation) {
+          showAppToast('Tarayıcı konum servisi desteklemiyor.', true);
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            document.getElementById('loc-lat').value = pos.coords.latitude.toFixed(6);
+            document.getElementById('loc-lng').value = pos.coords.longitude.toFixed(6);
+            if (!document.getElementById('loc-label').value.trim()) {
+              document.getElementById('loc-label').value = 'Mevcut Konumum';
+            }
+            showAppToast('GPS konumu alındı.');
+          },
+          () => showAppToast('Konum izni alınamadı; koordinatları elle girebilirsin.', true),
+          { enableHighAccuracy: true, timeout: 8000 }
+        );
+        return;
+      case 'send-contact-card': {
+        const name = document.getElementById('sc-name')?.value.trim() || '';
+        const phone = normalizeTrPhone(document.getElementById('sc-phone')?.value.trim() || '');
+        if (name.length < 2 || !phone) { showAppToast('Geçerli ad ve telefon numarası gir.', true); return; }
+        closeOverlay('share-contact-overlay');
+        document.getElementById('sc-name').value = '';
+        document.getElementById('sc-phone').value = '';
+        document.getElementById('msg-input').value = buildContactCardPayload(name, phone);
+        return sendMessage();
+      }
+      case 'send-location-card': {
+        const label = document.getElementById('loc-label')?.value.trim() || '';
+        const lat = document.getElementById('loc-lat')?.value.trim() || '';
+        const lng = document.getElementById('loc-lng')?.value.trim() || '';
+        try {
+          const payload = buildLocationCardPayload(label, lat, lng);
+          closeOverlay('share-location-overlay');
+          document.getElementById('loc-label').value = '';
+          document.getElementById('msg-input').value = payload;
+          return sendMessage();
+        } catch (err) {
+          showAppToast(err.message, true);
+          return;
+        }
+      }
+      case 'start-chat-from-card': {
+        ev.stopPropagation();
+        if (state.demoMode) { showAppToast('Kişi kartından sohbet canlı oturumda açılır.'); return; }
+        const phone = normalizeTrPhone(arg);
+        if (!phone) return;
+        try {
+          const r = await apiFetch('/api/rooms', { method: 'POST', body: { action: 'direct', phone } });
+          await loadRooms();
+          const found = state.rooms.find((x) => x.room_id === r.room?.room_id);
+          if (found) openRoom(found);
+        } catch (err) { showAppToast(err.message, true); }
+        return;
+      }
+      case 'toggle-emoji-picker': {
+        const pop = document.getElementById('emoji-picker-popover');
+        if (!pop) return;
+        const willOpen = pop.classList.contains('hidden');
+        if (willOpen) renderEmojiPicker();
+        pop.classList.toggle('hidden', !willOpen);
+        return;
+      }
+      case 'emoji-cat':
+        state.emojiCategory = arg || 'faces';
+        renderEmojiPicker();
+        return;
+      case 'insert-emoji': {
+        const inp = document.getElementById('msg-input');
+        if (!inp) return;
+        const start = inp.selectionStart ?? inp.value.length;
+        const end = inp.selectionEnd ?? inp.value.length;
+        inp.value = inp.value.slice(0, start) + arg + inp.value.slice(end);
+        const pos = start + arg.length;
+        inp.setSelectionRange?.(pos, pos);
+        inp.focus();
+        return;
+      }
       case 'open-poll': document.getElementById('poll-overlay').classList.remove('hidden'); return;
       case 'create-poll': {
         const q = document.getElementById('poll-question').value.trim();
@@ -2268,11 +3250,18 @@ function setupEventDelegation() {
       case 'open-msg-actions': {
         const row = document.querySelector(`[data-message-id="${arg}"]`);
         if (!row || row.querySelector('.bubble-deleted')) return;
+        if (state.multiSelectMode) {
+          if (state.selectedMessageIds.has(arg)) state.selectedMessageIds.delete(arg);
+          else state.selectedMessageIds.add(arg);
+          updateMultiSelectBar();
+          return;
+        }
         state.actionMessageId = arg;
         const mine = row.classList.contains('me');
         document.getElementById('ma-reactions').innerHTML = REACTION_EMOJIS.map((e) => `<button type="button" class="ma-emoji" data-action="react" data-arg="${escapeHtml(arg)}|${e}">${e}</button>`).join('');
         document.getElementById('ma-edit-btn').classList.toggle('hidden', !mine);
-        document.getElementById('ma-delete-btn').classList.toggle('hidden', !mine);
+        // Delete is ALWAYS visible: own messages offer "Herkes için sil" + "Benden sil"; incoming messages offer "Benden sil"
+        document.getElementById('ma-delete-btn').classList.remove('hidden');
         document.getElementById('message-action-overlay').classList.remove('hidden');
         return;
       }
@@ -2287,15 +3276,79 @@ function setupEventDelegation() {
       }
       case 'msg-reply': return handleReplyAction();
       case 'cancel-reply': return cancelReply();
+      case 'msg-copy': {
+        const cached = state.activeMessagesCache.find((m) => m.id === state.actionMessageId);
+        const row = document.querySelector(`[data-message-id="${state.actionMessageId}"]`);
+        const txt = cached?.plaintext || row?.querySelector('.bubble-text')?.textContent || '';
+        closeOverlay('message-action-overlay');
+        if (txt) {
+          await navigator.clipboard?.writeText(txt).catch(() => {});
+          showAppToast('Mesaj kopyalandı.');
+        }
+        return;
+      }
+      case 'msg-info':
+        closeOverlay('message-action-overlay');
+        if (state.actionMessageId) openMessageInfoSheet(state.actionMessageId);
+        return;
+      case 'msg-select-start':
+        closeOverlay('message-action-overlay');
+        enterMultiSelectMode(state.actionMessageId);
+        return;
+      case 'cancel-multi-select':
+        exitMultiSelectMode();
+        return;
+      case 'multi-copy': {
+        const ids = Array.from(state.selectedMessageIds);
+        const lines = ids
+          .map((id) => state.activeMessagesCache.find((m) => m.id === id))
+          .filter(Boolean)
+          .map((m) => `${m.sender}: ${m.plaintext || ''}`);
+        if (lines.length) {
+          await navigator.clipboard?.writeText(lines.join('\n')).catch(() => {});
+          showAppToast(`${lines.length} mesaj kopyalandı.`);
+        }
+        exitMultiSelectMode();
+        return;
+      }
+      case 'multi-star': {
+        const ids = Array.from(state.selectedMessageIds);
+        for (const id of ids) {
+          if (state.starredIds.has(id)) state.starredIds.delete(id); else state.starredIds.add(id);
+          if (!state.demoMode) await apiFetch('/api/messages', { method: 'POST', body: { action: 'star', message_id: id } }).catch(() => {});
+        }
+        await vaultSet('starred_ids', Array.from(state.starredIds)).catch(() => {});
+        exitMultiSelectMode();
+        await loadMessages(false);
+        showAppToast('Seçili mesajların yıldız durumu güncellendi.');
+        return;
+      }
+      case 'multi-forward': {
+        const ids = Array.from(state.selectedMessageIds);
+        if (!ids.length) return;
+        state.forwardMessageId = ids;
+        document.getElementById('forward-room-list').innerHTML = state.rooms.map((r) => `<label class="row-toggle"><span class="rt-title">${escapeHtml(getRoomDisplayName(r))}</span><input type="checkbox" class="forward-target" value="${escapeHtml(r.room_id)}"></label>`).join('');
+        document.getElementById('forward-overlay').classList.remove('hidden');
+        return;
+      }
+      case 'multi-delete': {
+        const ids = Array.from(state.selectedMessageIds);
+        if (!ids.length) return;
+        openDeleteMessageModal(ids);
+        return;
+      }
       case 'msg-pin': {
         const row = document.querySelector(`[data-message-id="${state.actionMessageId}"]`);
+        const cached = state.activeMessagesCache.find((m) => m.id === state.actionMessageId);
         if (row && state.activeRoom) {
-          state.pinnedByRoom[state.activeRoom.room_id] = {
-            id: state.actionMessageId,
-            text: (row.querySelector('.bubble-text')?.textContent || '📎 Ek').slice(0, 120),
-          };
+          const preview = (cached?.plaintext || row.querySelector('.bubble-text')?.textContent || 'Ek').slice(0, 120);
+          state.pinnedByRoom[state.activeRoom.room_id] = { id: state.actionMessageId, text: preview };
           await vaultSet('pinned_by_room', state.pinnedByRoom).catch(() => {});
+          if (!state.demoMode) {
+            await apiFetch('/api/rooms', { method: 'POST', body: { action: 'pin_message', room_id: state.activeRoom.room_id, message_id: state.actionMessageId, preview } }).catch(() => {});
+          }
           renderPinnedBar();
+          showAppToast('Mesaj sohbette sabitlendi.');
         }
         closeOverlay('message-action-overlay');
         return;
@@ -2310,7 +3363,11 @@ function setupEventDelegation() {
         if (state.activeRoom) {
           delete state.pinnedByRoom[state.activeRoom.room_id];
           await vaultSet('pinned_by_room', state.pinnedByRoom).catch(() => {});
+          if (!state.demoMode) {
+            await apiFetch('/api/rooms', { method: 'POST', body: { action: 'unpin_message', room_id: state.activeRoom.room_id } }).catch(() => {});
+          }
           renderPinnedBar();
+          showAppToast('Sabitlenen mesaj kaldırıldı.');
         }
         return;
       case 'toggle-view-once':
@@ -2351,44 +3408,86 @@ function setupEventDelegation() {
       }
       case 'msg-star': {
         const id = state.actionMessageId; closeOverlay('message-action-overlay');
-        if (state.starredIds.has(id)) state.starredIds.delete(id); else state.starredIds.add(id);
-        await vaultSet('starred_ids', Array.from(state.starredIds));
-        await loadMessages(false); return;
+        const nextStar = !state.starredIds.has(id);
+        if (nextStar) state.starredIds.add(id); else state.starredIds.delete(id);
+        await vaultSet('starred_ids', Array.from(state.starredIds)).catch(() => {});
+        if (!state.demoMode) {
+          await apiFetch('/api/messages', { method: 'POST', body: { action: 'star', message_id: id } }).catch(() => {});
+        }
+        await loadMessages(false);
+        showAppToast(nextStar ? 'Mesaj yıldızlandı.' : 'Yıldız kaldırıldı.');
+        return;
       }
       case 'msg-edit': {
         const row = document.querySelector(`[data-message-id="${state.actionMessageId}"]`);
+        const cached = state.activeMessagesCache.find((m) => m.id === state.actionMessageId);
         state.editingMessageId = state.actionMessageId;
-        document.getElementById('msg-input').value = row?.querySelector('.bubble-text')?.textContent || '';
+        document.getElementById('msg-input').value = cached?.plaintext || row?.querySelector('.bubble-text')?.textContent || '';
         document.getElementById('edit-indicator').classList.remove('hidden');
         closeOverlay('message-action-overlay'); return;
       }
       case 'cancel-edit': return cancelEdit();
       case 'msg-delete': {
-        const id = state.actionMessageId; closeOverlay('message-action-overlay');
-        if (!confirm('Bu mesajı herkes için silmek istediğine emin misin?')) return;
+        const id = state.actionMessageId;
+        closeOverlay('message-action-overlay');
+        openDeleteMessageModal([id]);
+        return;
+      }
+      case 'confirm-delete-msg': {
+        const mode = arg === 'for_everyone' ? 'for_everyone' : 'for_me';
+        const ids = state.deleteModalMessageIds.slice();
+        closeOverlay('msg-delete-overlay');
+        if (!ids.length) return;
         if (state.demoMode) {
-          const target = (state.demoMessages[state.activeRoom.room_id] || []).find((m) => m.id === id);
-          if (target) { target.deleted_at = new Date().toISOString(); await renderMessage(target); }
-        } else {
-          const r = await apiFetch('/api/messages', { method: 'POST', body: { action: 'delete', message_id: id } });
-          if (r.message) await renderMessage(r.message);
+          const list = state.demoMessages[state.activeRoom.room_id] || [];
+          if (mode === 'for_me') {
+            state.demoMessages[state.activeRoom.room_id] = list.filter((m) => !ids.includes(m.id));
+          } else {
+            list.forEach((m) => { if (ids.includes(m.id)) m.deleted_at = new Date().toISOString(); });
+          }
+          state.renderedMsgSig = '';
+          exitMultiSelectMode();
+          await loadMessages(false);
+          showAppToast(mode === 'for_everyone' ? 'Mesaj herkes için silindi.' : 'Mesaj benden silindi.');
+          return;
         }
+        if (ids.length === 1) {
+          const body = mode === 'for_everyone'
+            ? { action: 'delete', message_id: ids[0] }
+            : { action: 'delete_for_me', message_id: ids[0] };
+          await apiFetch('/api/messages', { method: 'POST', body });
+        } else {
+          await apiFetch('/api/messages', { method: 'POST', body: { action: 'bulk_delete', message_ids: ids, mode } });
+        }
+        state.renderedMsgSig = '';
+        exitMultiSelectMode();
+        await loadMessages(false);
+        await loadRooms();
+        showAppToast(mode === 'for_everyone' ? 'Seçilenler herkes için silindi.' : 'Seçilenler benden silindi.');
         return;
       }
       case 'msg-forward': {
-        state.forwardMessageId = state.actionMessageId; closeOverlay('message-action-overlay');
-        document.getElementById('forward-room-list').innerHTML = state.rooms.map((r) => `<label class="row-toggle"><span class="rt-title">${escapeHtml(r.other_name || r.room_name)}</span><input type="checkbox" class="forward-target" value="${escapeHtml(r.room_id)}"></label>`).join('');
+        state.forwardMessageId = [state.actionMessageId]; closeOverlay('message-action-overlay');
+        document.getElementById('forward-room-list').innerHTML = state.rooms.map((r) => `<label class="row-toggle"><span class="rt-title">${escapeHtml(getRoomDisplayName(r))}</span><input type="checkbox" class="forward-target" value="${escapeHtml(r.room_id)}"></label>`).join('');
         document.getElementById('forward-overlay').classList.remove('hidden'); return;
       }
       case 'confirm-forward': {
-        const row = document.querySelector(`[data-message-id="${state.forwardMessageId}"]`);
-        const content = row?.querySelector('.bubble-text')?.textContent || '';
+        const msgIds = Array.isArray(state.forwardMessageId) ? state.forwardMessageId : [state.forwardMessageId].filter(Boolean);
         const targets = Array.from(document.querySelectorAll('.forward-target:checked')).map((i) => i.value);
-        for (const roomId of targets) {
-          const wire = await encryptOutgoingText(content, roomId);
-          if (!state.demoMode) await apiFetch('/api/messages', { method: 'POST', body: { action: 'send', room_id: roomId, content: wire } });
+        for (const msgId of msgIds) {
+          const cached = state.activeMessagesCache.find((m) => m.id === msgId);
+          const row = document.querySelector(`[data-message-id="${msgId}"]`);
+          const content = cached?.plaintext || row?.querySelector('.bubble-text')?.textContent || '';
+          if (!content) continue;
+          for (const roomId of targets) {
+            const wire = await encryptOutgoingText(content, roomId);
+            if (!state.demoMode) await apiFetch('/api/messages', { method: 'POST', body: { action: 'send', room_id: roomId, content: wire } });
+          }
         }
-        closeOverlay('forward-overlay'); return;
+        closeOverlay('forward-overlay');
+        exitMultiSelectMode();
+        if (targets.length) showAppToast(`${msgIds.length} mesaj ${targets.length} sohbete iletildi.`);
+        return;
       }
       case 'open-lightbox': {
         ev.stopPropagation();

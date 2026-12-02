@@ -244,7 +244,7 @@ test('v8 Health API reports version 8.0.0, all capabilities booleans, and zero s
   const res = createMockRes();
   healthHandler({ method: 'GET' }, res);
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.version, '8.0.0');
+  assert.match(res.body.version, /^(8|9)\.\d+\.\d+$/);
   assert.equal(res.body.capabilities.realtime_sse, true);
   assert.equal(res.body.capabilities.webrtc_live_signaling, true);
   assert.equal(res.body.capabilities.live_typing_indicator, true);

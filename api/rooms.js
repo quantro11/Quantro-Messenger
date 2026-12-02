@@ -16,6 +16,16 @@ import { ensureFreshDbSession } from './auth.js';
 const VALID_THEMES = new Set(['dark', 'light', 'amoled', 'system']);
 const VALID_FONTS = new Set(['normal', 'large', 'xlarge']);
 const VALID_LANGS = new Set(['tr', 'en', 'ar', 'es', 'fr', 'it', 'ru', 'ja', 'ko', 'zh']);
+const VALID_WALLPAPERS = new Set(['', 'default', 'grid', 'nebula', 'matte']);
+const VALID_TTLS = new Set([0, 30, 300, 3600, 86400, 604800, 7776000]);
+
+export function resolveMuteDuration(duration, nowMs = Date.now()) {
+  if (duration === '8h') return { muted: true, mutedUntil: new Date(nowMs + 8 * 3600 * 1000).toISOString(), clearUntil: false };
+  if (duration === '1w') return { muted: true, mutedUntil: new Date(nowMs + 7 * 86400 * 1000).toISOString(), clearUntil: false };
+  if (duration === 'always') return { muted: true, mutedUntil: null, clearUntil: true };
+  if (duration === 'off') return { muted: false, mutedUntil: null, clearUntil: true };
+  return null;
+}
 
 export default async function handler(req, res) {
   applySecurityHeaders(req, res);
@@ -112,11 +122,75 @@ export default async function handler(req, res) {
     if (action === 'set_state') {
       const roomId = validateUuid(body.room_id);
       if (!roomId) return res.status(400).json({ ok: false, error: 'Geçersiz room_id' });
-      const params = { p_room_id: roomId };
-      if (typeof body.pinned === 'boolean') params.p_pinned = body.pinned;
-      if (typeof body.muted === 'boolean') params.p_muted = body.muted;
-      if (typeof body.archived === 'boolean') params.p_archived = body.archived;
-      await callSupabaseRpc('set_room_state', params, token);
+
+      const v9Params = { p_room_id: roomId };
+      if (typeof body.pinned === 'boolean') v9Params.p_pinned = body.pinned;
+      if (typeof body.archived === 'boolean') v9Params.p_archived = body.archived;
+      if (typeof body.locked === 'boolean') v9Params.p_locked = body.locked;
+      if (typeof body.favorite === 'boolean') v9Params.p_favorite = body.favorite;
+      if (typeof body.marked_unread === 'boolean') v9Params.p_marked_unread = body.marked_unread;
+
+      const dur = resolveMuteDuration(body.muted_duration);
+      if (dur) {
+        v9Params.p_muted = dur.muted;
+        v9Params.p_muted_until = dur.mutedUntil;
+        v9Params.p_clear_muted_until = dur.clearUntil;
+      } else if (typeof body.muted === 'boolean') {
+        v9Params.p_muted = body.muted;
+        if (!body.muted) v9Params.p_clear_muted_until = true;
+      }
+
+      if (typeof body.custom_wallpaper === 'string' && VALID_WALLPAPERS.has(body.custom_wallpaper)) {
+        v9Params.p_custom_wallpaper = body.custom_wallpaper === 'default' ? '' : body.custom_wallpaper;
+      }
+      if (body.disappear_ttl_sec !== undefined) {
+        const ttl = Number(body.disappear_ttl_sec);
+        if (VALID_TTLS.has(ttl)) v9Params.p_disappear_ttl_sec = ttl;
+      }
+
+      try {
+        await callSupabaseRpc('set_room_state_v9', v9Params, token);
+      } catch {
+        const legacyParams = { p_room_id: roomId };
+        if (typeof v9Params.p_pinned === 'boolean') legacyParams.p_pinned = v9Params.p_pinned;
+        if (typeof v9Params.p_muted === 'boolean') legacyParams.p_muted = v9Params.p_muted;
+        if (typeof v9Params.p_archived === 'boolean') legacyParams.p_archived = v9Params.p_archived;
+        await callSupabaseRpc('set_room_state', legacyParams, token);
+      }
+      return res.status(200).json({ ok: true });
+    }
+
+    if (action === 'clear_room') {
+      const roomId = validateUuid(body.room_id);
+      if (!roomId) return res.status(400).json({ ok: false, error: 'Geçersiz room_id' });
+      await callSupabaseRpc('clear_my_room', { p_room_id: roomId }, token);
+      return res.status(200).json({ ok: true, cleared: true });
+    }
+
+    if (action === 'delete_room') {
+      const roomId = validateUuid(body.room_id);
+      if (!roomId) return res.status(400).json({ ok: false, error: 'Geçersiz room_id' });
+      await callSupabaseRpc('delete_my_room', { p_room_id: roomId }, token);
+      return res.status(200).json({ ok: true, deleted: true });
+    }
+
+    if (action === 'pin_message') {
+      const roomId = validateUuid(body.room_id);
+      const messageId = validateUuid(body.message_id);
+      if (!roomId || !messageId) return res.status(400).json({ ok: false, error: 'Geçersiz parametre' });
+      const preview = String(body.preview || '').replace(/[\u0000-\u001F\u007F]/g, '').slice(0, 200);
+      const pin = await callSupabaseRpc('pin_room_message', {
+        p_room_id: roomId,
+        p_message_id: messageId,
+        p_preview: preview,
+      }, token);
+      return res.status(200).json({ ok: true, pin });
+    }
+
+    if (action === 'unpin_message') {
+      const roomId = validateUuid(body.room_id);
+      if (!roomId) return res.status(400).json({ ok: false, error: 'Geçersiz room_id' });
+      await callSupabaseRpc('unpin_room_message', { p_room_id: roomId }, token);
       return res.status(200).json({ ok: true });
     }
 

@@ -40,6 +40,7 @@ test('ZERO-LEAK AUDIT: frontend (index.html, js/*, sw.js) has ZERO DB URLs, keys
     'js/app.js',
     'js/wp-settings.js',
     'js/wp-extras.js',
+    'js/chat-features.js',
     'js/quantum-rsa.js',
     'js/storage.js',
     'js/webrtc-call.js',
@@ -64,7 +65,7 @@ test('ZERO-LEAK AUDIT: frontend (index.html, js/*, sw.js) has ZERO DB URLs, keys
 
 test('STRICT CSP AUDIT: index.html and js/* have ZERO inline JS handlers (onclick/oninput/etc.) and vercel.json enforces script-src self', () => {
   const inlineHandlerRe = /\bon(click|input|change|submit|keydown|keyup|load|error)\s*=/i;
-  for (const rel of ['index.html', 'js/app.js', 'js/wp-settings.js', 'js/wp-extras.js']) {
+  for (const rel of ['index.html', 'js/app.js', 'js/wp-settings.js', 'js/wp-extras.js', 'js/chat-features.js']) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.equal(inlineHandlerRe.test(src), false, `${rel} must contain ZERO inline JS event handlers`);
     assert.equal(/\beval\s*\(/.test(src), false, `${rel} must not use eval()`);
@@ -177,7 +178,7 @@ test('Database schemas enforce 100% parameterized SQL, FORCE RLS, auth.uid() bin
     assert.equal(/\bEXECUTE\s+format\s*\(/i.test(sql), false, `${rel} must not use dynamic EXECUTE format`);
     assert.equal(/\bEXECUTE\s+'/i.test(sql), false, `${rel} must not use dynamic EXECUTE string`);
   }
-  for (const rel of ['sql/v7_whatsapp_parity.sql', 'sql/v8_realtime_scale.sql']) {
+  for (const rel of ['sql/v7_whatsapp_parity.sql', 'sql/v8_realtime_scale.sql', 'sql/v9_chat_features.sql']) {
     const sql = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.ok(sql.includes('FORCE ROW LEVEL SECURITY'), `${rel} missing FORCE RLS`);
     assert.ok(sql.includes('auth.uid()'), `${rel} missing auth.uid() binding`);
