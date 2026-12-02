@@ -667,6 +667,7 @@ export async function encryptAttachment({
   recipientBundles = {},
   quantumEntropy = null,
   qrngSource = 'csprng-local',
+  transcript = null,
 }) {
   const crypto = getCrypto();
   const plainBytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -682,7 +683,7 @@ export async function encryptAttachment({
     plainBytes
   );
 
-  const descriptor = JSON.stringify({
+  const descObj = {
     __qrsa_type: 'attachment',
     name: fileName || 'file.bin',
     mime: mimeType || 'application/octet-stream',
@@ -690,7 +691,9 @@ export async function encryptAttachment({
     sha256: sha256Hex,
     key: bytesToBase64Url(fileKeyRaw),
     iv: bytesToBase64Url(fileIv),
-  });
+  };
+  if (transcript && typeof transcript === 'string') descObj.transcript = transcript.slice(0, 2000);
+  const descriptor = JSON.stringify(descObj);
 
   const { wire } = await encryptMessage({
     plaintext: descriptor,
@@ -706,6 +709,130 @@ export async function encryptAttachment({
     encryptedBytes: new Uint8Array(encryptedBuf),
     metaWire: wire,
     sha256: sha256Hex,
+  };
+}
+
+export const E2EE_CHUNK_BYTES = 2 * 1024 * 1024; // 2 MB raw per chunk -> ~2.67 MB base64 (under Vercel 4.5 MB limit)
+export const E2EE_MAX_FILE_BYTES = 50 * 1024 * 1024; // 50 MB max chunked E2EE attachment
+
+export async function encryptChunkedAttachment({
+  bytes,
+  fileName,
+  mimeType,
+  roomId,
+  senderId,
+  senderIdentity,
+  recipientBundles = {},
+  quantumEntropy = null,
+  qrngSource = 'csprng-local',
+  chunkSize = E2EE_CHUNK_BYTES,
+  transcript = null,
+}) {
+  const crypto = getCrypto();
+  const plainBytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (plainBytes.length > E2EE_MAX_FILE_BYTES) {
+    throw new Error('Dosya boyutu 50 MB sınırını aşıyor');
+  }
+  const fileKeyRaw = mixEntropy(randomBytes(32), quantumEntropy);
+  const sha256Hex = bytesToHex(await sha256(plainBytes));
+  const aesKey = await crypto.subtle.importKey('raw', fileKeyRaw, { name: 'AES-GCM' }, false, ['encrypt']);
+
+  const totalChunks = Math.max(1, Math.ceil(plainBytes.length / chunkSize));
+  const chunks = [];
+  const ivs = [];
+
+  for (let i = 0; i < totalChunks; i++) {
+    const slice = plainBytes.subarray(i * chunkSize, Math.min(plainBytes.length, (i + 1) * chunkSize));
+    const iv = randomBytes(12);
+    const aad = textEncoder.encode(`QRSA1-CHUNK|${roomId}|${senderId}|${i}|${totalChunks}|${sha256Hex}`);
+    const encBuf = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 },
+      aesKey,
+      slice
+    );
+    ivs.push(bytesToBase64Url(iv));
+    chunks.push({ index: i, encryptedBytes: new Uint8Array(encBuf) });
+  }
+
+  const buildMetaWire = async (chunkPaths) => {
+    const descObj = {
+      __qrsa_type: 'attachment_chunked',
+      name: fileName || 'file.bin',
+      mime: mimeType || 'application/octet-stream',
+      size: plainBytes.length,
+      sha256: sha256Hex,
+      key: bytesToBase64Url(fileKeyRaw),
+      totalChunks,
+      ivs,
+      paths: chunkPaths,
+    };
+    if (transcript && typeof transcript === 'string') descObj.transcript = transcript.slice(0, 2000);
+    const { wire } = await encryptMessage({
+      plaintext: JSON.stringify(descObj),
+      roomId,
+      senderId,
+      senderIdentity,
+      recipientBundles,
+      quantumEntropy,
+      qrngSource,
+    });
+    return wire;
+  };
+
+  return { chunks, totalChunks, sha256: sha256Hex, buildMetaWire };
+}
+
+export async function decryptChunkedAttachment({
+  encryptedChunks,
+  descriptor,
+  roomId,
+  senderId,
+}) {
+  const crypto = getCrypto();
+  if (!descriptor || descriptor.__qrsa_type !== 'attachment_chunked' || !descriptor.key || !Array.isArray(descriptor.ivs)) {
+    throw new Error('Invalid chunked E2EE attachment descriptor');
+  }
+  const totalChunks = descriptor.totalChunks || descriptor.ivs.length;
+  if (!Array.isArray(encryptedChunks) || encryptedChunks.length !== totalChunks) {
+    throw new Error('Missing encrypted chunks');
+  }
+
+  const fileKeyRaw = base64UrlToBytes(descriptor.key);
+  const aesKey = await crypto.subtle.importKey('raw', fileKeyRaw, { name: 'AES-GCM' }, false, ['decrypt']);
+  const plainParts = [];
+  let totalLen = 0;
+
+  for (let i = 0; i < totalChunks; i++) {
+    const cipherBytes = encryptedChunks[i] instanceof Uint8Array ? encryptedChunks[i] : new Uint8Array(encryptedChunks[i]);
+    const iv = base64UrlToBytes(descriptor.ivs[i]);
+    const aad = textEncoder.encode(`QRSA1-CHUNK|${roomId}|${senderId}|${i}|${totalChunks}|${descriptor.sha256}`);
+    const ptBuf = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 },
+      aesKey,
+      cipherBytes
+    );
+    const part = new Uint8Array(ptBuf);
+    plainParts.push(part);
+    totalLen += part.length;
+  }
+
+  const merged = new Uint8Array(totalLen);
+  let offset = 0;
+  for (const p of plainParts) {
+    merged.set(p, offset);
+    offset += p.length;
+  }
+  const actualHash = bytesToHex(await sha256(merged));
+  if (actualHash !== descriptor.sha256) {
+    throw new Error('Chunked attachment SHA-256 integrity check failed');
+  }
+  return {
+    bytes: merged,
+    name: descriptor.name,
+    mimeType: descriptor.mime,
+    size: merged.length,
+    sha256: actualHash,
+    transcript: descriptor.transcript || null,
   };
 }
 

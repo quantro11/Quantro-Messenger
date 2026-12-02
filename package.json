@@ -1,13 +1,13 @@
 {
   "name": "quantro-messenger",
-  "version": "7.0.0",
+  "version": "8.0.0",
   "private": true,
-  "description": "Quantro Messenger v7.0 — Tam WhatsApp Özellik Seti (15 Ayar Kategorisi + Tüm Alt Dallar, Durumlar, Uygulama & Sohbet Kilidi, View-Once) + Zero-Trust BFF, Strict CSP, AES-256-GCM HttpOnly Auth, Parameterized RLS ve Kuantum RSA-4096 + PFS.",
+  "description": "Quantro Messenger v8.0 — Tam WhatsApp Özellik Seti + Canlı SSE Akışı, İki Cihazlı WebRTC Arama (STUN/TURN), Canlı Yazıyor Göstergesi, 50 MB Parçalı E2EE Medya, Netgsm/Twilio SMS OTP, VAPID Web Push ve Zero-Trust Quantum RSA-4096.",
   "type": "module",
   "scripts": {
     "dev": "npx serve -l 3000 .",
     "build": "node scripts/migrate.mjs",
-    "test": "node --test test/quantum-rsa.test.js test/api.test.js test/app-integrity.test.js test/v5-features.test.js test/security.test.js test/v7-whatsapp.test.js",
+    "test": "node --test test/quantum-rsa.test.js test/api.test.js test/app-integrity.test.js test/v5-features.test.js test/security.test.js test/v7-whatsapp.test.js test/v8-realtime.test.js",
     "test:crypto": "node --test test/quantum-rsa.test.js",
     "test:api": "node --test test/api.test.js",
     "test:integrity": "node --test test/app-integrity.test.js",

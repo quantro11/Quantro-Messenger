@@ -1,13 +1,17 @@
 import { LANGUAGES, TRANSLATIONS } from './i18n.js';
 import {
+  E2EE_CHUNK_BYTES,
+  E2EE_MAX_FILE_BYTES,
   QuantumRatchetSession,
   calculateShannonEntropy,
   computeSafetyNumber,
   decodeKeyExchangeWire,
   decryptAttachment,
+  decryptChunkedAttachment,
   decryptMessage,
   encodeKeyExchangeWire,
   encryptAttachment,
+  encryptChunkedAttachment,
   encryptMessage,
   exportIdentityBackup,
   generateIdentityKeyPair,
@@ -60,8 +64,13 @@ const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 let state = createInitialState();
 let callManager = null;
 let callTimerInterval = null;
+let ringtoneInterval = null;
 let expiryInterval = null;
 let pollInterval = null;
+let sseSource = null;
+let sseCursor = null;
+let lastTypingSentAt = 0;
+let typingClearTimer = null;
 let wpSettings = null;
 
 function createInitialState() {
@@ -613,10 +622,27 @@ async function handleStartDemoMode() {
   }
 }
 
-// ---------------- WebRTC Calls ----------------
+// ---------------- WebRTC Calls & Live Realtime SSE ----------------
+function stopRingtone() {
+  if (ringtoneInterval) { clearInterval(ringtoneInterval); ringtoneInterval = null; }
+}
+
 function initCallManager() {
   callManager = new WebRtcCallManager({
-    sendSignal: () => {},
+    sendSignal: (signal) => {
+      if (state.demoMode || !state.user) return;
+      const targetRoomId = signal.roomId || state.activeRoom?.room_id;
+      if (!targetRoomId) return;
+      apiFetch('/api/realtime', {
+        method: 'POST',
+        body: {
+          action: 'call_signal',
+          room_id: targetRoomId,
+          signal_type: signal.type,
+          payload: signal,
+        },
+      }).catch(() => {});
+    },
     onStateChange: (callState, meta) => {
       const overlay = document.getElementById('call-overlay');
       const statusEl = document.getElementById('call-status-text');
@@ -624,6 +650,7 @@ function initCallManager() {
       const avatarEl = document.getElementById('call-avatar');
       if (callState === CALL_STATES.IDLE) {
         overlay.classList.add('hidden');
+        stopRingtone();
         if (callTimerInterval) { clearInterval(callTimerInterval); callTimerInterval = null; }
         return;
       }
@@ -633,12 +660,22 @@ function initCallManager() {
       document.getElementById('call-accept-btn').classList.toggle('hidden', callState !== CALL_STATES.RINGING);
       document.getElementById('call-mute-btn').classList.toggle('active', !!meta.micMuted);
       document.getElementById('call-cam-btn').classList.toggle('active', !meta.camOff && meta.mode === 'video');
-      if (callState === CALL_STATES.CALLING) statusEl.textContent = 'Aranıyor (DTLS-SRTP)...';
-      else if (callState === CALL_STATES.CONNECTED && !callTimerInterval) {
-        callTimerInterval = setInterval(() => {
-          const secs = Math.floor((Date.now() - (meta.startedAt || Date.now())) / 1000);
-          statusEl.textContent = `Bağlandı · ${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')} · Şifreli`;
-        }, 1000);
+
+      if (callState === CALL_STATES.RINGING) {
+        statusEl.textContent = meta.mode === 'video' ? 'Gelen görüntülü arama...' : 'Gelen sesli arama...';
+        stopRingtone();
+        const ringId = state.wpPrefs?.call_ringtone || 'ring_quantro';
+        playSynthTone(ringId);
+        ringtoneInterval = setInterval(() => playSynthTone(ringId), 2400);
+      } else {
+        stopRingtone();
+        if (callState === CALL_STATES.CALLING) statusEl.textContent = 'Aranıyor...';
+        else if (callState === CALL_STATES.CONNECTED && !callTimerInterval) {
+          callTimerInterval = setInterval(() => {
+            const secs = Math.floor((Date.now() - (meta.startedAt || Date.now())) / 1000);
+            statusEl.textContent = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')} · Şifreli`;
+          }, 1000);
+        }
       }
     },
     onStreamsChange: ({ localStream, remoteStream }) => {
@@ -652,6 +689,123 @@ function initCallManager() {
       av.classList.toggle('hidden', !!rv.srcObject);
     },
   });
+
+  // Load STUN + optional TURN server credentials from Zero-Trust BFF
+  if (!state.demoMode && state.user) {
+    apiFetch('/api/realtime', { method: 'POST', body: { action: 'ice_config' } })
+      .then((cfg) => {
+        callManager?.setIceConfig({
+          iceServers: cfg.iceServers,
+          hasTurn: cfg.hasTurn,
+          protectIp: Boolean(state.wpPrefs?.protect_ip_calls),
+          lowData: Boolean(state.wpPrefs?.use_less_data_calls),
+        });
+      })
+      .catch(() => {});
+  }
+}
+
+function stopRealtimeStream() {
+  if (sseSource) {
+    try { sseSource.close(); } catch { /* noop */ }
+    sseSource = null;
+  }
+}
+
+function renderTypingUsers(users) {
+  const el = document.getElementById('typing-indicator');
+  if (!el) return;
+  if (!Array.isArray(users) || !users.length) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  const names = users.map((u) => u.display_name).filter(Boolean).slice(0, 2);
+  el.textContent = names.length > 1 ? `${names.join(', ')} yazıyor...` : `${names[0]} yazıyor...`;
+  el.classList.remove('hidden');
+}
+
+function handleIncomingCallSignals(signals) {
+  if (!Array.isArray(signals) || !signals.length || !callManager || !state.user) return;
+  for (const row of signals) {
+    const payload = row.payload && typeof row.payload === 'object' ? { ...row.payload } : {};
+    payload.type = payload.type || row.signal_type;
+    payload.roomId = payload.roomId || row.room_id;
+    payload.fromId = payload.fromId || row.sender_id;
+    payload.fromName = payload.fromName || row.sender_name;
+    callManager.handleSignal(payload, { myId: state.user.id, myName: state.user.display_name }).catch(() => {});
+  }
+}
+
+function startRealtimeStream() {
+  stopRealtimeStream();
+  if (state.demoMode || !state.user || typeof EventSource === 'undefined') return;
+  const qs = new URLSearchParams({ mode: 'stream' });
+  if (state.activeRoom?.room_id) qs.set('room_id', state.activeRoom.room_id);
+  if (sseCursor) qs.set('since', sseCursor);
+
+  try {
+    const es = new EventSource(`/api/realtime?${qs.toString()}`);
+    sseSource = es;
+
+    es.addEventListener('typing', (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (!d.room_id || d.room_id === state.activeRoom?.room_id) renderTypingUsers(d.users || []);
+      } catch { /* ignore */ }
+    });
+
+    es.addEventListener('call', (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.cursor) sseCursor = d.cursor;
+        handleIncomingCallSignals(d.signals || []);
+      } catch { /* ignore */ }
+    });
+
+    es.addEventListener('rooms', (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (Array.isArray(d.rooms)) {
+          const prevActiveAt = state.activeRoom
+            ? state.rooms.find((r) => r.room_id === state.activeRoom.room_id)?.last_at
+            : null;
+          processRoomsSnapshot(d.rooms);
+          const nextActiveAt = state.activeRoom
+            ? state.rooms.find((r) => r.room_id === state.activeRoom.room_id)?.last_at
+            : null;
+          if (state.activeRoom && nextActiveAt && nextActiveAt !== prevActiveAt) {
+            loadMessages(true).catch(() => {});
+          }
+        }
+      } catch { /* ignore */ }
+    });
+
+    es.addEventListener('heartbeat', (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.cursor) sseCursor = d.cursor;
+      } catch { /* ignore */ }
+    });
+
+    es.addEventListener('error', () => {
+      // Browser EventSource reconnects automatically; ensure cursor stays fresh
+      if (es.readyState === EventSource.CLOSED && state.user && !state.demoMode) {
+        setTimeout(() => { if (sseSource === es) startRealtimeStream(); }, 1500);
+      }
+    });
+  } catch { /* fallback polling still active */ }
+}
+
+function sendTypingStatus(isTyping) {
+  if (state.demoMode || !state.user || !state.activeRoom) return;
+  const now = Date.now();
+  if (isTyping && now - lastTypingSentAt < 3000) return;
+  lastTypingSentAt = isTyping ? now : 0;
+  apiFetch('/api/realtime', {
+    method: 'POST',
+    body: { action: 'typing', room_id: state.activeRoom.room_id, is_typing: Boolean(isTyping) },
+  }).catch(() => {});
 }
 
 async function patchWpPrefs(patch) {
@@ -701,8 +855,10 @@ async function enterMainScreen() {
 
 function startBffSyncPolling() {
   if (pollInterval) clearInterval(pollInterval);
+  startRealtimeStream();
   let tick = 0;
   apiFetch('/api/rooms', { method: 'POST', body: { action: 'touch_presence' } }).catch(() => {});
+  // Low-overhead fallback heartbeat sync (SSE delivers sub-second events when connected)
   pollInterval = setInterval(async () => {
     if (state.demoMode || !state.user) return;
     tick++;
@@ -712,7 +868,7 @@ function startBffSyncPolling() {
       await loadRooms();
       if (visible && state.activeRoom) await loadMessages(true);
     } catch { /* offline */ }
-  }, 3000);
+  }, 6000);
 }
 
 function startDisappearingWatcher() {
@@ -733,6 +889,8 @@ function startDisappearingWatcher() {
 }
 
 async function logout() {
+  stopRealtimeStream();
+  stopRingtone();
   if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
   if (expiryInterval) { clearInterval(expiryInterval); expiryInterval = null; }
   await clearPersistedSession();
@@ -842,6 +1000,35 @@ function triggerIncomingRoomEffect(room) {
   updateUnreadTabIndicators();
 }
 
+function processRoomsSnapshot(incomingRooms) {
+  const freshlyArrived = [];
+  if (state.roomsLoadedOnce) {
+    for (const r of incomingRooms) {
+      const prev = state.prevRoomSnap[r.room_id];
+      const newUnread = getEffectiveUnread(r);
+      const prevUnread = prev ? prev.unread_count : 0;
+      const isFromOther = !r.last_sender_id || r.last_sender_id !== state.user?.id;
+      const hasNewerTs = prev && r.last_at && prev.last_at && new Date(r.last_at).getTime() > new Date(prev.last_at).getTime();
+      const isNotViewing = state.activeRoom?.room_id !== r.room_id || document.visibilityState !== 'visible';
+      if (isFromOther && isNotViewing && (newUnread > prevUnread || (hasNewerTs && newUnread > 0))) {
+        freshlyArrived.push(r);
+      }
+    }
+  }
+
+  state.rooms = incomingRooms;
+  state.roomsLoadedOnce = true;
+  state.prevRoomSnap = {};
+  for (const r of incomingRooms) {
+    state.prevRoomSnap[r.room_id] = { last_at: r.last_at || null, unread_count: getEffectiveUnread(r) };
+  }
+
+  for (const r of freshlyArrived) triggerIncomingRoomEffect(r);
+  updateUnreadTabIndicators();
+  renderListFilterRow();
+  renderRoomList();
+}
+
 async function loadRooms() {
   if (state.demoMode) {
     updateUnreadTabIndicators();
@@ -851,34 +1038,7 @@ async function loadRooms() {
   }
   try {
     const res = await apiFetch('/api/rooms?resource=rooms');
-    const incomingRooms = res.rooms || [];
-    const freshlyArrived = [];
-
-    if (state.roomsLoadedOnce) {
-      for (const r of incomingRooms) {
-        const prev = state.prevRoomSnap[r.room_id];
-        const newUnread = getEffectiveUnread(r);
-        const prevUnread = prev ? prev.unread_count : 0;
-        const isFromOther = !r.last_sender_id || r.last_sender_id !== state.user?.id;
-        const hasNewerTs = prev && r.last_at && prev.last_at && new Date(r.last_at).getTime() > new Date(prev.last_at).getTime();
-        const isNotViewing = state.activeRoom?.room_id !== r.room_id || document.visibilityState !== 'visible';
-        if (isFromOther && isNotViewing && (newUnread > prevUnread || (hasNewerTs && newUnread > 0))) {
-          freshlyArrived.push(r);
-        }
-      }
-    }
-
-    state.rooms = incomingRooms;
-    state.roomsLoadedOnce = true;
-    state.prevRoomSnap = {};
-    for (const r of incomingRooms) {
-      state.prevRoomSnap[r.room_id] = { last_at: r.last_at || null, unread_count: getEffectiveUnread(r) };
-    }
-
-    for (const r of freshlyArrived) triggerIncomingRoomEffect(r);
-    updateUnreadTabIndicators();
-    renderListFilterRow();
-    renderRoomList();
+    processRoomsSnapshot(res.rooms || []);
   } catch { /* ignore transient offline */ }
 }
 
@@ -1016,7 +1176,9 @@ async function openRoom(room) {
     document.getElementById('chat-pane').classList.remove('mobile-hidden');
   }
   document.getElementById('messages').innerHTML = '';
+  renderTypingUsers([]);
   applyWallpaper(); cancelReply(); cancelEdit(); renderPinnedBar();
+  if (!state.demoMode) startRealtimeStream();
   await loadMessages(false);
 }
 
@@ -1122,14 +1284,18 @@ function attachmentHtml(m, encDescriptor = null) {
   if (m.attachment_type === 'video') return `<video data-src-path="${escapeHtml(m.attachment_url)}" class="msg-video" controls preload="metadata"></video>`;
   if (m.attachment_type === 'audio') {
     const showTranscript = state.wpPrefs?.voice_transcripts !== false;
+    const tx = encDescriptor?.transcript || '';
     return `<audio data-src-path="${escapeHtml(m.attachment_url)}" class="msg-audio" controls></audio>
       <div class="audio-tools">
         <button type="button" class="audio-speed-btn" data-action="audio-speed" data-arg="${escapeHtml(m.id)}">1x</button>
-        ${showTranscript ? `<button type="button" class="audio-speed-btn" data-action="audio-transcript" data-arg="${escapeHtml(m.id)}">📝 Döküm</button>` : ''}
-      </div>`;
+        ${showTranscript ? `<button type="button" class="audio-speed-btn" data-action="audio-transcript" data-arg="${escapeHtml(m.id)}" data-transcript="${escapeHtml(tx)}">Döküm</button>` : ''}
+      </div>
+      <div class="voice-transcript-box hidden" id="tx-${escapeHtml(m.id)}" style="font-size:12px; margin-top:6px; opacity:.88; line-height:1.4;"></div>`;
   }
-  const sizeKb = m.attachment_size ? Math.round(m.attachment_size / 1024) + ' KB' : '';
-  return `<a href="#" class="msg-file" data-src-path="${escapeHtml(m.attachment_url)}" data-action="download-file"><span><b>${encDescriptor ? '🔒 ' : ''}${escapeHtml(m.attachment_name || 'Dosya')}</b><br>${sizeKb}</span></a>`;
+  const sizeLabel = m.attachment_size >= 1024 * 1024
+    ? `${(m.attachment_size / (1024 * 1024)).toFixed(1)} MB`
+    : (m.attachment_size ? `${Math.round(m.attachment_size / 1024)} KB` : '');
+  return `<a href="#" class="msg-file" data-src-path="${escapeHtml(m.attachment_url)}" data-action="download-file"><span><b>${escapeHtml(m.attachment_name || 'Dosya')}</b><br>${sizeLabel}</span></a>`;
 }
 
 async function hydrateAttachments(scope, m, encDescriptor = null) {
@@ -1139,14 +1305,25 @@ async function hydrateAttachments(scope, m, encDescriptor = null) {
     let finalUrl = state.decryptedBlobUrls[path];
     if (!finalUrl) {
       try {
-        const resp = await fetch(`/api/attachments?path=${encodeURIComponent(path)}`, { credentials: 'same-origin' });
-        if (!resp.ok) continue;
-        const cipherBytes = new Uint8Array(await resp.arrayBuffer());
-        if (encDescriptor) {
-          const dec = await decryptAttachment({ encryptedBytes: cipherBytes, descriptor: encDescriptor, roomId: m.room_id, senderId: m.sender_id });
+        if (encDescriptor?.__qrsa_type === 'attachment_chunked' && Array.isArray(encDescriptor.paths)) {
+          const encryptedChunks = [];
+          for (const cp of encDescriptor.paths) {
+            const r = await fetch(`/api/attachments?path=${encodeURIComponent(cp)}`, { credentials: 'same-origin' });
+            if (!r.ok) throw new Error('Chunk fetch failed');
+            encryptedChunks.push(new Uint8Array(await r.arrayBuffer()));
+          }
+          const dec = await decryptChunkedAttachment({ encryptedChunks, descriptor: encDescriptor, roomId: m.room_id, senderId: m.sender_id });
           finalUrl = URL.createObjectURL(new Blob([dec.bytes], { type: dec.mimeType }));
         } else {
-          finalUrl = URL.createObjectURL(new Blob([cipherBytes]));
+          const resp = await fetch(`/api/attachments?path=${encodeURIComponent(path)}`, { credentials: 'same-origin' });
+          if (!resp.ok) continue;
+          const cipherBytes = new Uint8Array(await resp.arrayBuffer());
+          if (encDescriptor) {
+            const dec = await decryptAttachment({ encryptedBytes: cipherBytes, descriptor: encDescriptor, roomId: m.room_id, senderId: m.sender_id });
+            finalUrl = URL.createObjectURL(new Blob([dec.bytes], { type: dec.mimeType }));
+          } else {
+            finalUrl = URL.createObjectURL(new Blob([cipherBytes]));
+          }
         }
         state.decryptedBlobUrls[path] = finalUrl;
       } catch { continue; }
@@ -1195,7 +1372,7 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {
     }
   }
 
-  const encAttachmentDesc = structured?.__qrsa_type === 'attachment' ? structured : null;
+  const encAttachmentDesc = (structured?.__qrsa_type === 'attachment' || structured?.__qrsa_type === 'attachment_chunked') ? structured : null;
   let bodyHtml = '';
   if (structured?.__qrsa_type === 'poll') {
     bodyHtml = `<div class="poll-card" data-poll-id="${escapeHtml(structured.id)}">
@@ -1315,33 +1492,84 @@ async function flushPendingOutboxNow() {
   if (res.sent > 0 && state.activeRoom) await loadMessages(false);
 }
 
-async function uploadAndSendAttachment(file, type) {
+function uint8ToBase64(bytes) {
+  let bin = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(bin);
+}
+
+async function uploadAndSendAttachment(file, type, transcript = null) {
   if (state.demoMode) { alert('Dosya yükleme canlı oturumda çalışır.'); return; }
-  if (file.size > 3 * 1024 * 1024) { alert('E2EE BFF proxy dosya sınırı 3MB.'); return; }
+  if (file.size > E2EE_MAX_FILE_BYTES) { alert('Maksimum uçtan uca şifreli dosya sınırı 50 MB.'); return; }
   const input = document.getElementById('msg-input');
   const prev = input.placeholder;
-  input.placeholder = '🔒 Dosya AES-256-GCM ile şifreleniyor...'; input.disabled = true;
+  input.placeholder = 'Dosya AES-256-GCM ile şifreleniyor...'; input.disabled = true;
   try {
     const rawBytes = new Uint8Array(await file.arrayBuffer());
     const recipientBundles = {};
     if (state.activeRoom.other_id && state.qrsa.peerBundles[state.activeRoom.other_id]) {
       recipientBundles[state.activeRoom.other_id] = state.qrsa.peerBundles[state.activeRoom.other_id];
     }
-    const { encryptedBytes, metaWire } = await encryptAttachment({
-      bytes: rawBytes, fileName: file.name, mimeType: file.type, roomId: state.activeRoom.room_id,
-      senderId: state.user.id, senderIdentity: state.qrsa.identity, recipientBundles,
-      quantumEntropy: state.qrsa.quantumEntropy, qrngSource: state.qrsa.qrngSource,
-    });
-    let bin = '';
-    for (let i = 0; i < encryptedBytes.length; i++) bin += String.fromCharCode(encryptedBytes[i]);
-    const res = await apiFetch('/api/attachments', {
-      method: 'POST',
-      body: {
-        room_id: state.activeRoom.room_id, meta_wire: metaWire, attachment_type: type,
-        attachment_name: file.name, attachment_size: file.size, cipher_base64: btoa(bin),
-      },
-    });
-    if (res.message) await renderMessage(res.message);
+
+    let res;
+    if (rawBytes.length <= E2EE_CHUNK_BYTES) {
+      const { encryptedBytes, metaWire } = await encryptAttachment({
+        bytes: rawBytes, fileName: file.name, mimeType: file.type, roomId: state.activeRoom.room_id,
+        senderId: state.user.id, senderIdentity: state.qrsa.identity, recipientBundles,
+        quantumEntropy: state.qrsa.quantumEntropy, qrngSource: state.qrsa.qrngSource, transcript,
+      });
+      res = await apiFetch('/api/attachments', {
+        method: 'POST',
+        body: {
+          room_id: state.activeRoom.room_id, meta_wire: metaWire, attachment_type: type,
+          attachment_name: file.name, attachment_size: file.size, cipher_base64: uint8ToBase64(encryptedBytes),
+        },
+      });
+    } else {
+      // Chunked 50 MB Zero-Trust E2EE upload (keeps strict connect-src 'self')
+      const enc = await encryptChunkedAttachment({
+        bytes: rawBytes, fileName: file.name, mimeType: file.type, roomId: state.activeRoom.room_id,
+        senderId: state.user.id, senderIdentity: state.qrsa.identity, recipientBundles,
+        quantumEntropy: state.qrsa.quantumEntropy, qrngSource: state.qrsa.qrngSource, transcript,
+      });
+      const uploadId = `u${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const chunkPaths = [];
+      for (const ch of enc.chunks) {
+        const pct = Math.round(((ch.index + 1) / enc.totalChunks) * 100);
+        input.placeholder = `Şifreli yükleniyor... %${pct} (${ch.index + 1}/${enc.totalChunks})`;
+        const up = await apiFetch('/api/attachments', {
+          method: 'POST',
+          body: {
+            action: 'upload_chunk',
+            room_id: state.activeRoom.room_id,
+            upload_id: uploadId,
+            chunk_index: ch.index,
+            cipher_base64: uint8ToBase64(ch.encryptedBytes),
+          },
+        });
+        chunkPaths.push(up.path);
+      }
+      const metaWire = await enc.buildMetaWire(chunkPaths);
+      res = await apiFetch('/api/attachments', {
+        method: 'POST',
+        body: {
+          action: 'finalize_chunked',
+          room_id: state.activeRoom.room_id,
+          primary_path: chunkPaths[0],
+          meta_wire: metaWire,
+          attachment_type: type,
+          attachment_name: file.name,
+          attachment_size: file.size,
+        },
+      });
+    }
+
+    if (res?.message) await renderMessage(res.message);
+    const ns = state.wpPrefs?.net_stats || {};
+    patchWpPrefs({ net_stats: { ...ns, media_sent_kb: (ns.media_sent_kb || 0) + Math.max(1, Math.round(file.size / 1024)) } });
   } catch (e) {
     alert('Şifreli dosya gönderilemedi: ' + e.message);
   } finally {
@@ -1757,7 +1985,19 @@ function setupEventDelegation() {
   });
   document.getElementById('composer-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    sendTypingStatus(false);
     if (!state.user || state.user.enter_to_send !== false) sendMessage();
+  });
+  document.getElementById('msg-input')?.addEventListener('input', () => {
+    if (!state.activeRoom || state.demoMode) return;
+    const hasVal = Boolean(document.getElementById('msg-input')?.value.trim());
+    if (hasVal) {
+      sendTypingStatus(true);
+      clearTimeout(typingClearTimer);
+      typingClearTimer = setTimeout(() => sendTypingStatus(false), 4500);
+    } else {
+      sendTypingStatus(false);
+    }
   });
   document.getElementById('attachment-input')?.addEventListener('change', async (ev) => {
     const file = ev.target.files[0]; ev.target.value = '';
@@ -1963,7 +2203,14 @@ function setupEventDelegation() {
       case 'call-audio': case 'call-video': {
         if (!state.activeRoom || !callManager) return;
         const label = state.activeRoom.is_direct ? (state.activeRoom.other_name || state.activeRoom.room_name) : state.activeRoom.room_name;
-        return callManager.startCall({ myId: state.user.id, myName: state.user.display_name, peerName: label, mode: action === 'call-video' ? 'video' : 'audio', demoMode: true });
+        return callManager.startCall({
+          myId: state.user.id,
+          myName: state.user.display_name,
+          peerName: label,
+          roomId: state.activeRoom.room_id,
+          mode: action === 'call-video' ? 'video' : 'audio',
+          demoMode: state.demoMode,
+        });
       }
       case 'call-accept': return callManager?.acceptIncoming({ myId: state.user.id, myName: state.user.display_name });
       case 'call-mute': return callManager?.toggleMute();
@@ -2092,10 +2339,16 @@ function setupEventDelegation() {
         el.textContent = `${next}x`;
         return;
       }
-      case 'audio-transcript':
+      case 'audio-transcript': {
         ev.stopPropagation();
-        alert('📝 Sesli Mesaj Dökümü: Şifreli ses yerel tarayıcıda çözüldü. (Canlı sesli döküm tarayıcı mikrofon/konuşma motoru ile tamamen cihaz içinde çalışır, buluta gönderilmez.)');
+        const box = document.getElementById('tx-' + arg);
+        const tx = el.dataset.transcript || '';
+        if (box) {
+          box.textContent = tx ? `"${tx}"` : 'Bu sesli mesaj kaydedilirken metin dökümü yakalanmadı.';
+          box.classList.toggle('hidden');
+        }
         return;
+      }
       case 'msg-star': {
         const id = state.actionMessageId; closeOverlay('message-action-overlay');
         if (state.starredIds.has(id)) state.starredIds.delete(id); else state.starredIds.add(id);
@@ -2206,12 +2459,34 @@ function setupEventDelegation() {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           const chunks = [];
           const rec = new MediaRecorder(stream);
-          rec.ondataavailable = (e) => chunks.push(e.data);
-          rec.onstop = async () => {
+          let capturedTranscript = '';
+          let speechRec = null;
+          const SpeechApi = window.SpeechRecognition || window.webkitSpeechRecognition;
+          if (SpeechApi && state.wpPrefs?.voice_transcripts !== false) {
+            try {
+              speechRec = new SpeechApi();
+              speechRec.lang = state.wpPrefs?.transcript_lang || 'tr-TR';
+              speechRec.continuous = true;
+              speechRec.interimResults = false;
+              speechRec.addEventListener('result', (e) => {
+                for (let i = e.resultIndex; i < e.results.length; i++) {
+                  if (e.results[i].isFinal) capturedTranscript += (capturedTranscript ? ' ' : '') + e.results[i][0].transcript;
+                }
+              });
+              speechRec.start();
+            } catch { speechRec = null; }
+          }
+          rec.addEventListener('dataavailable', (e) => chunks.push(e.data));
+          rec.addEventListener('stop', async () => {
+            if (speechRec) { try { speechRec.stop(); } catch { /* noop */ } }
             stream.getTracks().forEach((tr) => tr.stop());
             document.getElementById('mic-btn').classList.remove('recording');
-            await uploadAndSendAttachment(new File([new Blob(chunks, { type: 'audio/webm' })], `ses-${Date.now()}.webm`, { type: 'audio/webm' }), 'audio');
-          };
+            await uploadAndSendAttachment(
+              new File([new Blob(chunks, { type: 'audio/webm' })], `ses-${Date.now()}.webm`, { type: 'audio/webm' }),
+              'audio',
+              capturedTranscript.trim() || null,
+            );
+          });
           rec.start(); state.mediaRecorder = rec; document.getElementById('mic-btn').classList.add('recording');
         } catch { alert('Mikrofon erişimi alınamadı.'); }
         return;

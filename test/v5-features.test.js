@@ -183,18 +183,18 @@ test('api/otp creates HMAC-signed 6-digit challenge, verifies valid code, reject
   assert.equal(verRes.body.valid, true);
 });
 
-test('api/push returns capability on GET and validates PushSubscription on POST', () => {
+test('api/push returns capability on GET and validates PushSubscription on POST', async () => {
   const getRes = createMockRes();
-  pushHandler({ method: 'GET' }, getRes);
+  await pushHandler({ method: 'GET' }, getRes);
   assert.equal(getRes.statusCode, 200);
   assert.equal(getRes.body.ok, true);
 
   const badPost = createMockRes();
-  pushHandler({ method: 'POST', body: { subscription: { endpoint: 'http://insecure.example' } } }, badPost);
+  await pushHandler({ method: 'POST', body: { subscription: { endpoint: 'http://insecure.example' } } }, badPost);
   assert.equal(badPost.statusCode, 400);
 
   const goodPost = createMockRes();
-  pushHandler({ method: 'POST', body: { subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/abc' } } }, goodPost);
+  await pushHandler({ method: 'POST', body: { subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/abc' } } }, goodPost);
   assert.equal(goodPost.statusCode, 200);
   assert.equal(goodPost.body.registered, true);
   assert.equal(goodPost.body.endpointHost, 'fcm.googleapis.com');

@@ -1,4 +1,6 @@
 import { getSupabaseConfig } from './_supabase.js';
+import { getSmsProviderStatus } from './otp.js';
+import { buildIceConfig } from './realtime.js';
 
 export default function handler(req, res) {
   if (req.method !== 'GET') {
@@ -7,12 +9,15 @@ export default function handler(req, res) {
   }
 
   const db = getSupabaseConfig();
+  const sms = getSmsProviderStatus();
+  const ice = buildIceConfig();
+
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   return res.status(200).json({
     ok: true,
     service: 'quantro-messenger',
-    version: '7.0.0',
+    version: '8.0.0',
     architecture: 'Zero-Trust BFF (Zero DB credentials or SDK in frontend)',
     database_configured: db.configured,
     env_diagnostics: {
@@ -23,8 +28,18 @@ export default function handler(req, res) {
       has_supabase_key: db.hasKey,
       has_dedicated_session_secret: Boolean(process.env.QUANTRO_SESSION_SECRET),
     },
+    capabilities: {
+      realtime_sse: true,
+      webrtc_live_signaling: true,
+      live_typing_indicator: true,
+      chunked_e2ee_max_mb: 50,
+      turn_configured: ice.hasTurn,
+      sms_provider_configured: sms.configured,
+      vapid_push_configured: Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY),
+      billing_configured: Boolean(process.env.STRIPE_SECRET_KEY || process.env.IYZICO_API_KEY),
+    },
     security: {
-      zero_trust_auth: 'AES-256-GCM Encrypted HttpOnly + Secure + SameSite=Strict Cookie',
+      zero_trust_auth: 'AES-256-GCM Encrypted HttpOnly + Secure + SameSite=Strict Cookie (365d sliding)',
       csp_strict_script_self: true,
       parameterized_sql: '100% PL/pgSQL typed params + FORCE RLS + auth.uid() binding',
       rate_limiting: 'Server-side IP sliding window + DB-level enforce_rate_limit',
@@ -34,7 +49,7 @@ export default function handler(req, res) {
       asymmetric: 'RSA-OAEP-4096 (SHA-256) + RSA-PSS (SHA-256)',
       symmetric: 'AES-256-GCM',
       forward_secrecy: 'HMAC-SHA-512 Quantum Symmetric Ratchet (PFS)',
-      media_e2ee: 'Client-side AES-256-GCM + SHA-256 Integrity',
+      media_e2ee: 'Chunked Client-side AES-256-GCM (up to 50 MB) + SHA-256 Integrity',
       kdf: 'HKDF-SHA-512',
       quantum_entropy: 'ANU QRNG XOR WebCrypto CSPRNG + BB84 QKD Session Salt',
     },

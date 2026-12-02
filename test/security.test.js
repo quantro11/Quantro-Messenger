@@ -177,6 +177,13 @@ test('Database schemas enforce 100% parameterized SQL, FORCE RLS, auth.uid() bin
     assert.equal(/\bEXECUTE\s+format\s*\(/i.test(sql), false, `${rel} must not use dynamic EXECUTE format`);
     assert.equal(/\bEXECUTE\s+'/i.test(sql), false, `${rel} must not use dynamic EXECUTE string`);
   }
+  for (const rel of ['sql/v7_whatsapp_parity.sql', 'sql/v8_realtime_scale.sql']) {
+    const sql = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.ok(sql.includes('FORCE ROW LEVEL SECURITY'), `${rel} missing FORCE RLS`);
+    assert.ok(sql.includes('auth.uid()'), `${rel} missing auth.uid() binding`);
+    assert.equal(/\bEXECUTE\s+format\s*\(/i.test(sql), false, `${rel} must not use dynamic EXECUTE format`);
+    assert.equal(/\bEXECUTE\s+'/i.test(sql), false, `${rel} must not use dynamic EXECUTE string`);
+  }
 });
 
 test('Supabase header builder handles new sb_publishable_ keys without invalid Bearer header', () => {

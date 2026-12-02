@@ -76,7 +76,11 @@ async function runIdempotentV7Migration() {
   }
 
   const Client = pg.Client || pg.default?.Client;
-  const migrationSql = fs.readFileSync(path.join(ROOT, 'sql', 'v7_whatsapp_parity.sql'), 'utf8');
+  const migrationFiles = ['v7_whatsapp_parity.sql', 'v8_realtime_scale.sql'];
+  const migrations = migrationFiles
+    .map((name) => ({ name, path: path.join(ROOT, 'sql', name) }))
+    .filter((m) => fs.existsSync(m.path))
+    .map((m) => ({ name: m.name, sql: fs.readFileSync(m.path, 'utf8') }));
 
   let lastErrCode = 'UNKNOWN';
   for (let i = 0; i < candidates.length; i++) {
@@ -88,9 +92,12 @@ async function runIdempotentV7Migration() {
     });
     try {
       await client.connect();
-      await client.query(migrationSql);
+      for (const m of migrations) {
+        await client.query(m.sql);
+        console.log(`[migrate] Applied sql/${m.name} successfully.`);
+      }
       await client.query("NOTIFY pgrst, 'reload schema';");
-      console.log(`[migrate] Applied sql/v7_whatsapp_parity.sql and reloaded PostgREST schema (candidate #${i + 1}).`);
+      console.log(`[migrate] Reloaded PostgREST schema (candidate #${i + 1}).`);
       await client.end().catch(() => {});
       return;
     } catch (err) {

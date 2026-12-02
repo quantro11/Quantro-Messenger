@@ -1,6 +1,8 @@
 /**
- * Quantro WebRTC Encrypted Audio & Video Call Manager
- * Uses DTLS-SRTP transport encryption + Supabase Realtime Broadcast signaling.
+ * Quantro WebRTC Encrypted Audio & Video Call Manager (v8.0)
+ * - Uses DTLS-SRTP transport encryption + Zero-Trust BFF signaling (/api/realtime).
+ * - Supports dynamic STUN/TURN servers, IP privacy (relay policy), low-data mode,
+ *   cross-room incoming call ringing, and early ICE candidate queueing.
  */
 
 export const CALL_STATES = {
@@ -16,10 +18,11 @@ const DEFAULT_ICE_SERVERS = [
   { urls: 'stun:stun1.l.google.com:19302' },
 ];
 
-export function createSignalPayload(type, { callId, fromId, fromName, mode = 'audio', sdp = null, candidate = null }) {
+export function createSignalPayload(type, { callId, roomId = null, fromId, fromName, mode = 'audio', sdp = null, candidate = null }) {
   return {
     type, // 'offer' | 'answer' | 'ice' | 'hangup' | 'reject'
     callId,
+    roomId,
     fromId,
     fromName,
     mode,
@@ -36,23 +39,39 @@ export class WebRtcCallManager {
     this.onStreamsChange = onStreamsChange || (() => {});
     this.rtcFactory = rtcFactory || ((cfg) => new RTCPeerConnection(cfg));
 
+    this.iceServers = DEFAULT_ICE_SERVERS;
+    this.hasTurn = false;
+    this.protectIp = false;
+    this.lowData = false;
+
     this.state = CALL_STATES.IDLE;
     this.callId = null;
+    this.roomId = null;
     this.mode = 'audio';
     this.peerName = '';
     this.pc = null;
     this.localStream = null;
     this.remoteStream = null;
     this.pendingOffer = null;
+    this.pendingCandidates = [];
+    this.remoteDescSet = false;
     this.micMuted = false;
     this.camOff = false;
     this.startedAt = null;
+  }
+
+  setIceConfig({ iceServers = DEFAULT_ICE_SERVERS, hasTurn = false, protectIp = false, lowData = false } = {}) {
+    if (Array.isArray(iceServers) && iceServers.length) this.iceServers = iceServers;
+    this.hasTurn = Boolean(hasTurn);
+    this.protectIp = Boolean(protectIp);
+    this.lowData = Boolean(lowData);
   }
 
   _setState(next, meta = {}) {
     this.state = next;
     this.onStateChange(next, {
       callId: this.callId,
+      roomId: this.roomId,
       mode: this.mode,
       peerName: this.peerName,
       micMuted: this.micMuted,
@@ -66,13 +85,15 @@ export class WebRtcCallManager {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       return null;
     }
+    const videoConstraints = this.lowData
+      ? { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 20 } }
+      : { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } };
     try {
       return await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: mode === 'video' ? { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } : false,
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: mode === 'video' ? videoConstraints : false,
       });
     } catch {
-      // Fallback to audio-only if camera unavailable
       if (mode === 'video') {
         try { return await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); } catch { return null; }
       }
@@ -81,13 +102,19 @@ export class WebRtcCallManager {
   }
 
   _initPeerConnection(myId, myName) {
-    this.pc = this.rtcFactory({ iceServers: DEFAULT_ICE_SERVERS });
+    const cfg = { iceServers: this.iceServers };
+    if (this.protectIp && this.hasTurn) {
+      cfg.iceTransportPolicy = 'relay';
+    }
+    this.pc = this.rtcFactory(cfg);
+    this.remoteDescSet = false;
     this.remoteStream = typeof MediaStream !== 'undefined' ? new MediaStream() : null;
 
     this.pc.onicecandidate = (ev) => {
       if (ev.candidate) {
         this.sendSignal(createSignalPayload('ice', {
           callId: this.callId,
+          roomId: this.roomId,
           fromId: myId,
           fromName: myName,
           mode: this.mode,
@@ -118,13 +145,23 @@ export class WebRtcCallManager {
     }
   }
 
-  async startCall({ myId, myName, peerName, mode = 'audio', demoMode = false }) {
+  async _flushPendingCandidates() {
+    if (!this.pc || !this.remoteDescSet) return;
+    const queued = this.pendingCandidates.splice(0);
+    for (const c of queued) {
+      try { await this.pc.addIceCandidate(c); } catch { /* ignore stale ICE */ }
+    }
+  }
+
+  async startCall({ myId, myName, peerName, roomId = null, mode = 'audio', demoMode = false }) {
     if (this.state !== CALL_STATES.IDLE) return;
     this.callId = `call-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    this.roomId = roomId;
     this.mode = mode;
     this.peerName = peerName || 'Karşı Taraf';
     this.micMuted = false;
     this.camOff = mode !== 'video';
+    this.pendingCandidates = [];
 
     this.localStream = await this._acquireMedia(mode);
     this.onStreamsChange({ localStream: this.localStream, remoteStream: null });
@@ -147,6 +184,7 @@ export class WebRtcCallManager {
     await this.pc.setLocalDescription(offer);
     this.sendSignal(createSignalPayload('offer', {
       callId: this.callId,
+      roomId: this.roomId,
       fromId: myId,
       fromName: myName,
       mode: this.mode,
@@ -160,22 +198,30 @@ export class WebRtcCallManager {
     if (signal.type === 'offer') {
       if (this.state !== CALL_STATES.IDLE) return;
       this.callId = signal.callId;
+      this.roomId = signal.roomId || this.roomId;
       this.mode = signal.mode || 'audio';
       this.peerName = signal.fromName || 'Gelen Arama';
       this.pendingOffer = signal.sdp;
+      this.pendingCandidates = [];
       this._setState(CALL_STATES.RINGING, { incoming: true });
       return;
     }
 
     if (signal.type === 'answer' && this.pc && signal.callId === this.callId) {
       await this.pc.setRemoteDescription(signal.sdp);
+      this.remoteDescSet = true;
+      await this._flushPendingCandidates();
       this.startedAt = Date.now();
       this._setState(CALL_STATES.CONNECTED);
       return;
     }
 
-    if (signal.type === 'ice' && this.pc && signal.callId === this.callId && signal.candidate) {
-      try { await this.pc.addIceCandidate(signal.candidate); } catch { /* ignore late ICE */ }
+    if (signal.type === 'ice' && signal.callId === this.callId && signal.candidate) {
+      if (this.pc && this.remoteDescSet) {
+        try { await this.pc.addIceCandidate(signal.candidate); } catch { /* ignore late ICE */ }
+      } else {
+        this.pendingCandidates.push(signal.candidate);
+      }
       return;
     }
 
@@ -192,12 +238,16 @@ export class WebRtcCallManager {
 
     this._initPeerConnection(myId, myName);
     await this.pc.setRemoteDescription(this.pendingOffer);
+    this.remoteDescSet = true;
+    await this._flushPendingCandidates();
+
     const answer = await this.pc.createAnswer();
     await this.pc.setLocalDescription(answer);
     this.pendingOffer = null;
 
     this.sendSignal(createSignalPayload('answer', {
       callId: this.callId,
+      roomId: this.roomId,
       fromId: myId,
       fromName: myName,
       mode: this.mode,
@@ -229,6 +279,7 @@ export class WebRtcCallManager {
     if (notifyPeer && this.callId) {
       this.sendSignal(createSignalPayload(this.state === CALL_STATES.RINGING ? 'reject' : 'hangup', {
         callId: this.callId,
+        roomId: this.roomId,
         fromId: myId,
         fromName: myName,
         mode: this.mode,
@@ -249,7 +300,10 @@ export class WebRtcCallManager {
     }
     this.remoteStream = null;
     this.pendingOffer = null;
+    this.pendingCandidates = [];
+    this.remoteDescSet = false;
     this.callId = null;
+    this.roomId = null;
     this.startedAt = null;
     this.onStreamsChange({ localStream: null, remoteStream: null });
   }

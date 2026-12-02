@@ -1,6 +1,8 @@
 import { applySecurityHeaders, checkRateLimit, isTrustedOrigin, parseJsonBody } from './_security.js';
+import { callSupabaseRpc, getSupabaseConfig } from './_supabase.js';
+import { ensureFreshDbSession } from './auth.js';
 
-export default function handler(req, res) {
+export default async function handler(req, res) {
   applySecurityHeaders(req, res);
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
@@ -15,23 +17,45 @@ export default function handler(req, res) {
 
   if (req.method === 'GET') {
     const vapidPublicKey = process.env.VAPID_PUBLIC_KEY || null;
+    const vapidReady = Boolean(vapidPublicKey && process.env.VAPID_PRIVATE_KEY);
     return res.status(200).json({
       ok: true,
       webPushConfigured: Boolean(vapidPublicKey),
+      vapidFullyConfigured: vapidReady,
       vapidPublicKey,
       supportedEvents: ['message', 'call', 'key_exchange'],
     });
   }
 
   if (req.method === 'POST') {
-    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+    let body;
+    try {
+      body = parseJsonBody(req, 8192);
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: err.message });
+    }
     const sub = body.subscription;
     if (!sub || typeof sub.endpoint !== 'string' || !sub.endpoint.startsWith('https://')) {
       return res.status(400).json({ ok: false, error: 'Valid HTTPS PushSubscription endpoint required' });
     }
+
+    let persisted = false;
+    const session = await ensureFreshDbSession(req, res);
+    if (session && getSupabaseConfig().configured && sub.keys?.p256dh && sub.keys?.auth) {
+      try {
+        await callSupabaseRpc('save_push_subscription', {
+          p_endpoint: sub.endpoint,
+          p_p256dh: String(sub.keys.p256dh),
+          p_auth_key: String(sub.keys.auth),
+        }, session.sbAccess);
+        persisted = true;
+      } catch { /* non-fatal if older schema */ }
+    }
+
     return res.status(200).json({
       ok: true,
       registered: true,
+      persisted,
       endpointHost: new URL(sub.endpoint).hostname,
       timestamp: new Date().toISOString(),
     });
