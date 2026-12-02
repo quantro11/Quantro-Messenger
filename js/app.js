@@ -41,7 +41,6 @@ import {
   verifySecretCodePBKDF2,
 } from './wp-extras.js';
 import {
-  EMOJI_CATEGORIES,
   buildContactCardPayload,
   buildLocationCardPayload,
   buildSingleRoomExportText,
@@ -52,6 +51,15 @@ import {
   isRoomLocked,
   isRoomMuted,
 } from './chat-features.js';
+import {
+  ALL_EMOJI_CATEGORIES,
+  DEFAULT_QUICK_REACTIONS,
+  SKIN_TONES,
+  applySkinTone,
+  countStandaloneEmojis,
+  matchEmojiShortcode,
+  searchEmojis,
+} from './emoji-data.js';
 import { createWhatsAppSettingsController } from './wp-settings.js';
 
 /**
@@ -122,7 +130,22 @@ function createInitialState() {
     deleteModalCanEveryone: false,
     activeMessagesCache: [],
     activeTicksMap: {},
-    emojiCategory: 'faces',
+    emojiCategory: 'smileys',
+    recentEmojis: [],
+    skinTone: '',
+    emojiPickerMode: 'composer',
+    emojiPickerTargetMsgId: null,
+    emojiSearchQuery: '',
+    emojiAcState: null,
+    pendingMediaFile: null,
+    pendingMediaType: null,
+    pendingMediaPreviewUrl: null,
+    searchMatchIds: [],
+    searchMatchIndex: -1,
+    voiceRecTimerInterval: null,
+    voiceRecStartedAt: 0,
+    voiceRecCancelled: false,
+    demoReactions: {},
     lastRenderedDateKey: '',
     searchOpen: false,
     otpToken: null,
@@ -852,12 +875,16 @@ async function patchWpPrefs(patch) {
 
 async function enterMainScreen() {
   try {
-    const [localPrefs, savedDrafts] = await Promise.all([
+    const [localPrefs, savedDrafts, savedRecents, savedSkin] = await Promise.all([
       vaultGet('wp_prefs_v7'),
       vaultGet('drafts_by_room'),
+      vaultGet('recent_emojis_v10'),
+      vaultGet('emoji_skin_tone_v10'),
     ]);
     state.wpPrefs = mergeWpPrefs({ ...(localPrefs || {}), ...(state.user?.preferences || {}) });
     if (savedDrafts && typeof savedDrafts === 'object') state.draftsByRoom = savedDrafts;
+    if (Array.isArray(savedRecents)) state.recentEmojis = savedRecents.slice(0, 32);
+    if (typeof savedSkin === 'string') state.skinTone = savedSkin;
   } catch {
     state.wpPrefs = mergeWpPrefs(state.user?.preferences || null);
   }
@@ -1590,17 +1617,321 @@ function openChatInfo(roomId) {
   document.getElementById('chat-info-overlay')?.classList.remove('hidden');
 }
 
+function getQuickReactions() {
+  const out = [];
+  const seen = new Set();
+  for (const e of [...(state.recentEmojis || []), ...DEFAULT_QUICK_REACTIONS]) {
+    if (!e || seen.has(e)) continue;
+    seen.add(e);
+    out.push(e);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+function recordRecentEmoji(emoji) {
+  if (!emoji) return;
+  state.recentEmojis = [emoji, ...(state.recentEmojis || []).filter((x) => x !== emoji)].slice(0, 32);
+  vaultSet('recent_emojis_v10', state.recentEmojis).catch(() => {});
+}
+
+function openEmojiPicker({ mode = 'composer', messageId = null } = {}) {
+  state.emojiPickerMode = mode;
+  state.emojiPickerTargetMsgId = messageId;
+  state.emojiSearchQuery = '';
+  const pop = document.getElementById('emoji-picker-popover');
+  const modeBar = document.getElementById('emoji-picker-mode-bar');
+  const searchInp = document.getElementById('emoji-search-input');
+  document.getElementById('quick-react-bar')?.classList.add('hidden');
+  if (modeBar) modeBar.classList.toggle('hidden', mode !== 'reaction');
+  if (searchInp) searchInp.value = '';
+  renderEmojiPicker();
+  pop?.classList.remove('hidden');
+  setTimeout(() => searchInp?.focus(), 40);
+}
+
+function closeEmojiPicker() {
+  document.getElementById('emoji-picker-popover')?.classList.add('hidden');
+  state.emojiPickerMode = 'composer';
+  state.emojiPickerTargetMsgId = null;
+}
+
 function renderEmojiPicker() {
+  const skinRow = document.getElementById('emoji-skin-row');
   const tabs = document.getElementById('emoji-cat-tabs');
   const grid = document.getElementById('emoji-grid');
   if (!tabs || !grid) return;
-  tabs.innerHTML = EMOJI_CATEGORIES.map((c) =>
-    `<button type="button" class="emoji-cat-tab ${state.emojiCategory === c.id ? 'active' : ''}" data-action="emoji-cat" data-arg="${c.id}">${c.label}</button>`
+
+  if (skinRow) {
+    skinRow.innerHTML = SKIN_TONES.map((st) =>
+      `<button type="button" class="emoji-skin-btn ${state.skinTone === st.id ? 'active' : ''}" title="${st.label}" data-action="set-skin-tone" data-arg="${escapeHtml(st.id)}">${st.sample}</button>`
+    ).join('');
+  }
+
+  const allTabs = [
+    ...(state.recentEmojis.length ? [{ id: 'recent', label: 'Sık Kullanılanlar', icon: '🕒', items: state.recentEmojis }] : []),
+    ...ALL_EMOJI_CATEGORIES,
+  ];
+  if (!allTabs.some((t) => t.id === state.emojiCategory)) {
+    state.emojiCategory = state.recentEmojis.length ? 'recent' : 'smileys';
+  }
+
+  tabs.innerHTML = allTabs.map((c) =>
+    `<button type="button" class="emoji-cat-tab ${!state.emojiSearchQuery && state.emojiCategory === c.id ? 'active' : ''}" title="${escapeHtml(c.label)}" data-action="emoji-cat" data-arg="${c.id}">${c.icon}</button>`
   ).join('');
-  const cat = EMOJI_CATEGORIES.find((c) => c.id === state.emojiCategory) || EMOJI_CATEGORIES[0];
-  grid.innerHTML = cat.items.map((e) =>
-    `<button type="button" class="emoji-cell" data-action="insert-emoji" data-arg="${e}">${e}</button>`
+
+  let list;
+  if (state.emojiSearchQuery.trim()) {
+    list = searchEmojis(state.emojiSearchQuery, 120);
+  } else {
+    const cat = allTabs.find((c) => c.id === state.emojiCategory) || allTabs[0];
+    list = cat.items;
+  }
+
+  if (!list.length) {
+    grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:24px 8px; font-size:13px; color:var(--muted);">Eşleşen emoji bulunamadı.</div>';
+    return;
+  }
+
+  const applyTone = state.emojiCategory !== 'recent' && !state.emojiSearchQuery.trim()
+    ? (e) => applySkinTone(e, state.skinTone)
+    : (e) => (state.skinTone ? applySkinTone(e, state.skinTone) : e);
+
+  grid.innerHTML = list.map((raw) => {
+    const e = applyTone(raw);
+    return `<button type="button" class="emoji-cell" data-action="pick-emoji" data-arg="${escapeHtml(e)}">${e}</button>`;
+  }).join('');
+}
+
+function openQuickReactBar(messageId) {
+  const bar = document.getElementById('quick-react-bar');
+  if (!bar) return;
+  state.actionMessageId = messageId;
+  const quick = getQuickReactions();
+  bar.innerHTML = quick.map((e) =>
+    `<button type="button" class="qr-btn" data-action="react" data-arg="${escapeHtml(messageId)}|${escapeHtml(e)}">${e}</button>`
+  ).join('') + `<button type="button" class="qr-plus-btn" aria-label="Tüm emojilerden seç" title="Tüm emojiler (1.800+)" data-action="open-reaction-picker" data-arg="${escapeHtml(messageId)}">+</button>`;
+  bar.classList.remove('hidden');
+}
+
+async function toggleMessageReaction(msgId, emoji) {
+  if (!msgId || !emoji) return;
+  recordRecentEmoji(emoji);
+  document.getElementById('quick-react-bar')?.classList.add('hidden');
+  closeOverlay('message-action-overlay');
+  closeEmojiPicker();
+
+  if (state.demoMode) {
+    const map = (state.demoReactions[msgId] = state.demoReactions[msgId] || {});
+    if (map[emoji]) delete map[emoji];
+    else map[emoji] = 1;
+    const rows = [];
+    for (const [mid, obj] of Object.entries(state.demoReactions)) {
+      for (const [em, cnt] of Object.entries(obj)) {
+        if (cnt > 0) rows.push({ message_id: mid, emoji: em, count: cnt, reacted_by_me: true });
+      }
+    }
+    applyReactions(rows);
+    return;
+  }
+
+  try {
+    await apiFetch('/api/messages', { method: 'POST', body: { action: 'react', message_id: msgId, emoji } });
+    await loadMessages(false);
+  } catch (err) {
+    showAppToast(err.message || 'İfade eklenemedi.', true);
+  }
+}
+
+async function openReactionDetailsSheet(msgId, clickedEmoji) {
+  const body = document.getElementById('reaction-details-body');
+  const title = document.getElementById('reaction-details-title');
+  if (!body) return;
+  if (title) title.textContent = `İfadeler ${clickedEmoji || ''}`;
+  body.innerHTML = '<p class="hint">Yükleniyor...</p>';
+  document.getElementById('reaction-details-overlay')?.classList.remove('hidden');
+
+  let users = [];
+  if (state.demoMode) {
+    const map = state.demoReactions[msgId] || {};
+    users = Object.keys(map).map((em) => ({ emoji: em, display_name: state.user?.display_name || 'Sen', is_me: true }));
+  } else {
+    const res = await apiFetch(`/api/messages?resource=reaction_users&message_id=${encodeURIComponent(msgId)}`).catch(() => ({ users: [] }));
+    users = res.users || [];
+  }
+
+  if (!users.length) {
+    body.innerHTML = '<p class="hint">Henüz ifade yok.</p>';
+    return;
+  }
+  body.innerHTML = users.map((u) => `
+    <div class="reaction-user-row" data-action="${u.is_me ? 'react' : 'close-overlay'}" data-arg="${u.is_me ? `${escapeHtml(msgId)}|${escapeHtml(u.emoji)}` : 'reaction-details-overlay'}">
+      <div>
+        <div style="font-size:14px;font-weight:500;">${escapeHtml(u.display_name || 'Kullanıcı')}${u.is_me ? ' (Sen)' : ''}</div>
+        ${u.is_me ? '<div style="font-size:11.5px;color:var(--muted);">Kaldırmak için dokun</div>' : ''}
+      </div>
+      <span style="font-size:22px;">${escapeHtml(u.emoji)}</span>
+    </div>`).join('')
+    + `<button type="button" class="btn btn-secondary" style="margin-top:12px;" data-action="open-reaction-picker" data-arg="${escapeHtml(msgId)}">Başka bir ifade ekle (+)</button>`;
+}
+
+function autoResizeComposer() {
+  const inp = document.getElementById('msg-input');
+  if (!inp) return;
+  inp.style.height = 'auto';
+  inp.style.height = Math.min(120, Math.max(40, inp.scrollHeight)) + 'px';
+}
+
+function updateEmojiAutocomplete() {
+  const inp = document.getElementById('msg-input');
+  const bar = document.getElementById('emoji-autocomplete-bar');
+  if (!inp || !bar) return;
+  const cursor = inp.selectionStart ?? inp.value.length;
+  const before = inp.value.slice(0, cursor);
+  const found = matchEmojiShortcode(before);
+  if (!found) {
+    state.emojiAcState = null;
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+  state.emojiAcState = { ...found, activeIndex: 0 };
+  bar.innerHTML = found.matches.map((m, idx) =>
+    `<button type="button" class="emoji-ac-item ${idx === 0 ? 'active' : ''}" data-action="accept-emoji-ac" data-arg="${escapeHtml(m.emoji)}"><span>${m.emoji}</span><span class="mono" style="opacity:.75;">:${escapeHtml(m.hint)}</span></button>`
   ).join('');
+  bar.classList.remove('hidden');
+}
+
+function acceptEmojiAutocomplete(emoji) {
+  const inp = document.getElementById('msg-input');
+  const ac = state.emojiAcState;
+  if (!inp || !ac) return;
+  const cursor = inp.selectionStart ?? inp.value.length;
+  const start = Math.max(0, cursor - ac.replaceLength);
+  const chosen = applySkinTone(emoji, state.skinTone);
+  inp.value = inp.value.slice(0, start) + chosen + ' ' + inp.value.slice(cursor);
+  const nextPos = start + chosen.length + 1;
+  inp.setSelectionRange?.(nextPos, nextPos);
+  recordRecentEmoji(chosen);
+  state.emojiAcState = null;
+  document.getElementById('emoji-autocomplete-bar')?.classList.add('hidden');
+  autoResizeComposer();
+  inp.focus();
+}
+
+function wrapSelectionMarkdown(marker) {
+  const inp = document.getElementById('msg-input');
+  if (!inp) return;
+  const s = inp.selectionStart ?? inp.value.length;
+  const e = inp.selectionEnd ?? inp.value.length;
+  const selected = inp.value.slice(s, e) || 'metin';
+  inp.value = inp.value.slice(0, s) + marker + selected + marker + inp.value.slice(e);
+  inp.setSelectionRange?.(s + marker.length, s + marker.length + selected.length);
+  autoResizeComposer();
+}
+
+function scrollToMessageWithFlash(msgId) {
+  const target = document.querySelector(`[data-message-id="${msgId}"]`);
+  if (!target) return;
+  target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  target.classList.remove('msg-flash');
+  void target.offsetWidth;
+  target.classList.add('msg-flash');
+}
+
+function updateInChatSearch(query) {
+  const q = String(query || '').trim().toLowerCase();
+  document.querySelectorAll('.msg-row.search-active-hit').forEach((r) => r.classList.remove('search-active-hit'));
+  const cntEl = document.getElementById('msg-search-count');
+  if (!q) {
+    state.searchMatchIds = [];
+    state.searchMatchIndex = -1;
+    if (cntEl) cntEl.textContent = '';
+    return;
+  }
+  const matches = [];
+  document.querySelectorAll('#messages .msg-row[data-message-id]').forEach((row) => {
+    const txt = (row.querySelector('.bubble-text')?.textContent || '').toLowerCase();
+    if (txt.includes(q)) matches.push(row.dataset.messageId);
+  });
+  state.searchMatchIds = matches;
+  state.searchMatchIndex = matches.length ? matches.length - 1 : -1;
+  jumpInChatSearch(0);
+}
+
+function jumpInChatSearch(delta) {
+  const cntEl = document.getElementById('msg-search-count');
+  const total = state.searchMatchIds.length;
+  document.querySelectorAll('.msg-row.search-active-hit').forEach((r) => r.classList.remove('search-active-hit'));
+  if (!total) {
+    if (cntEl) cntEl.textContent = '0 / 0';
+    return;
+  }
+  state.searchMatchIndex = (state.searchMatchIndex + delta + total) % total;
+  const id = state.searchMatchIds[state.searchMatchIndex];
+  const row = document.querySelector(`[data-message-id="${id}"]`);
+  if (row) {
+    row.classList.add('search-active-hit');
+    scrollToMessageWithFlash(id);
+  }
+  if (cntEl) cntEl.textContent = `${state.searchMatchIndex + 1} / ${total}`;
+}
+
+function openMediaPreviewSheet(file) {
+  if (!file || !state.activeRoom) return;
+  if (file.size > E2EE_MAX_FILE_BYTES) {
+    showAppToast('Maksimum uçtan uca şifreli dosya sınırı 50 MB.', true);
+    return;
+  }
+  let type = 'file';
+  if (file.type.startsWith('image/')) type = 'image';
+  else if (file.type.startsWith('video/')) type = 'video';
+  else if (file.type.startsWith('audio/')) type = 'audio';
+
+  if (state.pendingMediaPreviewUrl) {
+    try { URL.revokeObjectURL(state.pendingMediaPreviewUrl); } catch { /* noop */ }
+  }
+  state.pendingMediaFile = file;
+  state.pendingMediaType = type;
+  state.pendingMediaPreviewUrl = URL.createObjectURL(file);
+
+  const metaEl = document.getElementById('media-preview-meta');
+  const stageEl = document.getElementById('media-preview-stage');
+  const capEl = document.getElementById('media-caption-input');
+  const sizeStr = file.size >= 1024 * 1024 ? `${(file.size / (1024 * 1024)).toFixed(2)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+  if (metaEl) metaEl.textContent = `${file.name || 'pano-goruntusu.png'} · ${sizeStr} · AES-256-GCM`;
+  if (capEl) capEl.value = '';
+  if (stageEl) {
+    if (type === 'image') {
+      stageEl.innerHTML = `<img src="${state.pendingMediaPreviewUrl}" alt="Önizleme">`;
+    } else if (type === 'video') {
+      stageEl.innerHTML = `<video src="${state.pendingMediaPreviewUrl}" controls></video>`;
+    } else {
+      stageEl.innerHTML = `<div style="text-align:center;"><div style="font-weight:600;font-size:14px;">${escapeHtml(file.name || 'Dosya')}</div><div style="font-size:12px;color:var(--muted);margin-top:4px;">${sizeStr}</div></div>`;
+    }
+  }
+  document.getElementById('media-preview-overlay')?.classList.remove('hidden');
+  setTimeout(() => capEl?.focus(), 60);
+}
+
+function clearPendingMediaPreview() {
+  if (state.pendingMediaPreviewUrl) {
+    try { URL.revokeObjectURL(state.pendingMediaPreviewUrl); } catch { /* noop */ }
+  }
+  state.pendingMediaFile = null;
+  state.pendingMediaType = null;
+  state.pendingMediaPreviewUrl = null;
+  closeOverlay('media-preview-overlay');
+}
+
+function stopVoiceRecordUi() {
+  if (state.voiceRecTimerInterval) {
+    clearInterval(state.voiceRecTimerInterval);
+    state.voiceRecTimerInterval = null;
+  }
+  document.getElementById('voice-record-bar')?.classList.add('hidden');
+  document.getElementById('composer-form')?.classList.remove('hidden');
+  document.getElementById('mic-btn')?.classList.remove('recording');
 }
 
 function updateMultiSelectBar() {
@@ -1847,7 +2178,11 @@ function applyReactions(reactions) {
   document.querySelectorAll('.reactions-row').forEach((el) => { el.innerHTML = ''; });
   Object.entries(byMsg).forEach(([msgId, list]) => {
     const el = document.getElementById('reactions-' + msgId);
-    if (el) el.innerHTML = list.map((r) => `<span class="reaction-pill ${r.reacted_by_me ? 'mine' : ''}" data-action="react" data-arg="${escapeHtml(msgId)}|${escapeHtml(r.emoji)}">${escapeHtml(r.emoji)} ${r.count}</span>`).join('');
+    if (el) {
+      el.innerHTML = list.map((r) =>
+        `<span class="reaction-pill ${r.reacted_by_me ? 'mine' : ''}" data-action="open-reaction-details" data-arg="${escapeHtml(msgId)}|${escapeHtml(r.emoji)}">${escapeHtml(r.emoji)} ${r.count}</span>`
+      ).join('');
+    }
   });
 }
 
@@ -2017,7 +2352,9 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {
   } else if (structured?.__qrsa_type === 'timed') {
     bodyHtml = `<div class="bubble-text">${formatMessageMarkdown(structured.text)}</div><div style="margin-top:4px;"><span class="ttl-tag">Süreli (${structured.ttlSec}s)</span></div>`;
   } else if (!encAttachmentDesc && dec.plaintext) {
-    bodyHtml = `<div class="bubble-text">${formatMessageMarkdown(dec.plaintext)}</div>`;
+    const emojiCount = countStandaloneEmojis(dec.plaintext);
+    const jumboCls = emojiCount === 1 ? ' jumbo-1' : (emojiCount > 1 ? ' jumbo-2' : '');
+    bodyHtml = `<div class="bubble-text${jumboCls}">${formatMessageMarkdown(dec.plaintext)}</div>`;
   }
 
   const starHtml = state.starredIds.has(m.id) ? '<span class="star-mark">★</span>' : '';
@@ -2026,11 +2363,26 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {
       <div class="rq-sender">${escapeHtml(m.reply_to_sender || '')}</div>
       <div class="rq-text">${escapeHtml((m.reply_to_content || '').slice(0, 80))}</div></div>` : '';
 
+  const hoverBar = `<div class="msg-hover-bar">
+    <button type="button" class="mh-btn" aria-label="İfade bırak" title="İfade bırak" data-action="open-quick-react" data-arg="${escapeHtml(m.id)}">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+    </button>
+    <button type="button" class="mh-btn" aria-label="Yanıtla" title="Yanıtla" data-action="quick-reply-msg" data-arg="${escapeHtml(m.id)}">
+      <svg class="icon" viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
+    </button>
+    <button type="button" class="mh-btn" aria-label="Mesaj seçenekleri" title="Seçenekler" data-action="open-msg-actions" data-arg="${escapeHtml(m.id)}">
+      <svg class="icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+  </div>`;
+
   row.innerHTML = `
     ${mine || state.activeRoom.is_direct ? '' : `<div class="msg-sender">${escapeHtml(m.sender)}</div>`}
-    <div class="bubble" data-action="open-msg-actions" data-arg="${escapeHtml(m.id)}">
-      ${replyBlock}${attachmentHtml(m, encAttachmentDesc)}${bodyHtml}
-      <div class="bubble-meta">${starHtml}${pendingHtml}${m.edited_at ? '<span class="edited-tag">düzenlendi</span>' : ''}<span>${time}</span>${mine ? `<span class="msg-tick" data-tick-for="${escapeHtml(m.id || '')}">${state.demoMode ? TICK_SVG.read : TICK_SVG.sent}</span>` : ''}</div>
+    <div class="msg-bubble-wrap">
+      <div class="bubble" data-action="open-msg-actions" data-arg="${escapeHtml(m.id)}">
+        ${replyBlock}${attachmentHtml(m, encAttachmentDesc)}${bodyHtml}
+        <div class="bubble-meta">${starHtml}${pendingHtml}${m.edited_at ? '<span class="edited-tag">düzenlendi</span>' : ''}<span>${time}</span>${mine ? `<span class="msg-tick" data-tick-for="${escapeHtml(m.id || '')}">${state.demoMode ? TICK_SVG.read : TICK_SVG.sent}</span>` : ''}</div>
+      </div>
+      ${hoverBar}
     </div>
     <div class="reactions-row" id="reactions-${escapeHtml(m.id)}"></div>`;
   hydrateAttachments(row, m, encAttachmentDesc);
@@ -2044,7 +2396,10 @@ async function sendMessage() {
   if (!rawContent || !state.activeRoom || !state.user) return;
   const btn = document.getElementById('send-btn');
   btn.disabled = true; input.value = '';
-  document.getElementById('emoji-picker-popover')?.classList.add('hidden');
+  autoResizeComposer();
+  closeEmojiPicker();
+  document.getElementById('emoji-autocomplete-bar')?.classList.add('hidden');
+  state.emojiAcState = null;
   if (state.draftsByRoom[state.activeRoom.room_id]) {
     delete state.draftsByRoom[state.activeRoom.room_id];
     vaultSet('drafts_by_room', state.draftsByRoom).catch(() => {});
@@ -2634,6 +2989,8 @@ function setupEventDelegation() {
   });
   let draftSaveTimer = null;
   document.getElementById('msg-input')?.addEventListener('input', () => {
+    autoResizeComposer();
+    updateEmojiAutocomplete();
     if (!state.activeRoom) return;
     const rawVal = document.getElementById('msg-input')?.value || '';
     if (!state.editingMessageId) {
@@ -2652,14 +3009,111 @@ function setupEventDelegation() {
       sendTypingStatus(false);
     }
   });
-  document.getElementById('attachment-input')?.addEventListener('change', async (ev) => {
+  document.getElementById('msg-input')?.addEventListener('keydown', (e) => {
+    // 1. :shortcode Emoji Autocomplete acceptance with Tab or Enter
+    if (state.emojiAcState && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey))) {
+      e.preventDefault();
+      const first = state.emojiAcState.matches[0];
+      if (first) acceptEmojiAutocomplete(first.emoji);
+      return;
+    }
+    // 2. Enter sends (Shift+Enter inserts newline!)
+    if (e.key === 'Enter' && !e.shiftKey && (!state.user || state.user.enter_to_send !== false)) {
+      e.preventDefault();
+      sendTypingStatus(false);
+      sendMessage();
+      return;
+    }
+    // 3. WhatsApp/Desktop Markdown keyboard shortcuts
+    if (e.ctrlKey || e.metaKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'b') { e.preventDefault(); wrapSelectionMarkdown('*'); return; }
+      if (k === 'i') { e.preventDefault(); wrapSelectionMarkdown('_'); return; }
+      if (k === 'e') { e.preventDefault(); wrapSelectionMarkdown('`'); return; }
+      if (k === 'x' && e.shiftKey) { e.preventDefault(); wrapSelectionMarkdown('~'); return; }
+    }
+    // 4. ArrowUp on empty composer -> edit last sent message instantly!
+    if (e.key === 'ArrowUp' && !e.target.value && !state.editingMessageId && state.activeRoom) {
+      const lastMine = [...state.activeMessagesCache].reverse().find((m) => m.mine && !m.deleted && m.plaintext);
+      if (lastMine) {
+        e.preventDefault();
+        state.editingMessageId = lastMine.id;
+        e.target.value = lastMine.plaintext;
+        autoResizeComposer();
+        document.getElementById('edit-indicator')?.classList.remove('hidden');
+      }
+    }
+  });
+  // Ctrl+V clipboard image / file paste -> instant encrypted media preview modal
+  document.getElementById('msg-input')?.addEventListener('paste', (ev) => {
+    const items = ev.clipboardData?.items;
+    if (!items || !state.activeRoom) return;
+    for (const item of items) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) {
+          ev.preventDefault();
+          const named = f.name ? f : new File([f], `pano-${Date.now()}.png`, { type: f.type || 'image/png' });
+          openMediaPreviewSheet(named);
+          return;
+        }
+      }
+    }
+  });
+  document.getElementById('emoji-search-input')?.addEventListener('input', (ev) => {
+    state.emojiSearchQuery = ev.target.value || '';
+    renderEmojiPicker();
+  });
+  document.getElementById('attachment-input')?.addEventListener('change', (ev) => {
     const file = ev.target.files[0]; ev.target.value = '';
     if (!file || !state.activeRoom) return;
-    let type = 'file';
-    if (file.type.startsWith('image/')) type = 'image';
-    else if (file.type.startsWith('video/')) type = 'video';
-    else if (file.type.startsWith('audio/')) type = 'audio';
-    await uploadAndSendAttachment(file, type);
+    openMediaPreviewSheet(file);
+  });
+  // Drag & Drop E2EE file upload onto active chat
+  const chatActiveEl = document.getElementById('chat-active');
+  let dragDepth = 0;
+  chatActiveEl?.addEventListener('dragenter', (ev) => {
+    if (!state.activeRoom) return;
+    ev.preventDefault();
+    dragDepth++;
+    document.getElementById('chat-drop-overlay')?.classList.remove('hidden');
+  });
+  chatActiveEl?.addEventListener('dragover', (ev) => { if (state.activeRoom) ev.preventDefault(); });
+  chatActiveEl?.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) document.getElementById('chat-drop-overlay')?.classList.add('hidden');
+  });
+  chatActiveEl?.addEventListener('drop', (ev) => {
+    ev.preventDefault();
+    dragDepth = 0;
+    document.getElementById('chat-drop-overlay')?.classList.add('hidden');
+    const file = ev.dataTransfer?.files?.[0];
+    if (file && state.activeRoom) openMediaPreviewSheet(file);
+  });
+  // Double-click any message bubble -> instant ❤️ reaction + burst animation
+  document.getElementById('messages')?.addEventListener('dblclick', (ev) => {
+    const bubble = ev.target.closest('.bubble[data-arg]');
+    if (!bubble || state.multiSelectMode || bubble.classList.contains('bubble-deleted')) return;
+    const msgId = bubble.dataset.arg;
+    const heart = document.createElement('span');
+    heart.className = 'double-tap-heart';
+    heart.textContent = '❤️';
+    bubble.parentElement?.appendChild(heart);
+    setTimeout(() => heart.remove(), 700);
+    toggleMessageReaction(msgId, '❤️');
+  });
+  // Global Escape shortcut closes popovers, overlays, reply/edit, or multi-select cleanly
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    document.getElementById('quick-react-bar')?.classList.add('hidden');
+    document.getElementById('emoji-autocomplete-bar')?.classList.add('hidden');
+    state.emojiAcState = null;
+    if (!document.getElementById('emoji-picker-popover')?.classList.contains('hidden')) { closeEmojiPicker(); return; }
+    const openOverlay = document.querySelector('.overlay:not(.hidden)');
+    if (openOverlay) { openOverlay.classList.add('hidden'); return; }
+    if (state.multiSelectMode) { exitMultiSelectMode(); return; }
+    if (state.editingMessageId) { cancelEdit(); return; }
+    if (state.replyingTo) { cancelReply(); return; }
   });
   document.getElementById('sidebar-search-input')?.addEventListener('input', async (ev) => {
     const val = ev.target.value || '';
@@ -2721,20 +3175,32 @@ function setupEventDelegation() {
   roomListEl?.addEventListener('touchmove', () => clearTimeout(longPressTimer), { passive: true });
   document.getElementById('messages')?.addEventListener('scroll', (ev) => {
     const box = ev.target;
-    if (box.scrollHeight - box.scrollTop - box.clientHeight < 60 && state.inRoomUnread > 0) {
+    const distFromBottom = box.scrollHeight - box.scrollTop - box.clientHeight;
+    const pill = document.getElementById('scroll-new-pill');
+    const lbl = document.getElementById('scroll-new-label');
+    if (distFromBottom < 60) {
       state.inRoomUnread = 0;
-      document.getElementById('scroll-new-pill')?.classList.add('hidden');
+      pill?.classList.add('hidden');
+    } else if (distFromBottom > 240) {
+      if (lbl) lbl.textContent = state.inRoomUnread > 0 ? `${state.inRoomUnread} yeni mesaj` : 'En alta in';
+      pill?.classList.remove('hidden');
     }
   });
-  document.getElementById('msg-search-input')?.addEventListener('input', () => {
-    const q = document.getElementById('msg-search-input').value.trim().toLowerCase();
-    document.querySelectorAll('.msg-row').forEach((row) => {
-      const text = row.querySelector('.bubble-text')?.textContent || '';
-      row.style.display = (!q || text.toLowerCase().includes(q)) ? '' : 'none';
-    });
+  document.getElementById('msg-search-input')?.addEventListener('input', (ev) => {
+    updateInChatSearch(ev.target.value || '');
+  });
+  document.getElementById('msg-search-input')?.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      jumpInChatSearch(ev.shiftKey ? -1 : 1);
+    }
   });
 
   document.addEventListener('click', async (ev) => {
+    // Dismiss quick-react bar when clicking outside it
+    if (!ev.target.closest('#quick-react-bar') && !ev.target.closest('[data-action="open-quick-react"]')) {
+      document.getElementById('quick-react-bar')?.classList.add('hidden');
+    }
     // Backdrop click to close overlays
     if (ev.target.dataset?.backdrop) { closeOverlay(ev.target.dataset.backdrop); return; }
 
@@ -3109,10 +3575,30 @@ function setupEventDelegation() {
       case 'toggle-search': {
         state.searchOpen = !state.searchOpen;
         document.getElementById('msg-search-bar').classList.toggle('hidden', !state.searchOpen);
-        if (state.searchOpen) document.getElementById('msg-search-input').focus();
-        else document.querySelectorAll('.msg-row').forEach((r) => { r.style.display = ''; });
+        if (state.searchOpen) {
+          document.getElementById('msg-search-input').focus();
+        } else {
+          document.getElementById('msg-search-input').value = '';
+          updateInChatSearch('');
+        }
         return;
       }
+      case 'msg-search-prev': return jumpInChatSearch(-1);
+      case 'msg-search-next': return jumpInChatSearch(1);
+      case 'confirm-send-media': {
+        const file = state.pendingMediaFile;
+        const type = state.pendingMediaType || 'file';
+        const caption = document.getElementById('media-caption-input')?.value.trim() || '';
+        clearPendingMediaPreview();
+        if (!file) return;
+        await uploadAndSendAttachment(file, type);
+        if (caption) {
+          document.getElementById('msg-input').value = caption;
+          await sendMessage();
+        }
+        return;
+      }
+      case 'cancel-send-media': return clearPendingMediaPreview();
       case 'pick-attachment':
         closeOverlay('attach-menu-overlay');
         document.getElementById('attachment-input').click();
@@ -3198,16 +3684,32 @@ function setupEventDelegation() {
       case 'toggle-emoji-picker': {
         const pop = document.getElementById('emoji-picker-popover');
         if (!pop) return;
-        const willOpen = pop.classList.contains('hidden');
-        if (willOpen) renderEmojiPicker();
-        pop.classList.toggle('hidden', !willOpen);
+        if (pop.classList.contains('hidden') || state.emojiPickerMode !== 'composer') {
+          openEmojiPicker({ mode: 'composer' });
+        } else {
+          closeEmojiPicker();
+        }
         return;
       }
-      case 'emoji-cat':
-        state.emojiCategory = arg || 'faces';
+      case 'close-emoji-picker': return closeEmojiPicker();
+      case 'set-skin-tone':
+        state.skinTone = arg;
+        vaultSet('emoji_skin_tone_v10', state.skinTone).catch(() => {});
         renderEmojiPicker();
         return;
+      case 'emoji-cat':
+        state.emojiCategory = arg || 'smileys';
+        state.emojiSearchQuery = '';
+        const esInp = document.getElementById('emoji-search-input');
+        if (esInp) esInp.value = '';
+        renderEmojiPicker();
+        return;
+      case 'pick-emoji':
       case 'insert-emoji': {
+        if (state.emojiPickerMode === 'reaction' && state.emojiPickerTargetMsgId) {
+          return toggleMessageReaction(state.emojiPickerTargetMsgId, arg);
+        }
+        recordRecentEmoji(arg);
         const inp = document.getElementById('msg-input');
         if (!inp) return;
         const start = inp.selectionStart ?? inp.value.length;
@@ -3215,9 +3717,28 @@ function setupEventDelegation() {
         inp.value = inp.value.slice(0, start) + arg + inp.value.slice(end);
         const pos = start + arg.length;
         inp.setSelectionRange?.(pos, pos);
+        autoResizeComposer();
         inp.focus();
         return;
       }
+      case 'accept-emoji-ac': return acceptEmojiAutocomplete(arg);
+      case 'open-quick-react':
+        ev.stopPropagation();
+        return openQuickReactBar(arg);
+      case 'open-reaction-picker':
+        ev.stopPropagation();
+        closeOverlay('message-action-overlay');
+        closeOverlay('reaction-details-overlay');
+        return openEmojiPicker({ mode: 'reaction', messageId: arg });
+      case 'open-reaction-details': {
+        ev.stopPropagation();
+        const [msgId, emoji] = arg.split('|');
+        return openReactionDetailsSheet(msgId, emoji);
+      }
+      case 'quick-reply-msg':
+        ev.stopPropagation();
+        state.actionMessageId = arg;
+        return handleReplyAction();
       case 'open-poll': document.getElementById('poll-overlay').classList.remove('hidden'); return;
       case 'create-poll': {
         const q = document.getElementById('poll-question').value.trim();
@@ -3258,7 +3779,10 @@ function setupEventDelegation() {
         }
         state.actionMessageId = arg;
         const mine = row.classList.contains('me');
-        document.getElementById('ma-reactions').innerHTML = REACTION_EMOJIS.map((e) => `<button type="button" class="ma-emoji" data-action="react" data-arg="${escapeHtml(arg)}|${e}">${e}</button>`).join('');
+        const quickEmojis = getQuickReactions();
+        document.getElementById('ma-reactions').innerHTML = quickEmojis.map((e) =>
+          `<button type="button" class="ma-emoji" data-action="react" data-arg="${escapeHtml(arg)}|${escapeHtml(e)}">${e}</button>`
+        ).join('') + `<button type="button" class="qr-plus-btn" aria-label="Tüm emojilerden seç" title="Tüm emojiler (1.800+)" data-action="open-reaction-picker" data-arg="${escapeHtml(arg)}">+</button>`;
         document.getElementById('ma-edit-btn').classList.toggle('hidden', !mine);
         // Delete is ALWAYS visible: own messages offer "Herkes için sil" + "Benden sil"; incoming messages offer "Benden sil"
         document.getElementById('ma-delete-btn').classList.remove('hidden');
@@ -3267,12 +3791,8 @@ function setupEventDelegation() {
       }
       case 'react': {
         const [msgId, emoji] = arg.split('|');
-        closeOverlay('message-action-overlay');
-        if (!state.demoMode) {
-          await apiFetch('/api/messages', { method: 'POST', body: { action: 'react', message_id: msgId, emoji } });
-          await loadMessages(false);
-        }
-        return;
+        closeOverlay('reaction-details-overlay');
+        return toggleMessageReaction(msgId, emoji);
       }
       case 'msg-reply': return handleReplyAction();
       case 'cancel-reply': return cancelReply();
@@ -3355,7 +3875,7 @@ function setupEventDelegation() {
       }
       case 'jump-pinned': {
         const pin = state.activeRoom && state.pinnedByRoom[state.activeRoom.room_id];
-        if (pin) document.querySelector(`[data-message-id="${pin.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (pin) scrollToMessageWithFlash(pin.id);
         return;
       }
       case 'unpin-msg':
@@ -3497,10 +4017,7 @@ function setupEventDelegation() {
         document.getElementById('lightbox-overlay').classList.remove('hidden'); return;
       }
       case 'download-file': ev.preventDefault(); if (el.dataset.href) window.open(el.dataset.href, '_blank'); return;
-      case 'scroll-msg': {
-        const target = document.querySelector(`[data-message-id="${arg}"]`);
-        target?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return;
-      }
+      case 'scroll-msg': return scrollToMessageWithFlash(arg);
       case 'run-bb84':
         await refreshQuantumEntropyPool();
         state.qrsa.bb84Session = await simulateBB84Session({ numQubits: 128, evePresent: arg === 'eve', entropyBytes: state.qrsa.quantumEntropy });
@@ -3551,9 +4068,22 @@ function setupEventDelegation() {
         if (name) { await apiFetch('/api/rooms', { method: 'POST', body: { action: 'list_create', name } }); openSettingsDetail('lists'); }
         return;
       }
+      case 'cancel-voice': {
+        if (state.mediaRecorder?.state === 'recording') {
+          state.voiceRecCancelled = true;
+          state.mediaRecorder.stop();
+        }
+        stopVoiceRecordUi();
+        showAppToast('Sesli kayıt iptal edildi.');
+        return;
+      }
       case 'toggle-voice': {
-        if (state.demoMode) { alert('Sesli mesaj canlı oturumda aktiftir.'); return; }
-        if (state.mediaRecorder?.state === 'recording') { state.mediaRecorder.stop(); return; }
+        if (state.demoMode) { showAppToast('Sesli mesaj canlı oturumda aktiftir.'); return; }
+        if (state.mediaRecorder?.state === 'recording') {
+          state.voiceRecCancelled = false;
+          state.mediaRecorder.stop();
+          return;
+        }
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           const chunks = [];
@@ -3575,19 +4105,33 @@ function setupEventDelegation() {
               speechRec.start();
             } catch { speechRec = null; }
           }
+          state.voiceRecCancelled = false;
+          state.voiceRecStartedAt = Date.now();
+          document.getElementById('composer-form')?.classList.add('hidden');
+          document.getElementById('voice-record-bar')?.classList.remove('hidden');
+          const timerEl = document.getElementById('voice-rec-timer');
+          if (timerEl) timerEl.textContent = '00:00';
+          state.voiceRecTimerInterval = setInterval(() => {
+            const sec = Math.floor((Date.now() - state.voiceRecStartedAt) / 1000);
+            if (timerEl) timerEl.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+          }, 500);
           rec.addEventListener('dataavailable', (e) => chunks.push(e.data));
           rec.addEventListener('stop', async () => {
             if (speechRec) { try { speechRec.stop(); } catch { /* noop */ } }
             stream.getTracks().forEach((tr) => tr.stop());
-            document.getElementById('mic-btn').classList.remove('recording');
+            stopVoiceRecordUi();
+            if (state.voiceRecCancelled) return;
             await uploadAndSendAttachment(
               new File([new Blob(chunks, { type: 'audio/webm' })], `ses-${Date.now()}.webm`, { type: 'audio/webm' }),
               'audio',
               capturedTranscript.trim() || null,
             );
           });
-          rec.start(); state.mediaRecorder = rec; document.getElementById('mic-btn').classList.add('recording');
-        } catch { alert('Mikrofon erişimi alınamadı.'); }
+          rec.start(); state.mediaRecorder = rec; document.getElementById('mic-btn')?.classList.add('recording');
+        } catch {
+          stopVoiceRecordUi();
+          showAppToast('Mikrofon erişimi alınamadı.', true);
+        }
         return;
       }
       default: break;

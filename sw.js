@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quantro-messenger-v9.0.0';
+const CACHE_NAME = 'quantro-messenger-v10.0.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -10,6 +10,7 @@ const SHELL_ASSETS = [
   '/js/wp-extras.js',
   '/js/wp-settings.js',
   '/js/chat-features.js',
+  '/js/emoji-data.js',
   '/js/app.js',
   '/assets/icon.svg',
   '/manifest.webmanifest',

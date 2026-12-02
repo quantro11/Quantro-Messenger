@@ -25,8 +25,14 @@ export default async function handler(req, res) {
   const token = session.sbAccess;
 
   try {
-    // GET /api/messages?room_id=<uuid> -> strictly parameterized room fetch (respects cleared_at + hidden_messages) + ticks + reactions + stars + pin
+    // GET /api/messages?resource=reaction_users&message_id=<uuid> OR ?room_id=<uuid>
     if (req.method === 'GET') {
+      if (req.query?.resource === 'reaction_users') {
+        const messageId = validateUuid(req.query?.message_id);
+        if (!messageId) return res.status(400).json({ ok: false, error: 'Geçersiz message_id' });
+        const users = await callSupabaseRpc('get_message_reaction_users', { p_message_id: messageId }, token).catch(() => []);
+        return res.status(200).json({ ok: true, users: users || [] });
+      }
       const roomId = validateUuid(req.query?.room_id);
       if (!roomId) return res.status(400).json({ ok: false, error: 'Geçersiz room_id' });
 

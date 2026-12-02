@@ -272,19 +272,37 @@
         </button>
       </div>
 
-      <div id="msg-search-bar" class="hidden" style="display:flex; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line); background:var(--panel);">
-        <input type="text" id="msg-search-input" placeholder="Bu sohbette ara..." style="flex:1; padding:9px 12px;">
+      <div id="msg-search-bar" class="msg-search-bar hidden">
+        <input type="text" id="msg-search-input" placeholder="Bu sohbette ara..." style="flex:1; padding:8px 12px;">
+        <span id="msg-search-count" class="msg-search-count mono"></span>
+        <button type="button" class="icon-btn ghost" aria-label="Önceki sonuç" data-action="msg-search-prev">
+          <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="m18 15-6-6-6 6"/></svg>
+        </button>
+        <button type="button" class="icon-btn ghost" aria-label="Sonraki sonuç" data-action="msg-search-next">
+          <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
         <button type="button" class="icon-btn ghost" aria-label="Aramayı kapat" data-action="toggle-search">
           <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
 
+      <div id="chat-drop-overlay" class="chat-drop-overlay hidden" aria-hidden="true">
+        <div class="chat-drop-box">
+          <svg class="icon" viewBox="0 0 24 24" style="width:36px;height:36px;color:var(--cyan);"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <div>Uçtan uca şifreli göndermek için bırak</div>
+          <span>Fotoğraf, video veya belge (50 MB'a kadar)</span>
+        </div>
+      </div>
+
       <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Sohbet mesajları"></div>
+      <div id="quick-react-bar" class="quick-react-bar hidden" role="toolbar" aria-label="Hızlı ifade bırak"></div>
       <button type="button" id="scroll-new-pill" class="scroll-new-pill hidden" data-action="scroll-to-bottom">
         <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>
         <span id="scroll-new-label">Yeni mesaj</span>
       </button>
       <div id="typing-indicator" class="typing-indicator hidden" aria-live="polite"></div>
+
+      <div id="emoji-autocomplete-bar" class="emoji-ac-bar hidden" role="listbox" aria-label="Emoji önerileri"></div>
 
       <div id="reply-preview-bar" class="composer-context-bar hidden">
         <div style="flex:1; min-width:0;">
@@ -296,20 +314,43 @@
         </button>
       </div>
       <div id="edit-indicator" class="composer-context-bar hidden">
-        <div style="flex:1; font-size:12.5px; color:var(--muted);">Mesaj düzenleniyor</div>
+        <div style="flex:1; font-size:12.5px; color:var(--muted);">Mesaj düzenleniyor (ESC ile iptal)</div>
         <button type="button" class="icon-btn ghost" style="width:28px;height:28px;" aria-label="Düzenlemeyi iptal et" data-action="cancel-edit">
           <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
 
-      <div id="emoji-picker-popover" class="emoji-popover hidden" role="dialog" aria-label="Emoji seçici">
+      <div id="emoji-picker-popover" class="emoji-popover hidden" role="dialog" aria-label="Emoji ve ifade seçici">
+        <div id="emoji-picker-mode-bar" class="emoji-mode-bar hidden">
+          <span id="emoji-picker-mode-title">Mesaja ifade bırak</span>
+          <button type="button" class="icon-btn ghost" style="width:26px;height:26px;" aria-label="Seçiciyi kapat" data-action="close-emoji-picker">
+            <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="emoji-search-row">
+          <input type="search" id="emoji-search-input" placeholder="Emoji ara... (kalp, ateş, türkiye)">
+          <div class="emoji-skin-row" id="emoji-skin-row" role="group" aria-label="Ten rengi"></div>
+        </div>
         <div class="emoji-cat-tabs" id="emoji-cat-tabs"></div>
         <div class="emoji-grid" id="emoji-grid"></div>
       </div>
 
+      <div id="voice-record-bar" class="voice-record-bar hidden" role="status" aria-live="polite">
+        <button type="button" class="icon-btn ghost" style="color:var(--danger);" aria-label="Kaydı iptal et" title="İptal" data-action="cancel-voice">
+          <svg class="icon" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+        </button>
+        <span class="voice-rec-dot" aria-hidden="true"></span>
+        <span id="voice-rec-timer" class="mono voice-rec-timer">00:00</span>
+        <div class="voice-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+        <span class="voice-rec-hint">Kaydediliyor...</span>
+        <button type="button" class="send-btn" aria-label="Sesli mesajı gönder" data-action="toggle-voice">
+          <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;stroke:#0b141a;"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+        </button>
+      </div>
+
       <form class="composer" id="composer-form">
         <input type="file" id="attachment-input" class="visually-hidden" accept="image/*,video/*,.pdf,.doc,.docx,.zip,.txt">
-        <button type="button" class="icon-btn ghost" aria-label="Emoji seçici" title="Emoji" data-action="toggle-emoji-picker">
+        <button type="button" class="icon-btn ghost" aria-label="Emoji seçici" title="Emoji (1.800+)" data-action="toggle-emoji-picker">
           <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
         </button>
         <button type="button" class="icon-btn ghost" aria-label="Ekle (Dosya, Anket, Konum, Kişi)" title="Ekle" data-action="open-attach-menu">
@@ -319,7 +360,7 @@
           <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="18 5"/><path d="M12 8v8M10 10l2-2"/></svg>
         </button>
         <label for="msg-input" class="visually-hidden" data-i18n="composerPlaceholder">Mesaj yaz</label>
-        <input type="text" id="msg-input" placeholder="Mesaj yazın..." maxlength="1000" data-i18n-placeholder="composerPlaceholder">
+        <textarea id="msg-input" class="composer-textarea" rows="1" placeholder="Mesaj yazın... (:kalp, Shift+Enter yeni satır)" maxlength="2000" data-i18n-placeholder="composerPlaceholder"></textarea>
         <button type="button" class="icon-btn ghost" id="mic-btn" aria-label="Sesli mesaj kaydet" title="Sesli mesaj" data-action="toggle-voice">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg>
         </button>
@@ -680,6 +721,30 @@
       </button>
     </div>
     <button type="button" class="link-btn" data-action="close-overlay" data-arg="msg-delete-overlay">Vazgeç</button>
+  </div>
+</div>
+
+<!-- ======================= MEDIA PREVIEW + CAPTION SHEET (PASTE / DROP / PICK) ======================= -->
+<div id="media-preview-overlay" class="overlay hidden" data-backdrop="media-preview-overlay">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title">Şifreli Medya Gönder</div>
+    <div class="sheet-sub" id="media-preview-meta"></div>
+    <div id="media-preview-stage" class="media-preview-stage"></div>
+    <label class="field-label" for="media-caption-input">Açıklama / Başlık (isteğe bağlı)</label>
+    <input type="text" id="media-caption-input" placeholder="Bir açıklama ekle..." maxlength="400">
+    <button type="button" class="btn btn-primary" data-action="confirm-send-media">Şifrele ve Gönder</button>
+    <button type="button" class="link-btn" data-action="cancel-send-media">Vazgeç</button>
+  </div>
+</div>
+
+<!-- ======================= REACTION DETAILS SHEET ======================= -->
+<div id="reaction-details-overlay" class="overlay hidden" data-backdrop="reaction-details-overlay">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title" id="reaction-details-title">İfadeler</div>
+    <div id="reaction-details-body" style="max-height:280px; overflow-y:auto;"></div>
+    <button type="button" class="link-btn" data-action="close-overlay" data-arg="reaction-details-overlay">Kapat</button>
   </div>
 </div>
 

@@ -76,7 +76,7 @@ async function runIdempotentV7Migration() {
   }
 
   const Client = pg.Client || pg.default?.Client;
-  const migrationFiles = ['v7_whatsapp_parity.sql', 'v8_realtime_scale.sql', 'v9_chat_features.sql'];
+  const migrationFiles = ['v7_whatsapp_parity.sql', 'v8_realtime_scale.sql', 'v9_chat_features.sql', 'v10_all_emojis_ergonomics.sql'];
   const migrations = migrationFiles
     .map((name) => ({ name, path: path.join(ROOT, 'sql', name) }))
     .filter((m) => fs.existsSync(m.path))

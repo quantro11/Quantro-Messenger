@@ -135,7 +135,7 @@ test('v9 BFF APIs enforce auth on delete_room / clear_room / delete_for_me / sta
   const hRes = createMockRes();
   healthHandler({ method: 'GET' }, hRes);
   assert.equal(hRes.statusCode, 200);
-  assert.equal(hRes.body.version, '9.0.0');
+  assert.match(hRes.body.version, /^(9|10)\.\d+\.\d+$/);
   assert.equal(hRes.body.capabilities.full_chat_controls, true);
 
   for (const act of ['clear_room', 'delete_room', 'pin_message', 'unpin_message']) {

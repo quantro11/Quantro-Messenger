@@ -17,7 +17,7 @@ export default function handler(req, res) {
   return res.status(200).json({
     ok: true,
     service: 'quantro-messenger',
-    version: '9.0.0',
+    version: '10.0.0',
     architecture: 'Zero-Trust BFF (Zero DB credentials or SDK in frontend)',
     database_configured: db.configured,
     env_diagnostics: {
@@ -33,6 +33,7 @@ export default function handler(req, res) {
       webrtc_live_signaling: true,
       live_typing_indicator: true,
       full_chat_controls: true,
+      all_unicode_emoji_reactions: true,
       chunked_e2ee_max_mb: 50,
       turn_configured: ice.hasTurn,
       sms_provider_configured: sms.configured,

@@ -1,13 +1,13 @@
 {
   "name": "quantro-messenger",
-  "version": "9.0.0",
+  "version": "10.0.0",
   "private": true,
-  "description": "Quantro Messenger v9.0 — Tam WhatsApp Sohbet Yönetimi (Silme, Temizleme, PIN/Gizli Kodlu Sohbet Kilidi, Arşivleme, Süreli Sessize Alma, Favoriler, Okunmadı, Çoklu Mesaj Seçimi, Benden/Herkes İçin Sil, Emoji, Konum & Kişi Kartı) + Canlı SSE, WebRTC Arama, 50 MB Parçalı E2EE ve Zero-Trust Quantum RSA-4096.",
+  "description": "Quantro Messenger v10.0 — 1.800+ Tüm Unicode Emojiler + Sınırsız İfade Bırakma + WhatsApp Ultra-Ergonomisi + Tam Sohbet Yönetimi + Canlı SSE, WebRTC Arama, 50 MB Parçalı E2EE ve Zero-Trust Quantum RSA-4096.",
   "type": "module",
   "scripts": {
     "dev": "npx serve -l 3000 .",
     "build": "node scripts/migrate.mjs",
-    "test": "node --test test/quantum-rsa.test.js test/api.test.js test/app-integrity.test.js test/v5-features.test.js test/security.test.js test/v7-whatsapp.test.js test/v8-realtime.test.js test/v9-chat-features.test.js",
+    "test": "node --test test/quantum-rsa.test.js test/api.test.js test/app-integrity.test.js test/v5-features.test.js test/security.test.js test/v7-whatsapp.test.js test/v8-realtime.test.js test/v9-chat-features.test.js test/v10-emojis-ergonomics.test.js",
     "test:crypto": "node --test test/quantum-rsa.test.js",
     "test:api": "node --test test/api.test.js",
     "test:integrity": "node --test test/app-integrity.test.js",

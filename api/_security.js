@@ -9,8 +9,11 @@ const ALLOWED_ORIGINS = new Set([
   'http://127.0.0.1:3000',
 ]);
 
-const ALLOWED_EMOJIS = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FORBIDDEN_EMOJI_CHARS_RE = /[a-zA-Z<>"'`;\\\s\x00-\x1f\x7f]/;
+const VALID_EMOJI_PART_RE = /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|[#*0-9]\uFE0F?\u20E3|[\u200D\uFE0E\uFE0F\u20E3\u{E0020}-\u{E007F}])+$/u;
+const HAS_EMOJI_CORE_RE = /(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3)/u;
+const GRAPHEME_SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('en', { granularity: 'grapheme' }) : null;
 
 // Sliding-window in-memory IP rate limiter
 const rateBuckets = new Map();
@@ -95,7 +98,18 @@ export function validateUuid(raw) {
 
 export function validateEmoji(raw) {
   const clean = String(raw || '').trim();
-  return ALLOWED_EMOJIS.has(clean) ? clean : null;
+  if (!clean || clean.length > 32) return null;
+  if (FORBIDDEN_EMOJI_CHARS_RE.test(clean)) return null;
+  if (!HAS_EMOJI_CORE_RE.test(clean) || !VALID_EMOJI_PART_RE.test(clean)) return null;
+  if (GRAPHEME_SEG) {
+    let count = 0;
+    for (const _ of GRAPHEME_SEG.segment(clean)) {
+      count++;
+      if (count > 1) return null;
+    }
+    if (count !== 1) return null;
+  }
+  return clean;
 }
 
 export function validateSafeText(raw, maxLen = 65536) {
