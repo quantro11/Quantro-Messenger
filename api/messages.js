@@ -36,19 +36,50 @@ export default async function handler(req, res) {
       const roomId = validateUuid(req.query?.room_id);
       if (!roomId) return res.status(400).json({ ok: false, error: 'Geçersiz room_id' });
 
+      const rawBefore = String(req.query?.before || '').trim();
+      const beforeCursor = /^\d{4}-\d{2}-\d{2}T/.test(rawBefore) ? rawBefore : null;
+      const reqLimit = Math.max(1, Math.min(200, Number(req.query?.limit) || 60));
+
       let messages;
+      let hasMore = false;
       try {
-        messages = await callSupabaseRpc('get_room_messages_for_me', { p_room_id: roomId, p_limit: 200 }, token);
-      } catch {
-        messages = await querySupabaseTable('chat_messages', {
-          method: 'GET',
-          query: {
-            select: '*',
-            room_id: `eq.${roomId}`,
-            order: 'created_at.asc',
-            limit: '200',
-          },
+        const fetched = await callSupabaseRpc('get_room_messages_page', {
+          p_room_id: roomId,
+          p_before: beforeCursor,
+          p_limit: reqLimit + 1,
         }, token);
+        if (Array.isArray(fetched) && fetched.length > reqLimit) {
+          hasMore = true;
+          messages = fetched.slice(fetched.length - reqLimit);
+        } else {
+          messages = fetched || [];
+        }
+      } catch {
+        try {
+          messages = await callSupabaseRpc('get_room_messages_for_me', { p_room_id: roomId, p_limit: reqLimit }, token);
+        } catch {
+          messages = await querySupabaseTable('chat_messages', {
+            method: 'GET',
+            query: {
+              select: '*',
+              room_id: `eq.${roomId}`,
+              order: 'created_at.asc',
+              limit: String(reqLimit),
+            },
+          }, token);
+        }
+      }
+
+      const nextCursor = hasMore && messages?.length ? messages[0].created_at : null;
+
+      // For older page fetches (beforeCursor set), skip redundant mark_read / ticks overhead
+      if (beforeCursor) {
+        return res.status(200).json({
+          ok: true,
+          messages: messages || [],
+          has_more: hasMore,
+          next_cursor: nextCursor,
+        });
       }
 
       // Mark delivered & read + fetch ticks, reactions, stars, and pinned message in parallel
@@ -64,6 +95,8 @@ export default async function handler(req, res) {
       return res.status(200).json({
         ok: true,
         messages: messages || [],
+        has_more: hasMore,
+        next_cursor: nextCursor,
         ticks: ticks || [],
         reactions: reactions || [],
         starred_ids: (starredRows || []).map((r) => r.message_id),
@@ -84,9 +117,11 @@ export default async function handler(req, res) {
       const content = validateSafeText(body.content, 65536);
       if (!roomId || !content) return res.status(400).json({ ok: false, error: 'Geçersiz oda veya mesaj içeriği' });
 
+      // Defense-in-depth E2EE privacy: never store plaintext reply quotes for encrypted QRSA1 messages!
+      const isEncryptedWire = content.startsWith('QRSA1:');
       const replyToId = body.reply_to_id ? validateUuid(body.reply_to_id) : null;
-      const replyToSender = body.reply_to_sender ? String(body.reply_to_sender).slice(0, 64) : null;
-      const replyToContent = body.reply_to_content ? String(body.reply_to_content).slice(0, 200) : null;
+      const replyToSender = !isEncryptedWire && body.reply_to_sender ? String(body.reply_to_sender).slice(0, 64) : null;
+      const replyToContent = !isEncryptedWire && body.reply_to_content ? String(body.reply_to_content).slice(0, 200) : null;
 
       // Prefer 100% parameterized PostgreSQL RPC (auth.uid() bound in DB); fallback to server-bound insert
       let saved = null;

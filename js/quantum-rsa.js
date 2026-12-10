@@ -202,26 +202,90 @@ async function hmacSha512(keyBytes, dataBytes) {
   return new Uint8Array(mac);
 }
 
+export async function generateEphemeralDhKeyPair() {
+  const crypto = getCrypto();
+  const keyPair = await crypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' },
+    false, // private key is non-extractable
+    ['deriveBits']
+  );
+  const publicJwk = await crypto.subtle.exportKey('jwk', keyPair.publicKey);
+  return { keyPair, publicJwk };
+}
+
+export async function deriveDhSharedSecret(privateKey, remotePublicJwk) {
+  const crypto = getCrypto();
+  const remotePub = await crypto.subtle.importKey(
+    'jwk',
+    remotePublicJwk,
+    { name: 'ECDH', namedCurve: 'P-256' },
+    false,
+    []
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'ECDH', public: remotePub },
+    privateKey,
+    256
+  );
+  return new Uint8Array(bits);
+}
+
 /**
- * Signal-inspired Quantum Symmetric Ratchet for Per-Message Forward Secrecy (PFS).
- * Each `nextMessageKey()` derives a unique 32-byte message key via HMAC-SHA-512,
- * advances the chain key, and zeroes out the previous chain key in memory.
+ * Double Ratchet Session (Symmetric HMAC-SHA-512 Chain + Ephemeral ECDH P-256 DH Ratchet):
+ * - Forward Secrecy (PFS): zeroes out previous chain key on every message step.
+ * - Post-Compromise Security (PCS): ratchetDh(remotePublicJwk) mixes a fresh ephemeral
+ *   ECDH shared secret into the root/chain key via HKDF-SHA-512 and rotates local DH keys.
  */
 export class QuantumRatchetSession {
-  constructor(initialChainKeyBytes, roomId = 'default') {
+  constructor(initialChainKeyBytes, roomId = 'default', dh = null) {
     if (!(initialChainKeyBytes instanceof Uint8Array) || initialChainKeyBytes.length < 32) {
       throw new Error('initialChainKeyBytes must be a Uint8Array of at least 32 bytes');
     }
     this.roomId = String(roomId);
     this._chainKey = new Uint8Array(initialChainKeyBytes.slice(0, 32));
     this.step = 0;
+    this.dhStep = 0;
+    this._dhKeyPair = dh?.keyPair || null;
+    this.dhPublicJwk = dh?.publicJwk || null;
   }
 
   static async create({ roomId, quantumEntropy = null, bb84Salt = null } = {}) {
     const seed = mixEntropy(randomBytes(32), quantumEntropy);
     const salt = bb84Salt || randomBytes(32);
-    const root = await hkdfDeriveBytes(seed, salt, `QRSA1-RATCHET-ROOT|${roomId || 'default'}`, 32);
-    return new QuantumRatchetSession(root, roomId);
+    const [root, dh] = await Promise.all([
+      hkdfDeriveBytes(seed, salt, `QRSA1-RATCHET-ROOT|${roomId || 'default'}`, 32),
+      generateEphemeralDhKeyPair(),
+    ]);
+    return new QuantumRatchetSession(root, roomId, dh);
+  }
+
+  async ratchetDh(remotePublicJwk) {
+    if (!remotePublicJwk || remotePublicJwk.kty !== 'EC') {
+      throw new Error('Invalid remote ECDH public JWK');
+    }
+    if (!this._dhKeyPair) {
+      const dh = await generateEphemeralDhKeyPair();
+      this._dhKeyPair = dh.keyPair;
+      this.dhPublicJwk = dh.publicJwk;
+    }
+    const dhSecret = await deriveDhSharedSecret(this._dhKeyPair.privateKey, remotePublicJwk);
+    const newChainKey = await hkdfDeriveBytes(
+      dhSecret,
+      this._chainKey,
+      `QRSA1-DH-RATCHET|${this.roomId}|${this.dhStep}`,
+      32
+    );
+    // Zero out old chain key and DH secret (Forward Secrecy + Post-Compromise Security)
+    this._chainKey.fill(0);
+    dhSecret.fill(0);
+    this._chainKey = newChainKey;
+    this.dhStep += 1;
+
+    // Rotate our local ephemeral ECDH key pair for the next turn
+    const nextDh = await generateEphemeralDhKeyPair();
+    this._dhKeyPair = nextDh.keyPair;
+    this.dhPublicJwk = nextDh.publicJwk;
+    return { dhStep: this.dhStep, dhPublicJwk: this.dhPublicJwk };
   }
 
   async nextMessageKey(extraQuantumEntropy = null) {
@@ -281,9 +345,10 @@ export async function computeSafetyNumber(fpA, fpB = null) {
   return groups.join(' ');
 }
 
-export async function generateIdentityKeyPair({ modulusLength = 4096 } = {}) {
+export async function generateIdentityKeyPair({ modulusLength = 4096, extractable = true } = {}) {
   const crypto = getCrypto();
   const safeModulus = modulusLength === 2048 ? 2048 : 4096;
+  const isExtractable = Boolean(extractable);
 
   const [encKeyPair, signKeyPair] = await Promise.all([
     crypto.subtle.generateKey(
@@ -293,7 +358,7 @@ export async function generateIdentityKeyPair({ modulusLength = 4096 } = {}) {
         publicExponent: new Uint8Array([1, 0, 1]),
         hash: 'SHA-256',
       },
-      true,
+      isExtractable,
       ['encrypt', 'decrypt']
     ),
     crypto.subtle.generateKey(
@@ -303,7 +368,7 @@ export async function generateIdentityKeyPair({ modulusLength = 4096 } = {}) {
         publicExponent: new Uint8Array([1, 0, 1]),
         hash: 'SHA-256',
       },
-      true,
+      isExtractable,
       ['sign', 'verify']
     ),
   ]);

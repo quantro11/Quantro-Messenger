@@ -2,8 +2,9 @@ import {
   applySecurityHeaders,
   buildClearCookieHeader,
   buildSetCookieHeader,
-  checkRateLimit,
+  checkRateLimitDistributed,
   getSessionFromRequest,
+  hashAccountPassword,
   isTrustedOrigin,
   parseJsonBody,
   signSessionToken,
@@ -11,6 +12,7 @@ import {
   validatePhone,
   validateSafeText,
   validateUsername,
+  verifyAccountPassword,
 } from './_security.js';
 import {
   callSupabaseRpc,
@@ -20,6 +22,15 @@ import {
   signOutSupabaseSession,
 } from './_supabase.js';
 import { verifyOtpChallenge } from './otp.js';
+
+// In-memory store for non-DB test environments to verify password enforcement
+const localPasswordHashes = new Map();
+
+function sanitizeUserRow(row) {
+  if (!row || typeof row !== 'object') return row;
+  const { password_hash: _drop, ...safe } = row;
+  return safe;
+}
 
 function isHttpsRequest(req) {
   return req.headers?.['x-forwarded-proto'] === 'https' || process.env.VERCEL === '1';
@@ -140,7 +151,7 @@ export default async function handler(req, res) {
     return res.status(403).json({ ok: false, error: 'Untrusted origin' });
   }
 
-  const rl = checkRateLimit(req, 'auth', 40, 60_000);
+  const rl = await checkRateLimitDistributed(req, 'auth', 40, 60_000);
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfterSec));
     return res.status(429).json({ ok: false, error: 'Too many requests' });
@@ -163,7 +174,7 @@ export default async function handler(req, res) {
           ok: true,
           authenticated: true,
           dbConfigured: true,
-          user: userRow,
+          user: sanitizeUserRow(userRow),
         });
       } catch (err) {
         if (String(err?.message || '').includes('account_not_found')) {
@@ -221,11 +232,12 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true, deleted: true });
   }
 
-  // Phone-only sign-in for existing registered users (WhatsApp returning device login)
+  // Authenticated sign-in for existing registered users (enforces scrypt password or verified OTP)
   if (action === 'login_phone') {
     const phone = validatePhone(body.phone);
     if (!phone) return res.status(400).json({ ok: false, error: 'Geçersiz telefon numarası formatı (+905xxxxxxxxx)' });
 
+    const suppliedPassword = typeof body.password === 'string' ? body.password : '';
     let otpVerified = false;
     if (body.otpToken || process.env.REQUIRE_OTP === '1') {
       const check = verifyOtpChallenge({ phone, code: body.otpCode, token: body.otpToken });
@@ -239,6 +251,15 @@ export default async function handler(req, res) {
       if (process.env.VERCEL === '1') {
         return res.status(503).json({ ok: false, error: 'Sunucu veritabanı yapılandırılmadı.' });
       }
+      const storedLocalHash = localPasswordHashes.get(phone);
+      if (storedLocalHash && !otpVerified) {
+        if (!suppliedPassword) {
+          return res.status(401).json({ ok: false, code: 'PASSWORD_REQUIRED', error: 'Bu hesap şifre korumalıdır. Lütfen hesap şifrenizi girin.' });
+        }
+        if (!verifyAccountPassword(suppliedPassword, storedLocalHash)) {
+          return res.status(401).json({ ok: false, code: 'INVALID_PASSWORD', error: 'Telefon numarası veya şifre hatalı.' });
+        }
+      }
       const token = signSessionToken({ uid: 'local-test-uid', phone, name: 'Kayıtlı Kullanıcı', otp: otpVerified });
       res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
       return res.status(200).json({
@@ -250,7 +271,40 @@ export default async function handler(req, res) {
 
     try {
       const sbAuth = await createAnonymousSupabaseSession();
+
+      // Verify account password hash (prevents phone-only Account Takeover)
+      let challenge = null;
+      try {
+        challenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: phone }, sbAuth.accessToken);
+      } catch { /* older schema fallback */ }
+
+      if (challenge?.has_password && !otpVerified) {
+        if (!suppliedPassword) {
+          return res.status(401).json({
+            ok: false,
+            code: 'PASSWORD_REQUIRED',
+            error: 'Bu hesap şifre korumalıdır. Lütfen hesap şifrenizi girin.',
+          });
+        }
+        if (!verifyAccountPassword(suppliedPassword, challenge.password_hash)) {
+          return res.status(401).json({
+            ok: false,
+            code: 'INVALID_PASSWORD',
+            error: 'Telefon numarası veya şifre hatalı.',
+          });
+        }
+      }
+
       const userRow = await callSupabaseRpc('chat_login_existing', { p_identifier: phone }, sbAuth.accessToken);
+
+      // If legacy account had no password yet and user supplied a valid password now, upgrade account security
+      if (challenge?.exists && !challenge?.has_password && suppliedPassword.length >= 6) {
+        try {
+          const newHash = hashAccountPassword(suppliedPassword);
+          await callSupabaseRpc('set_my_account_password', { p_password_hash: newHash }, sbAuth.accessToken);
+        } catch { /* non-fatal */ }
+      }
+
       const cookieToken = signSessionToken({
         uid: userRow.id,
         phone: userRow.identifier || phone,
@@ -263,7 +317,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         ok: true,
         authenticated: true,
-        user: { ...userRow, otp_verified: otpVerified },
+        user: { ...sanitizeUserRow(userRow), otp_verified: otpVerified },
       });
     } catch (err) {
       if (String(err?.message || '').includes('account_not_found')) {
@@ -303,6 +357,15 @@ export default async function handler(req, res) {
 
     const about = body.about !== undefined ? (validateSafeText(String(body.about).trim() || ' ', 140) || null) : null;
 
+    let passwordHash = null;
+    if (body.password !== undefined && body.password !== null && String(body.password) !== '') {
+      try {
+        passwordHash = hashAccountPassword(String(body.password));
+      } catch (pwErr) {
+        return res.status(400).json({ ok: false, error: pwErr.message });
+      }
+    }
+
     let otpVerified = false;
     if (body.otpToken || process.env.REQUIRE_OTP === '1') {
       const check = verifyOtpChallenge({ phone, code: body.otpCode, token: body.otpToken });
@@ -321,6 +384,7 @@ export default async function handler(req, res) {
             : 'Sunucu veritabanı ayarları (SUPABASE_URL, SUPABASE_ANON_KEY) Vercel Environment Variables bölümünde tanımlı değil.';
         return res.status(503).json({ ok: false, error: reason });
       }
+      if (passwordHash) localPasswordHashes.set(phone, passwordHash);
       const token = signSessionToken({ uid: 'local-test-uid', phone, name, otp: otpVerified });
       res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
       return res.status(200).json({
@@ -330,7 +394,7 @@ export default async function handler(req, res) {
           id: 'local-test-uid',
           display_name: name,
           username: username || null,
-          about: about || 'Müsait — Quantum RSA aktif',
+          about: about || 'Müsait',
           avatar_data: avatarData || null,
           identifier: phone,
           otp_verified: otpVerified,
@@ -345,6 +409,12 @@ export default async function handler(req, res) {
         p_identifier: phone,
         p_identifier_type: 'phone',
       }, sbAuth.accessToken);
+
+      if (passwordHash) {
+        try {
+          await callSupabaseRpc('set_my_account_password', { p_password_hash: passwordHash }, sbAuth.accessToken);
+        } catch { /* non-fatal if schema migrating */ }
+      }
 
       // Save first-time profile details (@username, avatar, about) atomically
       if (username || avatarData || about) {
@@ -376,7 +446,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         ok: true,
         authenticated: true,
-        user: { ...userRow, otp_verified: otpVerified },
+        user: { ...sanitizeUserRow(userRow), otp_verified: otpVerified },
       });
     } catch (err) {
       const causeDetail = err.cause?.code || err.cause?.message || '';

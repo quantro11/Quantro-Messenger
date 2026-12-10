@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
 export const SESSION_COOKIE_NAME = 'qrsa_sess';
 export const SESSION_TTL_SEC = 365 * 24 * 60 * 60; // 365 days sliding persistent session (WhatsApp-like)
@@ -15,8 +15,35 @@ const VALID_EMOJI_PART_RE = /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator
 const HAS_EMOJI_CORE_RE = /(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3)/u;
 const GRAPHEME_SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('en', { granularity: 'grapheme' }) : null;
 
-// Sliding-window in-memory IP rate limiter
+// Bounded sliding-window IP rate limiter (evicts oldest entries to prevent memory leaks)
 const rateBuckets = new Map();
+const MAX_RATE_BUCKETS = 4000;
+
+export function hashAccountPassword(password) {
+  const pw = String(password ?? '');
+  if (pw.length < 6 || pw.length > 128) {
+    throw new Error('Şifre en az 6, en fazla 128 karakter olmalıdır.');
+  }
+  const salt = randomBytes(16).toString('hex');
+  const derived = scryptSync(pw, salt, 32, { N: 16384, r: 8, p: 1 }).toString('hex');
+  return `scrypt_v1:${salt}:${derived}`;
+}
+
+export function verifyAccountPassword(password, storedHash) {
+  if (!password || !storedHash || typeof storedHash !== 'string') return false;
+  const parts = storedHash.split(':');
+  if (parts.length !== 3 || parts[0] !== 'scrypt_v1') return false;
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex || expectedHex.length !== 64) return false;
+  try {
+    const actual = scryptSync(String(password), salt, 32, { N: 16384, r: 8, p: 1 });
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (actual.length !== expected.length) return false;
+    return timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
+}
 
 function deriveCookieKey() {
   const master =
@@ -51,8 +78,40 @@ export function checkRateLimit(req, bucket = 'default', maxRequests = 60, window
     return { allowed: false, remaining: 0, retryAfterSec: Math.ceil((windowMs - (now - list[0])) / 1000) };
   }
   list.push(now);
+  if (rateBuckets.size >= MAX_RATE_BUCKETS && !rateBuckets.has(key)) {
+    const firstKey = rateBuckets.keys().next().value;
+    if (firstKey !== undefined) rateBuckets.delete(firstKey);
+  }
   rateBuckets.set(key, list);
   return { allowed: true, remaining: maxRequests - list.length, retryAfterSec: 0 };
+}
+
+export async function checkRateLimitDistributed(req, bucket = 'default', maxRequests = 60, windowMs = 60_000) {
+  const redisUrl = (process.env.UPSTASH_REDIS_REST_URL || '').trim();
+  const redisToken = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  if (redisUrl && redisToken) {
+    try {
+      const key = `rl:${bucket}:${getClientIp(req)}`;
+      const ttlSec = Math.max(1, Math.ceil(windowMs / 1000));
+      const resp = await fetch(`${redisUrl.replace(/\/+$/, '')}/pipeline`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${redisToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify([['INCR', key], ['EXPIRE', key, ttlSec, 'NX']]),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        const count = Number(data?.[0]?.result || 0);
+        if (count > maxRequests) {
+          return { allowed: false, remaining: 0, retryAfterSec: ttlSec };
+        }
+        return { allowed: true, remaining: Math.max(0, maxRequests - count), retryAfterSec: 0 };
+      }
+    } catch { /* fall back to bounded in-memory limiter */ }
+  }
+  return checkRateLimit(req, bucket, maxRequests, windowMs);
 }
 
 export function applySecurityHeaders(req, res) {

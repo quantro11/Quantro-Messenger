@@ -72,6 +72,47 @@ export async function vaultDelete(key) {
   });
 }
 
+/**
+ * Stores native WebCrypto CryptoKey handles (including extractable:false private keys)
+ * directly in IndexedDB via structured clone so private key bytes cannot be read by JS/XSS.
+ */
+export async function vaultStoreCryptoIdentity(identity) {
+  if (!identity?.encKeyPair || !identity?.signKeyPair || !identity?.publicBundle) {
+    throw new Error('Invalid CryptoKey identity');
+  }
+  const record = {
+    v: 2,
+    nonExtractable: identity.encKeyPair.privateKey?.extractable === false,
+    encKeyPair: identity.encKeyPair,
+    signKeyPair: identity.signKeyPair,
+    publicBundle: identity.publicBundle,
+  };
+  if (!hasIndexedDb()) {
+    memoryKv.set('rsa_identity_cryptokey_v13', record);
+    return;
+  }
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_KV, 'readwrite');
+    tx.objectStore(STORE_KV).put(record, 'rsa_identity_cryptokey_v13');
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+
+export async function vaultLoadCryptoIdentity() {
+  if (!hasIndexedDb()) {
+    return memoryKv.get('rsa_identity_cryptokey_v13') || null;
+  }
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_KV, 'readonly');
+    const req = tx.objectStore(STORE_KV).get('rsa_identity_cryptokey_v13');
+    req.onsuccess = () => { db.close(); resolve(req.result ?? null); };
+    req.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+
 // ---------------- Offline Outbox Queue ----------------
 
 export async function enqueueOfflineMessage(item) {

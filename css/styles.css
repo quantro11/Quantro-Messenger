@@ -1460,3 +1460,13 @@ body.theme-light .wp-danger-banner { color: #b91c1c; }
 body.theme-light .wp-toast.err { color: #b91c1c; }
 body.theme-light .fab { color: var(--accent-fg); box-shadow: 0 10px 26px rgba(52, 97, 229, 0.30); }
 body.theme-light .wp-switch::after { background: #ffffff; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.22); }
+
+/* Cursor pagination button */
+.load-older-pill {
+  align-self: center; margin: 4px 0 12px; padding: 7px 16px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--cyan);
+  font-family: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
+  box-shadow: var(--shadow-sm); transition: background .15s, border-color .15s;
+}
+.load-older-pill:hover { background: var(--panel-2); border-color: var(--accent-border); }
+.load-older-pill:disabled { opacity: .55; cursor: default; }

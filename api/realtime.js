@@ -131,7 +131,7 @@ export default async function handler(req, res) {
 
   const mode = String(req.query?.mode || 'poll');
   const roomId = req.query?.room_id ? validateUuid(req.query.room_id) : null;
-  const rawSince = String(req.query?.since || '');
+  const rawSince = String(req.headers?.['last-event-id'] || req.query?.since || '');
   let sinceIso = /^\d{4}-\d{2}-\d{2}T/.test(rawSince) ? rawSince : new Date(Date.now() - 15_000).toISOString();
 
   // Fast single-shot JSON poll mode
@@ -165,30 +165,38 @@ export default async function handler(req, res) {
   let closed = false;
   req.on?.('close', () => { closed = true; });
 
-  res.write('retry: 1200\n\n');
+  res.write('retry: 2000\n\n');
   let lastTypingSig = '';
   let lastRoomsSig = '';
+  let idleTicks = 0;
+  let tickIndex = 0;
   const deadline = Date.now() + 10_000;
 
   try {
     while (!closed && Date.now() < deadline) {
+      const checkRooms = tickIndex % 2 === 0;
       const [signals, typing, rooms] = await Promise.all([
         callSupabaseRpc('poll_call_signals', { p_since: sinceIso }, session.sbAccess).catch(() => []),
         roomId ? callSupabaseRpc('get_room_typing', { p_room_id: roomId }, session.sbAccess).catch(() => []) : Promise.resolve([]),
-        callSupabaseRpc('list_my_rooms', {}, session.sbAccess).catch(() => null),
+        checkRooms ? callSupabaseRpc('list_my_rooms', {}, session.sbAccess).catch(() => null) : Promise.resolve(null),
       ]);
+      tickIndex++;
 
       if (closed) break;
 
+      let hadActivity = false;
       if (Array.isArray(signals) && signals.length > 0) {
         sinceIso = signals[signals.length - 1].created_at;
+        res.write(`id: ${sinceIso}\n`);
         writeSseEvent(res, 'call', { signals, cursor: sinceIso });
+        hadActivity = true;
       }
 
       const typingSig = JSON.stringify(typing || []);
       if (typingSig !== lastTypingSig) {
         lastTypingSig = typingSig;
         writeSseEvent(res, 'typing', { room_id: roomId, users: typing || [] });
+        hadActivity = true;
       }
 
       if (Array.isArray(rooms)) {
@@ -196,10 +204,14 @@ export default async function handler(req, res) {
         if (roomsSig !== lastRoomsSig) {
           lastRoomsSig = roomsSig;
           writeSseEvent(res, 'rooms', { rooms });
+          hadActivity = true;
         }
       }
 
-      await sleep(900);
+      idleTicks = hadActivity ? 0 : idleTicks + 1;
+      // Adaptive backoff: 1s active -> 1.8s -> 2.8s when idle (slashes DB load)
+      const waitMs = idleTicks === 0 ? 1000 : idleTicks === 1 ? 1800 : 2800;
+      await sleep(waitMs);
     }
     if (!closed) writeSseEvent(res, 'heartbeat', { ts: Date.now(), cursor: sinceIso });
   } catch { /* stream ended */ } finally {

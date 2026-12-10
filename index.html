@@ -4,11 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <title>Quantro Messenger</title>
-  <meta name="description" content="Quantro Messenger — Uçtan uca Kuantum RSA-4096 ve Double Ratchet PFS ile güvenli mesajlaşma.">
+  <meta name="description" content="Quantro Messenger — RSA-4096, ECDH Double Ratchet ve AES-256-GCM ile uçtan uca şifreli güvenli mesajlaşma.">
   <meta name="theme-color" content="#0a0b0e">
   <meta name="color-scheme" content="dark light">
   <meta property="og:title" content="Quantro Messenger">
-  <meta property="og:description" content="Uçtan uca Kuantum RSA-4096 şifreli güvenli mesajlaşma.">
+  <meta property="og:description" content="RSA-4096, ECDH Double Ratchet ve AES-256-GCM ile uçtan uca şifreli mesajlaşma.">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="manifest" href="/manifest.webmanifest">
@@ -101,6 +101,9 @@
           <button type="button" class="subtle-pill-btn" id="otp-req-btn" data-action="request-otp" title="İsteğe bağlı 2FA OTP kodu">OTP Al</button>
         </div>
 
+        <label class="field-label" for="auth-password">Hesap Şifresi</label>
+        <input type="password" id="auth-password" placeholder="En az 6 karakter" minlength="6" maxlength="128" autocomplete="new-password">
+
         <label class="field-label" for="auth-about">Hakkımda (isteğe bağlı)</label>
         <input type="text" id="auth-about" placeholder="Müsait" maxlength="140">
 
@@ -117,16 +120,19 @@
         <button type="button" class="btn btn-primary" id="auth-submit" data-action="register">Kayıt Ol ve Başla</button>
       </div>
 
-      <!-- TAB 2: KAYITLI HESAP (SADECE TELEFON NUMARASIYLA DİREKT GİRİŞ) -->
+      <!-- TAB 2: KAYITLI HESAP (TELEFON + ŞİFRE İLE GÜVENLİ GİRİŞ) -->
       <div id="auth-pane-signin" class="hidden">
         <h1 class="title" style="margin-top:4px;">Tekrar hoş geldin</h1>
-        <p class="subtitle">Kayıtlı telefon numaranı gir — profilin ve sohbetlerin otomatik yüklensin.</p>
+        <p class="subtitle">Kayıtlı telefon numaranı ve hesap şifreni gir — sohbetlerin güvenle yüklensin.</p>
 
         <label class="field-label" for="signin-phone">Telefon Numarası</label>
         <div class="input-prefix-wrap">
           <span class="input-prefix">+90</span>
           <input type="tel" id="signin-phone" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
         </div>
+
+        <label class="field-label" for="signin-password">Hesap Şifresi</label>
+        <input type="password" id="signin-password" placeholder="Hesap şifren" maxlength="128" autocomplete="current-password">
 
         <button type="button" class="btn btn-primary" id="signin-submit" data-action="login-phone">Giriş Yap</button>
       </div>

@@ -28,7 +28,9 @@ import {
   flushOfflineOutbox,
   listOfflineMessages,
   vaultGet,
+  vaultLoadCryptoIdentity,
   vaultSet,
+  vaultStoreCryptoIdentity,
 } from './storage.js';
 import { CALL_STATES, WebRtcCallManager } from './webrtc-call.js';
 import {
@@ -373,18 +375,37 @@ async function initQuantumIdentity(modulusLength = state.qrsa.modulusLength, for
 
   if (!forceRegenerate) {
     try {
-      const saved = await vaultGet('rsa_identity_v6');
-      if (saved && saved.publicBundle?.modulusLength === modulusLength) {
-        state.qrsa.identity = await importIdentityBackup(saved);
+      const nativeSaved = await vaultLoadCryptoIdentity();
+      if (nativeSaved?.encKeyPair?.privateKey && nativeSaved?.publicBundle?.modulusLength === modulusLength) {
+        state.qrsa.identity = {
+          encKeyPair: nativeSaved.encKeyPair,
+          signKeyPair: nativeSaved.signKeyPair,
+          publicBundle: nativeSaved.publicBundle,
+        };
       }
-    } catch { /* regenerate */ }
+    } catch { /* fall back to legacy backup */ }
+
+    if (!state.qrsa.identity) {
+      try {
+        const saved = await vaultGet('rsa_identity_v6');
+        if (saved && saved.publicBundle?.modulusLength === modulusLength) {
+          state.qrsa.identity = await importIdentityBackup(saved);
+        }
+      } catch { /* regenerate */ }
+    }
   }
 
   if (!state.qrsa.identity || forceRegenerate) {
-    state.qrsa.identity = await generateIdentityKeyPair({ modulusLength });
+    // Prefer non-extractable native WebCrypto CryptoKeys in IndexedDB so XSS cannot export private key bytes
     try {
-      await vaultSet('rsa_identity_v6', await exportIdentityBackup(state.qrsa.identity));
-    } catch { /* ignore quota */ }
+      state.qrsa.identity = await generateIdentityKeyPair({ modulusLength, extractable: false });
+      await vaultStoreCryptoIdentity(state.qrsa.identity);
+    } catch {
+      state.qrsa.identity = await generateIdentityKeyPair({ modulusLength, extractable: true });
+      try {
+        await vaultSet('rsa_identity_v6', await exportIdentityBackup(state.qrsa.identity));
+      } catch { /* ignore quota */ }
+    }
   }
 
   state.qrsa.bb84Session = await simulateBB84Session({
@@ -438,7 +459,7 @@ async function handleIncomingPublicKey(userId, rawBundle) {
   } catch { /* ignore invalid */ }
 }
 
-async function encryptOutgoingText(plaintext, roomId) {
+async function encryptOutgoingText(plaintext, roomId, replyMeta = null) {
   if (!state.qrsa.identity && identityReadyPromise) await identityReadyPromise;
   if (!state.qrsa.enabled || !state.qrsa.identity) return plaintext;
   const recipientBundles = {};
@@ -448,15 +469,22 @@ async function encryptOutgoingText(plaintext, roomId) {
     Object.entries(state.qrsa.peerBundles).forEach(([uid, b]) => { recipientBundles[uid] = b; });
   }
 
+  const safeReply = replyMeta && replyMeta.id
+    ? { id: replyMeta.id, sender: String(replyMeta.sender || '').slice(0, 64), content: String(replyMeta.content || '').slice(0, 200) }
+    : null;
+
   let bodyToEncrypt = plaintext;
   if (state.viewOnceNext && !plaintext.startsWith('{"__qrsa_type"')) {
-    bodyToEncrypt = JSON.stringify({ __qrsa_type: 'view_once', text: plaintext });
+    bodyToEncrypt = JSON.stringify({ __qrsa_type: 'view_once', text: plaintext, ...(safeReply ? { reply: safeReply } : {}) });
     state.viewOnceNext = false;
     document.getElementById('view-once-btn')?.classList.remove('active');
   } else if (state.disappearingTtlSec > 0 && !plaintext.startsWith('{"__qrsa_type"')) {
     bodyToEncrypt = JSON.stringify({
       __qrsa_type: 'timed', text: plaintext, ttlSec: state.disappearingTtlSec, expiresAt: Date.now() + state.disappearingTtlSec * 1000,
+      ...(safeReply ? { reply: safeReply } : {}),
     });
+  } else if (safeReply && !plaintext.startsWith('{"__qrsa_type"')) {
+    bodyToEncrypt = JSON.stringify({ __qrsa_type: 'reply', text: plaintext, reply: safeReply });
   }
 
   const ratchet = await getRoomRatchet(roomId);
@@ -555,12 +583,14 @@ async function handleRegister() {
   const name = document.getElementById('auth-name').value.trim();
   const username = (document.getElementById('auth-username')?.value.trim() || '').replace(/^@+/, '').toLowerCase();
   const phone = normalizeTrPhone(document.getElementById('auth-id').value.trim());
+  const password = document.getElementById('auth-password')?.value || '';
   const about = document.getElementById('auth-about')?.value.trim() || 'Müsait';
   const btn = document.getElementById('auth-submit');
 
   if (name.length < 2) { showError('auth-error', 'Lütfen isim soyisim gir (en az 2 karakter).'); setStep(1, 'error'); return; }
   if (!/^[a-z0-9_]{3,24}$/.test(username)) { showError('auth-error', 'Kullanıcı adı 3-24 karakter olmalı ve sadece küçük harf, rakam veya _ içermelidir.'); setStep(1, 'error'); return; }
   if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).'); setStep(1, 'error'); return; }
+  if (password.length < 6) { showError('auth-error', 'Hesap güvenliği için en az 6 karakterlik bir şifre belirle.'); setStep(1, 'error'); return; }
 
   setStep(1, 'done'); setLine('1-2', true); setStep(2, 'active');
   btn.disabled = true; btn.textContent = 'Kayıt oluşturuluyor...';
@@ -572,6 +602,7 @@ async function handleRegister() {
       body: {
         action: 'register',
         phone,
+        password,
         display_name: name,
         username,
         about,
@@ -600,6 +631,7 @@ async function handleRegister() {
 async function handlePhoneSignIn() {
   clearError('auth-error');
   const rawPhone = document.getElementById('signin-phone')?.value.trim() || '';
+  const password = document.getElementById('signin-password')?.value || '';
   const phone = normalizeTrPhone(rawPhone);
   const btn = document.getElementById('signin-submit');
   if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).'); setStep(1, 'error'); return; }
@@ -607,7 +639,7 @@ async function handlePhoneSignIn() {
   btn.disabled = true; btn.textContent = 'Giriş yapılıyor...';
   try {
     identityReadyPromise = identityReadyPromise || initQuantumIdentity(4096).catch(() => {});
-    const res = await apiFetch('/api/auth', { method: 'POST', body: { action: 'login_phone', phone } });
+    const res = await apiFetch('/api/auth', { method: 'POST', body: { action: 'login_phone', phone, password } });
     state.demoMode = false;
     state.user = res.user;
     state.otpVerified = !!res.user?.otp_verified;
@@ -623,7 +655,7 @@ async function handlePhoneSignIn() {
       showError('auth-error', err.message || 'Giriş başarısız.');
     }
   } finally {
-    btn.disabled = false; btn.textContent = 'Direkt Giriş Yap';
+    btn.disabled = false; btn.textContent = 'Giriş Yap';
   }
 }
 
@@ -2338,13 +2370,17 @@ async function loadMessages(isPoll = false) {
   let data = [];
   let ticks = [];
   let reactions = [];
+  let hasMore = false;
+  let nextCursor = null;
   if (state.demoMode) {
     data = state.demoMessages[state.activeRoom.room_id] || [];
   } else {
-    const res = await apiFetch(`/api/messages?room_id=${encodeURIComponent(state.activeRoom.room_id)}`);
+    const res = await apiFetch(`/api/messages?room_id=${encodeURIComponent(state.activeRoom.room_id)}&limit=60`);
     data = res.messages || [];
     ticks = res.ticks || [];
     reactions = res.reactions || [];
+    hasMore = Boolean(res.has_more);
+    nextCursor = res.next_cursor || null;
     if (Array.isArray(res.starred_ids)) {
       res.starred_ids.forEach((sid) => state.starredIds.add(sid));
     }
@@ -2371,13 +2407,20 @@ async function loadMessages(isPoll = false) {
   const existingIds = new Set(Array.from(box.querySelectorAll('[data-message-id]')).map((n) => n.dataset.messageId));
   const wasAtBottom = !isPoll || (box.scrollHeight - box.scrollTop - box.clientHeight < 110);
   state.renderedMsgSig = sig;
+  if (!isPoll) {
+    state.hasMoreMessages = hasMore;
+    state.oldestMessageCursor = nextCursor;
+  }
 
   const lockSvg = '<svg class="icon" viewBox="0 0 24 24" style="width:12px;height:12px;"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
   const systemPill = `<div class="e2ee-system-pill" role="button" tabindex="0" data-action="open-inspector">${lockSvg}<span>Mesajlar ve aramalar uçtan uca şifrelenir.</span></div>`;
+  const loadOlderBtn = (!isPoll && hasMore && nextCursor)
+    ? '<button type="button" id="load-older-btn" class="load-older-pill" data-action="load-older-messages">Daha eski mesajları yükle</button>'
+    : '';
 
   let newFromOtherCount = 0;
   if (!isPoll) {
-    box.innerHTML = systemPill;
+    box.innerHTML = systemPill + loadOlderBtn;
     state.lastRenderedDateKey = '';
     state.activeMessagesCache = [];
   }
@@ -2404,6 +2447,46 @@ async function loadMessages(isPoll = false) {
   applyTicks(ticks);
   applyReactions(reactions);
   if (state.multiSelectMode) updateMultiSelectBar();
+}
+
+async function loadOlderMessages() {
+  if (!state.activeRoom || state.demoMode || !state.oldestMessageCursor || state.loadingOlder) return;
+  const btn = document.getElementById('load-older-btn');
+  const box = document.getElementById('messages');
+  if (!box) return;
+  state.loadingOlder = true;
+  if (btn) { btn.disabled = true; btn.textContent = 'Yükleniyor...'; }
+  try {
+    const prevHeight = box.scrollHeight;
+    const prevTop = box.scrollTop;
+    const res = await apiFetch(
+      `/api/messages?room_id=${encodeURIComponent(state.activeRoom.room_id)}&before=${encodeURIComponent(state.oldestMessageCursor)}&limit=60`,
+    );
+    const older = res.messages || [];
+    state.hasMoreMessages = Boolean(res.has_more);
+    state.oldestMessageCursor = res.next_cursor || null;
+
+    const anchor = box.querySelector('[data-message-id]') || null;
+    for (const m of older) {
+      if (box.querySelector(`[data-message-id="${m.id}"]`)) continue;
+      await renderMessage(m, { autoScroll: false });
+      const inserted = box.querySelector(`[data-message-id="${m.id}"]`);
+      if (inserted && anchor) box.insertBefore(inserted, anchor);
+    }
+
+    if (!state.hasMoreMessages || !state.oldestMessageCursor) {
+      btn?.remove();
+    } else if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Daha eski mesajları yükle';
+    }
+    box.scrollTop = prevTop + (box.scrollHeight - prevHeight);
+  } catch (err) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Daha eski mesajları yükle'; }
+    showAppToast(err.message || 'Eski mesajlar yüklenemedi.', true);
+  } finally {
+    state.loadingOlder = false;
+  }
 }
 
 function applyTicks(ticks) {
@@ -2546,7 +2629,7 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {
     attachment_url: m.attachment_url,
     attachment_type: m.attachment_type,
     attachment_name: m.attachment_name,
-    plaintext: structured?.__qrsa_type === 'timed' ? structured.text
+    plaintext: (structured?.__qrsa_type === 'timed' || structured?.__qrsa_type === 'reply') ? structured.text
       : (structured?.__qrsa_type === 'contact' ? `Kişi: ${structured.name} (${structured.phone})`
       : (structured?.__qrsa_type === 'location' ? `Konum: ${structured.label} (${structured.lat}, ${structured.lng})`
       : (structured?.__qrsa_type === 'poll' ? `Anket: ${structured.question}`
@@ -2613,6 +2696,11 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {
     bodyHtml = buildViewOnceCardHtml(m.id, { opened, mediaType: null });
   } else if (structured?.__qrsa_type === 'timed') {
     bodyHtml = `<div class="bubble-text">${formatMessageMarkdown(structured.text)}</div><div style="margin-top:4px;"><span class="ttl-tag">Süreli (${structured.ttlSec}s)</span></div>`;
+  } else if (structured?.__qrsa_type === 'reply') {
+    const replyText = structured.text || '';
+    const emojiCount = countStandaloneEmojis(replyText);
+    const jumboCls = emojiCount === 1 ? ' jumbo-1' : (emojiCount > 1 ? ' jumbo-2' : '');
+    bodyHtml = `<div class="bubble-text${jumboCls}">${formatMessageMarkdown(replyText)}</div>`;
   } else if (!encAttachmentDesc && dec.plaintext) {
     const emojiCount = countStandaloneEmojis(dec.plaintext);
     const jumboCls = emojiCount === 1 ? ' jumbo-1' : (emojiCount > 1 ? ' jumbo-2' : '');
@@ -2621,9 +2709,13 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {
 
   const starHtml = state.starredIds.has(m.id) ? '<span class="star-mark">★</span>' : '';
   const pendingHtml = m._pending ? '<span class="ttl-tag">Kuyrukta</span>' : '';
-  const replyBlock = m.reply_to_id ? `<div class="reply-quote" data-action="scroll-msg" data-arg="${escapeHtml(m.reply_to_id)}">
-      <div class="rq-sender">${escapeHtml(m.reply_to_sender || '')}</div>
-      <div class="rq-text">${escapeHtml((m.reply_to_content || '').slice(0, 80))}</div></div>` : '';
+  const encReply = structured?.reply || null;
+  const replyId = encReply?.id || m.reply_to_id || '';
+  const replySender = encReply?.sender || m.reply_to_sender || '';
+  const replyContent = encReply?.content || m.reply_to_content || '';
+  const replyBlock = replyId ? `<div class="reply-quote" data-action="scroll-msg" data-arg="${escapeHtml(replyId)}">
+      <div class="rq-sender">${escapeHtml(replySender)}</div>
+      <div class="rq-text">${escapeHtml(replyContent.slice(0, 80))}</div></div>` : '';
 
   const hoverBar = `<div class="msg-hover-bar">
     <button type="button" class="mh-btn" aria-label="İfade bırak" title="İfade bırak" data-action="open-quick-react" data-arg="${escapeHtml(m.id)}">
@@ -2668,7 +2760,8 @@ async function sendMessage() {
   }
 
   try {
-    const wireContent = await encryptOutgoingText(rawContent, state.activeRoom.room_id);
+    const pendingReply = state.replyingTo ? { ...state.replyingTo } : null;
+    const wireContent = await encryptOutgoingText(rawContent, state.activeRoom.room_id, state.editingMessageId ? null : pendingReply);
     if (state.editingMessageId) {
       const id = state.editingMessageId; cancelEdit();
       if (state.demoMode) {
@@ -2682,10 +2775,13 @@ async function sendMessage() {
     }
 
     const body = { action: 'send', room_id: state.activeRoom.room_id, content: wireContent };
-    if (state.replyingTo) {
-      body.reply_to_id = state.replyingTo.id;
-      body.reply_to_sender = state.replyingTo.sender;
-      body.reply_to_content = state.replyingTo.content;
+    if (pendingReply) {
+      body.reply_to_id = pendingReply.id;
+      // Never send plaintext reply quotes to server when message is E2EE encrypted
+      if (!wireContent.startsWith('QRSA1:')) {
+        body.reply_to_sender = pendingReply.sender;
+        body.reply_to_content = pendingReply.content;
+      }
       cancelReply();
     }
 
@@ -4292,6 +4388,8 @@ function setupEventDelegation() {
         showAppToast(mode === 'for_everyone' ? 'Seçilenler herkes için silindi.' : 'Seçilenler benden silindi.');
         return;
       }
+      case 'load-older-messages':
+        return loadOlderMessages();
       case 'msg-forward': {
         state.forwardMessageId = [state.actionMessageId]; closeOverlay('message-action-overlay');
         document.getElementById('forward-room-list').innerHTML = state.rooms.map((r) => `<label class="row-toggle"><span class="rt-title">${escapeHtml(getRoomDisplayName(r))}</span><input type="checkbox" class="forward-target" value="${escapeHtml(r.room_id)}"></label>`).join('');

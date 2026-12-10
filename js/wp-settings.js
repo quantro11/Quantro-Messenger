@@ -1139,7 +1139,7 @@ export function createWhatsAppSettingsController(ctx) {
     if (route === 'storage:proxy') {
       setDetailTitle('Proxy');
       box.innerHTML = `
-        <p class="hint">Sadece doğrudan erişim kesildiğinde güvenilir bir kurumsal proxy kullanın. Uçtan uca Quantum RSA şifrelemesi proxy üzerinden de korunur.</p>
+        <p class="hint">Web tarayıcıları güvenlik gereği HTTP/SOCKS proxy yönlendirmesini işletim sistemi seviyesinde yönetir. Bu alan yalnızca kurumsal aktarım tercihini kaydeder.</p>
         ${toggleHtml('Proxy kullan', 'Özel aktarım sunucusu yapılandırması', 'proxy_enabled', prefs.proxy_enabled)}
         <label class="field-label" for="wp-proxy-host">Proxy Sunucu Adresi</label>
         <input type="text" id="wp-proxy-host" placeholder="proxy.sirket.com:443" value="${esc(prefs.proxy_host || '')}">
