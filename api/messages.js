@@ -1,6 +1,6 @@
 import {
   applySecurityHeaders,
-  checkRateLimit,
+  checkRateLimitDistributed,
   isTrustedOrigin,
   parseJsonBody,
   validateEmoji,
@@ -15,7 +15,7 @@ export default async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
   if (!isTrustedOrigin(req)) return res.status(403).json({ ok: false, error: 'Untrusted origin' });
-  const rl = checkRateLimit(req, 'messages', 180, 60_000);
+  const rl = await checkRateLimitDistributed(req, 'messages', 180, 60_000);
   if (!rl.allowed) return res.status(429).json({ ok: false, error: 'Too many requests' });
 
   const session = await ensureFreshDbSession(req, res);

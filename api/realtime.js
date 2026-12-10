@@ -1,6 +1,6 @@
 import {
   applySecurityHeaders,
-  checkRateLimit,
+  checkRateLimitDistributed,
   isTrustedOrigin,
   parseJsonBody,
   validateUuid,
@@ -47,7 +47,7 @@ export default async function handler(req, res) {
     return res.status(403).json({ ok: false, error: 'Untrusted origin' });
   }
 
-  const rl = checkRateLimit(req, 'realtime', 240, 60_000);
+  const rl = await checkRateLimitDistributed(req, 'realtime', 240, 60_000);
   if (!rl.allowed) {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Retry-After', String(rl.retryAfterSec));

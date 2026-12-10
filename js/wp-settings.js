@@ -486,7 +486,7 @@ export function createWhatsAppSettingsController(ctx) {
             </div>
             <button type="button" class="wp-pill-btn danger" data-wp-action="revoke-device" data-arg="${esc(d.id)}">Çıkış Yap</button>
           </div>`).join('') : '<p class="hint">Henüz başka bir cihaz bağlanmadı. Yukarıdan "Cihaz Bağla" ile ekleyebilirsiniz.</p>'}
-        ${devices.length ? '<button type="button" class="btn btn-danger-soft" data-wp-action="revoke-all-devices">Tüm Diğer Cihazlardan Çıkış Yap</button>' : ''}`;
+        <button type="button" class="btn btn-danger-soft" style="margin-top:14px;" data-wp-action="revoke-all-devices">Diğer Tüm Oturumları Sonlandır</button>`;
       return;
     }
 
@@ -1482,13 +1482,24 @@ export function createWhatsAppSettingsController(ctx) {
           toast('Cihaz oturumu kapatıldı ✓');
           return renderRoute('devices');
         } catch (err) { toast(err.message, true); return; }
-      case 'revoke-all-devices':
+      case 'revoke-all-devices': {
+        const ok = await askConfirm({
+          title: 'Diğer tüm oturumları sonlandır',
+          message: 'Bu cihaz dışındaki tüm tarayıcı ve cihazların oturum çerezleri anında geçersiz kılınacak.',
+          confirmLabel: 'Oturumları Kapat',
+          danger: true,
+        });
+        if (!ok) return;
         try {
+          if (!ctx.isDemoMode()) {
+            await ctx.apiFetch('/api/auth', { method: 'POST', body: { action: 'revoke_all_sessions' } });
+          }
           await ctx.revokeAllDevices();
           cachedDevices = [];
-          toast('Tüm diğer cihazlardan çıkış yapıldı ✓');
+          toast('Diğer tüm oturumlar sunucu tarafında geçersiz kılındı.');
           return renderRoute('devices');
         } catch (err) { toast(err.message, true); return; }
+      }
       case 'open-inspector-from-settings':
         closeAll();
         return ctx.openInspector();

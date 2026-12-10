@@ -1,5 +1,5 @@
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
-import { applySecurityHeaders, checkRateLimit, isTrustedOrigin, parseJsonBody } from './_security.js';
+import { applySecurityHeaders, checkRateLimitDistributed, isTrustedOrigin, parseJsonBody } from './_security.js';
 
 const OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -126,7 +126,7 @@ export default async function handler(req, res) {
   if (!isTrustedOrigin(req)) {
     return res.status(403).json({ ok: false, error: 'Untrusted origin' });
   }
-  const rl = checkRateLimit(req, 'otp', 15, 60_000);
+  const rl = await checkRateLimitDistributed(req, 'otp', 15, 60_000);
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfterSec));
     return res.status(429).json({ ok: false, error: 'Too many OTP requests' });

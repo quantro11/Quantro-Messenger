@@ -245,3 +245,18 @@ test('v14 Red-Team: SQL RLS Policy Audit — zero permissive USING(true) / WITH 
     }
   }
 });
+
+test('v14.1 Red-Team: Live-DB session_version revocation enforced in ensureFreshDbSession & ALL 8 BFF APIs use distributed rate limiting', () => {
+  const authSrc = fs.readFileSync(path.join(ROOT, 'api/auth.js'), 'utf8');
+  assert.ok(authSrc.includes('get_my_session_version'), 'ensureFreshDbSession must verify get_my_session_version even when sbAccess is present');
+
+  const v14Sql = fs.readFileSync(path.join(ROOT, 'sql/v14_session_revocation.sql'), 'utf8');
+  assert.ok(v14Sql.includes('get_my_session_version'), 'v14 SQL must define get_my_session_version RPC');
+
+  const apis = ['auth.js', 'messages.js', 'rooms.js', 'realtime.js', 'settings.js', 'attachments.js', 'otp.js', 'push.js'];
+  for (const apiFile of apis) {
+    const src = fs.readFileSync(path.join(ROOT, 'api', apiFile), 'utf8');
+    assert.ok(src.includes('checkRateLimitDistributed'), `api/${apiFile} must use checkRateLimitDistributed`);
+    assert.equal(/\bcheckRateLimit\s*\(/.test(src), false, `api/${apiFile} must not call legacy in-memory checkRateLimit()`);
+  }
+});

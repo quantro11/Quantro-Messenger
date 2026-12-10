@@ -166,21 +166,43 @@ export async function ensureFreshDbSession(req, res) {
     return session;
   }
 
-  if (!session.sbAccess) {
+  if (session.sbAccess) {
+    // Enforce server-side session_version revocation even when sbAccess JWT has not expired yet!
     try {
-      const restored = await restoreVerifiedDbUser(session, req, res);
-      session.sbAccess = restored.accessToken;
-      session.sbRefresh = restored.refreshToken;
-      session.uid = restored.userRow?.id || session.uid;
-    } catch (err) {
-      if (String(err?.message || '').includes('session_revoked')) {
+      const dbSv = await callSupabaseRpc('get_my_session_version', {}, session.sbAccess);
+      if (typeof dbSv === 'number' && Number(session.sv || 1) < dbSv) {
         res.setHeader('Set-Cookie', buildClearCookieHeader(isHttpsRequest(req)));
         logSecurityEvent('session_revoked_rejected', { phone: session.phone, ip: getClientIp(req) });
         return null;
       }
+      return session;
+    } catch (err) {
+      const em = String(err?.message || '').toLowerCase();
+      if (em.includes('could not find the function') || em.includes('pgrst202')) {
+        return session; // graceful fallback only if migration not yet applied
+      }
+      if (em.includes('account_not_found')) {
+        res.setHeader('Set-Cookie', buildClearCookieHeader(isHttpsRequest(req)));
+        return null;
+      }
+      // Expired JWT -> fall through to restoreVerifiedDbUser below
     }
   }
-  return session;
+
+  try {
+    const restored = await restoreVerifiedDbUser(session, req, res);
+    session.sbAccess = restored.accessToken;
+    session.sbRefresh = restored.refreshToken;
+    session.uid = restored.userRow?.id || session.uid;
+    return session;
+  } catch (err) {
+    if (String(err?.message || '').includes('session_revoked') || String(err?.message || '').includes('account_not_found')) {
+      res.setHeader('Set-Cookie', buildClearCookieHeader(isHttpsRequest(req)));
+      logSecurityEvent('session_revoked_rejected', { phone: session.phone, ip: getClientIp(req) });
+      return null;
+    }
+    return session;
+  }
 }
 
 export default async function handler(req, res) {

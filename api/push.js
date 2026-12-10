@@ -1,4 +1,4 @@
-import { applySecurityHeaders, checkRateLimit, isTrustedOrigin, parseJsonBody } from './_security.js';
+import { applySecurityHeaders, checkRateLimitDistributed, isTrustedOrigin, parseJsonBody } from './_security.js';
 import { callSupabaseRpc, getSupabaseConfig } from './_supabase.js';
 import { ensureFreshDbSession } from './auth.js';
 
@@ -9,7 +9,7 @@ export default async function handler(req, res) {
   if (!isTrustedOrigin(req)) {
     return res.status(403).json({ ok: false, error: 'Untrusted origin' });
   }
-  const rl = checkRateLimit(req, 'push', 30, 60_000);
+  const rl = await checkRateLimitDistributed(req, 'push', 30, 60_000);
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfterSec));
     return res.status(429).json({ ok: false, error: 'Too many requests' });
