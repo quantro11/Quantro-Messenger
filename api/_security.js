@@ -167,11 +167,34 @@ export function applySecurityHeaders(req, res) {
 }
 
 export function isTrustedOrigin(req) {
+  const secFetchSite = String(req.headers?.['sec-fetch-site'] || '').toLowerCase();
+  if (secFetchSite === 'cross-site') return false;
+
   const origin = req.headers?.origin;
-  if (!origin) return true;
+  if (origin === undefined || origin === null) {
+    // Reject explicit string 'null' (sandboxed iframe CSRF)
+    return origin !== 'null';
+  }
+  if (origin === 'null' || origin === '') return false;
   if (ALLOWED_ORIGINS.has(origin)) return true;
   if (origin.endsWith('.vercel.app') && origin.startsWith('https://quantro-messenger')) return true;
   return false;
+}
+
+export function logSecurityEvent(event, meta = {}) {
+  if (process.env.NODE_ENV === 'test') return;
+  const safeMeta = {};
+  for (const [k, v] of Object.entries(meta || {})) {
+    if (/pass|secret|token|hash|cookie/i.test(k)) continue;
+    if (k === 'phone' && typeof v === 'string' && v.length >= 6) {
+      safeMeta.phone = `${v.slice(0, 4)}***${v.slice(-4)}`;
+    } else {
+      safeMeta[k] = v;
+    }
+  }
+  try {
+    console.warn(JSON.stringify({ ts: new Date().toISOString(), type: 'security_audit', event, ...safeMeta }));
+  } catch { /* ignore */ }
 }
 
 // ---------------- Strict Parameter Validators (Zero-Trust) ----------------
@@ -241,13 +264,26 @@ export function validatePinHash(raw) {
   return /^[a-zA-Z0-9:._-]{32,256}$/.test(clean) ? clean : false;
 }
 
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function stripDangerousKeys(value, depth = 0) {
+  if (depth > 12 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((v) => stripDangerousKeys(v, depth + 1));
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (DANGEROUS_KEYS.has(k)) continue;
+    out[k] = stripDangerousKeys(v, depth + 1);
+  }
+  return out;
+}
+
 export function parseJsonBody(req, maxBytes = 65536) {
-  if (req.body && typeof req.body === 'object') return req.body;
+  if (req.body && typeof req.body === 'object') return stripDangerousKeys(req.body);
   if (typeof req.body === 'string') {
     if (Buffer.byteLength(req.body, 'utf8') > maxBytes) {
       throw new Error('Payload too large');
     }
-    return JSON.parse(req.body || '{}');
+    return stripDangerousKeys(JSON.parse(req.body || '{}'));
   }
   return {};
 }
@@ -264,6 +300,7 @@ export function signSessionToken(payload, nowSec = Math.floor(Date.now() / 1000)
     phone: String(payload.phone),
     name: String(payload.name),
     otp: Boolean(payload.otp),
+    sv: Math.max(1, Number(payload.sv || 1)),
     sbAccess: payload.sbAccess ? String(payload.sbAccess) : null,
     sbRefresh: payload.sbRefresh ? String(payload.sbRefresh) : null,
     iat: nowSec,

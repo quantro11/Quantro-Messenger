@@ -5,9 +5,11 @@ import {
   checkAccountLockout,
   checkRateLimitDistributed,
   clearAccountFailures,
+  getClientIp,
   getSessionFromRequest,
   hashAccountPassword,
   isTrustedOrigin,
+  logSecurityEvent,
   parseJsonBody,
   recordAccountFailure,
   signSessionToken,
@@ -26,9 +28,20 @@ import {
 } from './_supabase.js';
 import { verifyOtpChallenge } from './otp.js';
 
-// In-memory store for non-DB test environments to verify password & duplicate-register enforcement
+// In-memory store for non-DB test environments to verify password, revocation & duplicate-register enforcement
 const localPasswordHashes = new Map();
 const localRegisteredPhones = new Set();
+const localSessionVersions = new Map();
+
+function getLocalSessionVersion(phone) {
+  return localSessionVersions.get(phone) || 1;
+}
+
+function bumpLocalSessionVersion(phone) {
+  const next = getLocalSessionVersion(phone) + 1;
+  localSessionVersions.set(phone, next);
+  return next;
+}
 
 function sanitizeUserRow(row) {
   if (!row || typeof row !== 'object') return row;
@@ -74,6 +87,8 @@ async function restoreVerifiedDbUser(session, req, res) {
   if (session.sbAccess) {
     try {
       const userRow = await tryLoad(session.sbAccess);
+      const dbSv = Number(userRow?.session_version || 1);
+      if (Number(session.sv || 1) < dbSv) throw new Error('session_revoked');
       // Sliding 365-day renewal if cookie is older than 24h
       const nowSec = Math.floor(Date.now() / 1000);
       if (!session.iat || nowSec - session.iat > 86400) {
@@ -82,6 +97,7 @@ async function restoreVerifiedDbUser(session, req, res) {
           phone: userRow.identifier || session.phone,
           name: userRow.display_name || session.name,
           otp: session.otp,
+          sv: dbSv,
           sbAccess: session.sbAccess,
           sbRefresh: session.sbRefresh,
         });
@@ -89,7 +105,8 @@ async function restoreVerifiedDbUser(session, req, res) {
       }
       return { userRow, accessToken: session.sbAccess, refreshToken: session.sbRefresh };
     } catch (err) {
-      if (String(err?.message || '').includes('account_not_found')) throw err;
+      const em = String(err?.message || '');
+      if (em.includes('account_not_found') || em.includes('session_revoked')) throw err;
     }
   }
 
@@ -99,31 +116,37 @@ async function restoreVerifiedDbUser(session, req, res) {
     if (refreshed?.accessToken) {
       try {
         const userRow = await tryLoad(refreshed.accessToken);
+        const dbSv = Number(userRow?.session_version || 1);
+        if (Number(session.sv || 1) < dbSv) throw new Error('session_revoked');
         const rotated = signSessionToken({
           uid: userRow.id || session.uid,
           phone: userRow.identifier || session.phone,
           name: userRow.display_name || session.name,
           otp: session.otp,
+          sv: dbSv,
           sbAccess: refreshed.accessToken,
           sbRefresh: refreshed.refreshToken,
         });
         res.setHeader('Set-Cookie', buildSetCookieHeader(rotated, isHttps));
         return { userRow, accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken };
       } catch (err) {
-        if (String(err?.message || '').includes('account_not_found')) throw err;
+        const em = String(err?.message || '');
+        if (em.includes('account_not_found') || em.includes('session_revoked')) throw err;
       }
     }
   }
 
   // 3. Cookie was already AES-256-GCM authenticated by OUR server — mint fresh Supabase JWT
-  //    so expired/rotated Supabase anon tokens NEVER force the user back to the login screen!
   const freshAuth = await createAnonymousSupabaseSession();
   const userRow = await tryLoad(freshAuth.accessToken);
+  const dbSv = Number(userRow?.session_version || 1);
+  if (Number(session.sv || 1) < dbSv) throw new Error('session_revoked');
   const rotated = signSessionToken({
     uid: userRow.id || session.uid,
     phone: userRow.identifier || session.phone,
     name: userRow.display_name || session.name,
     otp: session.otp,
+    sv: dbSv,
     sbAccess: freshAuth.accessToken,
     sbRefresh: freshAuth.refreshToken,
   });
@@ -134,7 +157,14 @@ async function restoreVerifiedDbUser(session, req, res) {
 export async function ensureFreshDbSession(req, res) {
   const session = getSessionFromRequest(req);
   if (!session) return null;
-  if (!getSupabaseConfig().configured) return session;
+  if (!getSupabaseConfig().configured) {
+    if (Number(session.sv || 1) < getLocalSessionVersion(session.phone)) {
+      res.setHeader('Set-Cookie', buildClearCookieHeader(isHttpsRequest(req)));
+      logSecurityEvent('session_revoked_rejected', { phone: session.phone, ip: getClientIp(req) });
+      return null;
+    }
+    return session;
+  }
 
   if (!session.sbAccess) {
     try {
@@ -142,7 +172,13 @@ export async function ensureFreshDbSession(req, res) {
       session.sbAccess = restored.accessToken;
       session.sbRefresh = restored.refreshToken;
       session.uid = restored.userRow?.id || session.uid;
-    } catch { /* let caller handle */ }
+    } catch (err) {
+      if (String(err?.message || '').includes('session_revoked')) {
+        res.setHeader('Set-Cookie', buildClearCookieHeader(isHttpsRequest(req)));
+        logSecurityEvent('session_revoked_rejected', { phone: session.phone, ip: getClientIp(req) });
+        return null;
+      }
+    }
   }
   return session;
 }
@@ -181,12 +217,24 @@ export default async function handler(req, res) {
           user: sanitizeUserRow(userRow),
         });
       } catch (err) {
-        if (String(err?.message || '').includes('account_not_found')) {
+        const em = String(err?.message || '');
+        if (em.includes('session_revoked')) {
+          res.setHeader('Set-Cookie', buildClearCookieHeader(isHttps));
+          logSecurityEvent('session_revoked_rejected', { phone: session.phone, ip: getClientIp(req) });
+          return res.status(401).json({ ok: false, authenticated: false, code: 'SESSION_REVOKED', error: 'Oturumunuz sonlandırıldı. Lütfen yeniden giriş yapın.' });
+        }
+        if (em.includes('account_not_found')) {
           res.setHeader('Set-Cookie', buildClearCookieHeader(isHttps));
           return res.status(200).json({ ok: true, authenticated: false, dbConfigured: true, user: null });
         }
         return res.status(503).json({ ok: false, authenticated: false, transient: true, error: err.message });
       }
+    }
+
+    if (Number(session.sv || 1) < getLocalSessionVersion(session.phone)) {
+      res.setHeader('Set-Cookie', buildClearCookieHeader(isHttps));
+      logSecurityEvent('session_revoked_rejected', { phone: session.phone, ip: getClientIp(req) });
+      return res.status(401).json({ ok: false, authenticated: false, code: 'SESSION_REVOKED', error: 'Oturumunuz sonlandırıldı. Lütfen yeniden giriş yapın.' });
     }
 
     return res.status(200).json({
@@ -236,7 +284,35 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true, deleted: true });
   }
 
-  // Authenticated password change/set (requires active HttpOnly session + current password if already set)
+  // Authenticated session revocation (invalidates all other devices immediately)
+  if (action === 'revoke_all_sessions') {
+    const session = await ensureFreshDbSession(req, res);
+    if (!session) return res.status(401).json({ ok: false, error: 'Oturum gerekli' });
+    let nextSv;
+    if (!dbCfg.configured) {
+      nextSv = bumpLocalSessionVersion(session.phone);
+    } else {
+      try {
+        nextSv = Number(await callSupabaseRpc('revoke_my_sessions', {}, session.sbAccess)) || (Number(session.sv || 1) + 1);
+      } catch (err) {
+        return res.status(502).json({ ok: false, error: err.message || 'Oturumlar sonlandırılamadı.' });
+      }
+    }
+    const freshToken = signSessionToken({
+      uid: session.uid,
+      phone: session.phone,
+      name: session.name,
+      otp: session.otp,
+      sv: nextSv,
+      sbAccess: session.sbAccess,
+      sbRefresh: session.sbRefresh,
+    });
+    res.setHeader('Set-Cookie', buildSetCookieHeader(freshToken, isHttps));
+    logSecurityEvent('sessions_revoked_all', { phone: session.phone, sv: nextSv, ip: getClientIp(req) });
+    return res.status(200).json({ ok: true, revoked: true, session_version: nextSv });
+  }
+
+  // Authenticated password change/set (requires active HttpOnly session + current password if already set + bumps session_version)
   if (action === 'change_password') {
     const session = await ensureFreshDbSession(req, res);
     if (!session) return res.status(401).json({ ok: false, error: 'Oturum gerekli' });
@@ -254,15 +330,27 @@ export default async function handler(req, res) {
         return res.status(401).json({ ok: false, error: 'Mevcut şifre hatalı.' });
       }
       localPasswordHashes.set(session.phone, newHash);
-      return res.status(200).json({ ok: true, updated: true });
+      const nextSv = bumpLocalSessionVersion(session.phone);
+      const freshToken = signSessionToken({
+        uid: session.uid, phone: session.phone, name: session.name, otp: session.otp, sv: nextSv,
+      });
+      res.setHeader('Set-Cookie', buildSetCookieHeader(freshToken, isHttps));
+      logSecurityEvent('password_changed', { phone: session.phone, sv: nextSv, ip: getClientIp(req) });
+      return res.status(200).json({ ok: true, updated: true, session_version: nextSv });
     }
     try {
       const challenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: session.phone }, session.sbAccess).catch(() => null);
       if (challenge?.has_password && !verifyAccountPassword(currentPassword, challenge.password_hash)) {
         return res.status(401).json({ ok: false, error: 'Mevcut şifre hatalı.' });
       }
-      await callSupabaseRpc('set_my_account_password', { p_password_hash: newHash }, session.sbAccess);
-      return res.status(200).json({ ok: true, updated: true });
+      const nextSv = Number(await callSupabaseRpc('set_my_account_password', { p_password_hash: newHash }, session.sbAccess)) || (Number(session.sv || 1) + 1);
+      const freshToken = signSessionToken({
+        uid: session.uid, phone: session.phone, name: session.name, otp: session.otp, sv: nextSv,
+        sbAccess: session.sbAccess, sbRefresh: session.sbRefresh,
+      });
+      res.setHeader('Set-Cookie', buildSetCookieHeader(freshToken, isHttps));
+      logSecurityEvent('password_changed', { phone: session.phone, sv: nextSv, ip: getClientIp(req) });
+      return res.status(200).json({ ok: true, updated: true, session_version: nextSv });
     } catch (err) {
       return res.status(502).json({ ok: false, error: err.message || 'Şifre güncellenemedi.' });
     }
@@ -309,7 +397,7 @@ export default async function handler(req, res) {
         }
       }
       clearAccountFailures(phone);
-      const token = signSessionToken({ uid: 'local-test-uid', phone, name: 'Kayıtlı Kullanıcı', otp: otpVerified });
+      const token = signSessionToken({ uid: 'local-test-uid', phone, name: 'Kayıtlı Kullanıcı', otp: otpVerified, sv: getLocalSessionVersion(phone) });
       res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
       return res.status(200).json({
         ok: true,
@@ -361,6 +449,7 @@ export default async function handler(req, res) {
         phone: userRow.identifier || phone,
         name: userRow.display_name,
         otp: otpVerified,
+        sv: Number(userRow.session_version || 1),
         sbAccess: sbAuth.accessToken,
         sbRefresh: sbAuth.refreshToken,
       });
@@ -436,15 +525,28 @@ export default async function handler(req, res) {
         return res.status(503).json({ ok: false, error: reason });
       }
       if (action === 'register' && (localRegisteredPhones.has(phone) || localPasswordHashes.has(phone))) {
+        logSecurityEvent('register_takeover_blocked', { phone, ip: getClientIp(req) });
         return res.status(409).json({
           ok: false,
           code: 'ACCOUNT_EXISTS',
           error: 'Bu telefon numarası zaten kayıtlı. Lütfen "Hesabım Var" sekmesinden şifrenizle giriş yapın.',
         });
       }
+      // P0 SECURITY: Close legacy action:'login' bypass on password-protected accounts!
+      if (action === 'login' && localPasswordHashes.has(phone) && !otpVerified) {
+        const suppliedPw = typeof body.password === 'string' ? body.password : '';
+        if (!suppliedPw || !verifyAccountPassword(suppliedPw, localPasswordHashes.get(phone))) {
+          logSecurityEvent('login_backdoor_blocked', { phone, ip: getClientIp(req) });
+          return res.status(401).json({
+            ok: false,
+            code: suppliedPw ? 'INVALID_PASSWORD' : 'PASSWORD_REQUIRED',
+            error: 'Bu hesap şifre korumalıdır. Lütfen şifrenizle giriş yapın.',
+          });
+        }
+      }
       if (action === 'register') localRegisteredPhones.add(phone);
-      if (passwordHash) localPasswordHashes.set(phone, passwordHash);
-      const token = signSessionToken({ uid: 'local-test-uid', phone, name, otp: otpVerified });
+      if (passwordHash && !localPasswordHashes.has(phone)) localPasswordHashes.set(phone, passwordHash);
+      const token = signSessionToken({ uid: 'local-test-uid', phone, name, otp: otpVerified, sv: getLocalSessionVersion(phone) });
       res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
       return res.status(200).json({
         ok: true,
@@ -464,18 +566,31 @@ export default async function handler(req, res) {
     try {
       const sbAuth = await createAnonymousSupabaseSession();
 
-      // P0 SECURITY: Block register-based Account Takeover! Existing accounts MUST sign in with password/OTP.
-      if (action === 'register') {
-        let existingChallenge = null;
-        try {
-          existingChallenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: phone }, sbAuth.accessToken);
-        } catch { /* older schema */ }
-        if (existingChallenge?.exists) {
+      // P0 SECURITY: Block BOTH register AND legacy login from bypassing password auth on existing accounts!
+      let existingChallenge = null;
+      try {
+        existingChallenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: phone }, sbAuth.accessToken);
+      } catch { /* older schema */ }
+
+      if (existingChallenge?.exists) {
+        if (action === 'register') {
+          logSecurityEvent('register_takeover_blocked', { phone, ip: getClientIp(req) });
           return res.status(409).json({
             ok: false,
             code: 'ACCOUNT_EXISTS',
             error: 'Bu telefon numarası zaten kayıtlı. Lütfen "Hesabım Var" sekmesinden şifrenizle giriş yapın.',
           });
+        }
+        if (existingChallenge.has_password && !otpVerified) {
+          const suppliedPw = typeof body.password === 'string' ? body.password : '';
+          if (!suppliedPw || !verifyAccountPassword(suppliedPw, existingChallenge.password_hash)) {
+            logSecurityEvent('login_backdoor_blocked', { phone, ip: getClientIp(req) });
+            return res.status(401).json({
+              ok: false,
+              code: suppliedPw ? 'INVALID_PASSWORD' : 'PASSWORD_REQUIRED',
+              error: 'Bu hesap şifre korumalıdır. Lütfen şifrenizle giriş yapın.',
+            });
+          }
         }
       }
 
@@ -485,9 +600,11 @@ export default async function handler(req, res) {
         p_identifier_type: 'phone',
       }, sbAuth.accessToken);
 
-      if (passwordHash) {
+      let effectiveSv = Number(userRow.session_version || 1);
+      if (passwordHash && !existingChallenge?.has_password) {
         try {
-          await callSupabaseRpc('set_my_account_password', { p_password_hash: passwordHash }, sbAuth.accessToken);
+          const bumped = await callSupabaseRpc('set_my_account_password', { p_password_hash: passwordHash }, sbAuth.accessToken);
+          if (typeof bumped === 'number' && bumped >= 1) effectiveSv = bumped;
         } catch { /* non-fatal if schema migrating */ }
       }
 
@@ -514,6 +631,7 @@ export default async function handler(req, res) {
         phone: userRow.identifier || phone,
         name: userRow.display_name || name,
         otp: otpVerified,
+        sv: Number(userRow.session_version || effectiveSv),
         sbAccess: sbAuth.accessToken,
         sbRefresh: sbAuth.refreshToken,
       });
