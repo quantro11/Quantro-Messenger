@@ -3,7 +3,7 @@
   --panel: #111b21;
   --panel-2: #202c33;
   --panel-hover: #2a3942;
-  --line: rgba(134, 150, 160, 0.16);
+  --line: rgba(134, 150, 160, 0.10);
   --cyan: #00a884;
   --cyan-hover: #06cf9c;
   --emerald: #00a884;
@@ -58,7 +58,7 @@ body.theme-light {
   --panel: #ffffff;
   --panel-2: #f0f2f5;
   --panel-hover: #e9edef;
-  --line: rgba(17, 27, 33, 0.1);
+  --line: rgba(17, 27, 33, 0.07);
   --text: #111b21;
   --muted: #667781;
   --my-bubble: #d9fdd3;
@@ -343,10 +343,10 @@ body.theme-light .filter-chip.active { background: #d9fdd3; color: #006a55; }
 .bn-item .icon { width: 20px; height: 20px; }
 
 /* ---------------- room list & unread incoming effects ---------------- */
-.room-list { flex: 1; overflow-y: auto; padding: 2px 0 12px; }
+.room-list { flex: 1; overflow-y: auto; padding: 4px 8px 14px; }
 .room-item {
-  position: relative; display: flex; align-items: center; gap: 12px; padding: 11px 14px;
-  cursor: pointer; border-bottom: 1px solid rgba(134, 150, 160, 0.08);
+  position: relative; display: flex; align-items: center; gap: 12px; padding: 11px 12px;
+  cursor: pointer; border-bottom: 0; border-radius: 16px; margin-bottom: 2px;
   transition: background .16s var(--ease);
 }
 .room-item:hover, .room-item:focus-visible { background: var(--panel-2); }
@@ -354,11 +354,11 @@ body.theme-light .filter-chip.active { background: #d9fdd3; color: #006a55; }
 
 /* Unread state (like native WhatsApp) */
 .room-item.has-unread {
-  background: rgba(0, 168, 132, 0.05);
+  background: rgba(0, 168, 132, 0.06);
 }
 .room-item.has-unread::before {
-  content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px;
-  border-radius: 0 3px 3px 0; background: var(--cyan);
+  content: ''; position: absolute; left: 2px; top: 14px; bottom: 14px; width: 3px;
+  border-radius: 99px; background: var(--cyan);
 }
 .room-item.has-unread .rname { color: var(--text); font-weight: 700; }
 .room-item.has-unread .rpreview { color: var(--text); font-weight: 500; }
@@ -479,14 +479,14 @@ body.theme-light .filter-chip.active { background: #d9fdd3; color: #006a55; }
 .msg-sender { font-size: 11.5px; font-weight: 600; color: var(--cyan); margin: 4px 6px 2px; }
 
 .bubble {
-  padding: 8px 12px 6px; border-radius: 12px; font-size: 14.5px; line-height: 1.42;
-  word-wrap: break-word; cursor: pointer; box-shadow: 0 1px 1px rgba(0, 0, 0, 0.14);
+  padding: 9px 13px 7px; border-radius: 18px; font-size: 14.5px; line-height: 1.44;
+  word-wrap: break-word; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
 }
 .msg-row.me .bubble {
-  background: var(--my-bubble); color: var(--my-bubble-text); border-top-right-radius: 3px;
+  background: var(--my-bubble); color: var(--my-bubble-text); border-top-right-radius: 6px;
 }
 .msg-row.them .bubble {
-  background: var(--panel-2); color: var(--text); border-top-left-radius: 3px;
+  background: var(--panel-2); color: var(--text); border-top-left-radius: 6px;
 }
 body.theme-light .msg-row.them .bubble { background: #ffffff; }
 .bubble-deleted {
@@ -1282,3 +1282,46 @@ body.theme-light .msg-row.them .bubble { background: #ffffff; }
   font-family: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
 }
 .vo-destroy-btn:hover { background: rgba(255, 255, 255, 0.16); }
+
+/* ---------------- v10.5 global soft-corners & reduced sharpness harmony ---------------- */
+.auth-card { border-radius: 24px; }
+.brand-mark { border-radius: 12px; }
+.incoming-toast { border-radius: 18px; border-left-width: 3px; }
+input[type=text], input[type=tel], input[type=password], input[type=email], input[type=search], textarea,
+.input-prefix-wrap, .subtle-pill-btn, .remember-device-note, .btn, .error-box, .wp-select, .wp-readonly-box {
+  border-radius: 14px;
+}
+input[type=file]::file-selector-button { border-radius: 10px; }
+.sidebar-search-box { border-radius: 999px; padding: 0 14px; }
+.fab { border-radius: 20px; }
+.e2ee-system-pill, .date-divider { border-radius: 999px; padding: 6px 14px; }
+.reply-quote { border-radius: 10px; }
+.msg-image, .msg-video { border-radius: 14px; }
+.composer-textarea { border-radius: 22px; }
+.sheet { border-top-left-radius: 26px; border-top-right-radius: 26px; }
+.seg { border-radius: 14px; padding: 4px; }
+.seg button { border-radius: 11px; }
+.ma-action { border-radius: 12px; }
+.q-card, .row-toggle, .wp-sub-row, .wp-toggle-row, .wp-radio-row, .wp-device-row,
+.wp-info-banner, .wp-danger-banner, .wp-checkup-banner, .wp-swatch, .wp-dl-item,
+.chat-info-act-btn, .attach-tile, .chat-card-box, .media-preview-stage, .vo-bubble-card {
+  border-radius: 16px;
+}
+.q-stat, .pem-box, .safety-grid, .poll-opt, .chat-info-media-item, .emoji-search-row input, .emoji-skin-btn {
+  border-radius: 12px;
+}
+.wp-plan-card, .wp-score-card, .wp-qr-card, .wp-theme-preview, .wp-app-icon-tile,
+.wp-wp-tile, .wp-status-card, .wp-lock-box, .emoji-popover {
+  border-radius: 18px;
+}
+.vo-text-card { border-radius: 24px; }
+.vo-media-img, .vo-media-video { border-radius: 18px; }
+.vo-caption-bar, .vo-compose-pill { border-radius: 14px; }
+.room-header-clickable { border-radius: 14px; }
+.call-remote-video { border-radius: 20px; }
+.call-local-video { border-radius: 16px; }
+.lightbox-overlay img { border-radius: 16px; }
+@media (min-width: 860px) {
+  .sheet { border-radius: 24px; }
+  .settings-page { border-radius: 24px; }
+}
