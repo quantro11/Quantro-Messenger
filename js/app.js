@@ -684,7 +684,7 @@ async function handleStartDemoMode() {
     state.user = {
       id: myId, display_name: nameInput.length >= 2 ? nameInput : 'Misafir', identifier: '+905550000001',
       theme: 'dark', font_scale: 'normal', reduce_motion: false, enter_to_send: true,
-      notifications_enabled: true, last_seen_visible: true, read_receipts_enabled: true, app_language: 'tr', bubble_color: '#005c4b',
+      notifications_enabled: true, last_seen_visible: true, read_receipts_enabled: true, app_language: 'tr', bubble_color: '#233457',
     };
     state.qrsa.peerBundles[peerId] = await importPeerPublicBundle(peerIdentity.publicBundle);
     const roomId = 'demo-room-qrsa';
@@ -3153,13 +3153,21 @@ function isLightHex(hex) {
   return (0.299 * r + 0.587 * g + 0.114 * b) > 155;
 }
 
-function applyUserPreferences() {
-  if (!state.user) return;
-  const theme = state.user.theme || 'dark';
+function applyThemeMode(theme = 'dark') {
   const prefersLight = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)')?.matches;
   const isLight = theme === 'light' || (theme === 'system' && prefersLight);
   document.body.classList.toggle('theme-light', isLight);
   document.body.classList.toggle('theme-amoled', theme === 'amoled');
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', isLight ? '#f5f6f8' : (theme === 'amoled' ? '#000000' : '#0a0b0e'));
+  try { localStorage.setItem('quantro_theme', theme); } catch { /* ignore */ }
+  return isLight;
+}
+
+function applyUserPreferences() {
+  if (!state.user) return;
+  const theme = state.user.theme || 'dark';
+  const isLight = applyThemeMode(theme);
   document.body.classList.remove('font-large', 'font-xlarge');
   if (state.user.font_scale === 'large') document.body.classList.add('font-large');
   if (state.user.font_scale === 'xlarge') document.body.classList.add('font-xlarge');
@@ -3168,10 +3176,11 @@ function applyUserPreferences() {
   document.body.classList.toggle('large-targets', !!state.wpPrefs?.large_targets);
 
   const rawBubble = state.user.bubble_color;
-  const isLegacyNeon = !rawBubble || rawBubble.toLowerCase() === '#3ed6c4';
-  const effectiveBubble = isLegacyNeon ? (isLight ? '#d9fdd3' : '#005c4b') : rawBubble;
+  const legacyBubbles = new Set(['#3ed6c4', '#005c4b', '#d9fdd3']);
+  const isLegacyDefault = !rawBubble || legacyBubbles.has(rawBubble.toLowerCase());
+  const effectiveBubble = isLegacyDefault ? (isLight ? '#223a70' : '#233457') : rawBubble;
   document.documentElement.style.setProperty('--my-bubble', effectiveBubble);
-  document.documentElement.style.setProperty('--my-bubble-text', isLightHex(effectiveBubble) ? '#111b21' : '#e9edef');
+  document.documentElement.style.setProperty('--my-bubble-text', isLightHex(effectiveBubble) ? '#12151c' : '#eef3ff');
 
   updateUnreadTabIndicators();
   const msgEl = document.getElementById('messages');
@@ -4452,7 +4461,20 @@ if (typeof window !== 'undefined') {
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
   }
-  const boot = () => { setupEventDelegation(); tryAutoRestoreSession(); };
+  const boot = () => {
+    try {
+      const savedTheme = localStorage.getItem('quantro_theme');
+      if (savedTheme) applyThemeMode(savedTheme);
+    } catch { /* ignore */ }
+    window.matchMedia?.('(prefers-color-scheme: light)')?.addEventListener?.('change', () => {
+      if ((state.user?.theme || localStorage.getItem('quantro_theme')) === 'system') {
+        if (state.user) applyUserPreferences();
+        else applyThemeMode('system');
+      }
+    });
+    setupEventDelegation();
+    tryAutoRestoreSession();
+  };
   if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', boot);
   else boot();
 }

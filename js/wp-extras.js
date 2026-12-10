@@ -100,17 +100,17 @@ export function mergeWpPrefs(raw) {
 
 // ---------------- App Icons (6 Dynamic SVG Brand Icons) ----------------
 export const APP_ICONS = [
-  { id: 'classic', label: 'Klasik Quantro', bg1: '#0a0e17', bg2: '#132436', fg: '#3ed6c4', ring: '#8b7ff0' },
-  { id: 'neon', label: 'Neon Quantum', bg1: '#09071a', bg2: '#221452', fg: '#00f5d4', ring: '#c77dff' },
+  { id: 'classic', label: 'Quantro Safir', bg1: '#0a0b0e', bg2: '#172033', fg: '#5b8cff', ring: '#94a3b8' },
+  { id: 'neon', label: 'Kuzey Işığı', bg1: '#0b0e18', bg2: '#1e2948', fg: '#749eff', ring: '#a5b4fc' },
   { id: 'gold', label: 'Altın Pro', bg1: '#141008', bg2: '#2e220c', fg: '#f5b942', ring: '#ffe08a' },
-  { id: 'stealth', label: 'Gizli Siyah', bg1: '#050507', bg2: '#141418', fg: '#e5e7eb', ring: '#52525b' },
-  { id: 'minimal', label: 'Minimal Beyaz', bg1: '#f8fafc', bg2: '#e2e8f0', fg: '#0f172a', ring: '#0ea5e9' },
-  { id: 'emerald', label: 'Zümrüt WP', bg1: '#06201a', bg2: '#0f3d33', fg: '#25d366', ring: '#6ee7b7' },
+  { id: 'stealth', label: 'Karbon Siyah', bg1: '#050507', bg2: '#141418', fg: '#e5e7eb', ring: '#52525b' },
+  { id: 'minimal', label: 'Alabaster Beyaz', bg1: '#f8fafc', bg2: '#e2e8f0', fg: '#12151c', ring: '#3461e5' },
+  { id: 'emerald', label: 'Derin Orman', bg1: '#0a1814', bg2: '#153129', fg: '#52c49c', ring: '#86efac' },
 ];
 
 export function buildAppIconSvg(iconId = 'classic', hasUnread = false) {
   const ic = APP_ICONS.find((x) => x.id === iconId) || APP_ICONS[0];
-  const badge = hasUnread ? '<circle cx="102" cy="26" r="20" fill="#00a884" stroke="#0b141a" stroke-width="6"/>' : '';
+  const badge = hasUnread ? '<circle cx="102" cy="26" r="20" fill="#5b8cff" stroke="#0a0b0e" stroke-width="6"/>' : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
     <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${ic.bg1}"/><stop offset="100%" stop-color="${ic.bg2}"/></linearGradient></defs>
     <rect width="128" height="128" rx="30" fill="url(#g)"/>
@@ -137,14 +137,14 @@ export function applyDynamicAppIcon(iconId = 'classic', hasUnread = false) {
 
 // ---------------- Chat Theme Presets ----------------
 export const CHAT_THEMES = [
-  { id: 'emerald', label: 'Zümrüt (Varsayılan)', bubble: '#005c4b', accent: '#00a884', bg: 'default' },
-  { id: 'ocean', label: 'Derin Okyanus', bubble: '#124e66', accent: '#2596be', bg: 'matte' },
-  { id: 'slate', label: 'Grafit Koyu', bubble: '#2d3748', accent: '#94a3b8', bg: 'matte' },
-  { id: 'indigo', label: 'Gece İndigo', bubble: '#312e81', accent: '#818cf8', bg: 'grid' },
-  { id: 'plum', label: 'Bordo Erik', bubble: '#581c4f', accent: '#c084fc', bg: 'matte' },
-  { id: 'forest', label: 'Orman Yeşili', bubble: '#14532d', accent: '#34d399', bg: 'default' },
-  { id: 'terracotta', label: 'Sıcak Bakır', bubble: '#7c2d12', accent: '#fb923c', bg: 'matte' },
-  { id: 'quantum', label: 'Klasik Turkuaz', bubble: '#0f766e', accent: '#2dd4bf', bg: 'grid' },
+  { id: 'sapphire', label: 'Gece Safir (Varsayılan)', bubble: '#233457', accent: '#5b8cff', bg: 'default' },
+  { id: 'slate', label: 'Grafit Koyu', bubble: '#282d38', accent: '#94a3b8', bg: 'matte' },
+  { id: 'ocean', label: 'Derin Okyanus', bubble: '#163d52', accent: '#38bdf8', bg: 'matte' },
+  { id: 'indigo', label: 'Gece İndigo', bubble: '#2c295c', accent: '#818cf8', bg: 'grid' },
+  { id: 'forest', label: 'Çam Yeşili', bubble: '#1c3b2e', accent: '#52c49c', bg: 'default' },
+  { id: 'plum', label: 'Bordo Erik', bubble: '#46223d', accent: '#c084fc', bg: 'matte' },
+  { id: 'terracotta', label: 'Sıcak Kil', bubble: '#5c2c1d', accent: '#e08b67', bg: 'matte' },
+  { id: 'cobalt', label: 'Kuzey Mavi', bubble: '#1f427a', accent: '#60a5fa', bg: 'grid' },
 ];
 
 // ---------------- Offline Deterministic QR SVG Matrix (Zero External CDN!) ----------------

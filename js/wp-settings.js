@@ -65,6 +65,9 @@ const ICONS = {
   contacts: '<svg class="icon" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
   qr: '<svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM18 14h3M14 20h3"/></svg>',
   plusCircle: '<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>',
+  sun: '<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+  moon: '<svg class="icon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
+  monitor: '<svg class="icon" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
 };
 
 export const WP_SETTINGS_CATEGORIES = [
@@ -212,6 +215,8 @@ export function createWhatsAppSettingsController(ctx) {
     const planBadge = u.subscription_plan && u.subscription_plan !== 'free'
       ? `<span class="wp-plan-badge">${esc(u.subscription_plan.toUpperCase())}</span>` : '';
     const handle = u.username ? `@${esc(u.username)}` : esc(u.identifier || '');
+    const curTheme = u.theme || 'dark';
+    const themeSubMap = { dark: 'Koyu mod aktif', light: 'Açık mod aktif', system: 'Sistem teması', amoled: 'AMOLED siyah' };
 
     menuEl.innerHTML = `
       <div class="wp-profile-card">
@@ -220,12 +225,23 @@ export function createWhatsAppSettingsController(ctx) {
           <div class="wp-profile-meta">
             <div class="wp-profile-name">${esc(u.display_name || 'Quantro')} ${planBadge}</div>
             <div class="wp-profile-handle">${handle}</div>
-            <div class="wp-profile-about">${esc(u.about || 'Müsait — Quantum RSA aktif')}</div>
+            <div class="wp-profile-about">${esc(u.about || 'Müsait')}</div>
           </div>
         </div>
         <div class="wp-profile-actions">
           <button type="button" class="wp-icon-circle" aria-label="QR Kodum" title="Profil QR Kodum" data-wp-action="nav" data-arg="profile_qr">${ICONS.qr}</button>
           <button type="button" class="wp-icon-circle" aria-label="Hesap Ekle veya Değiştir" title="Hesap Ekle / Değiştir" data-wp-action="nav" data-arg="account:add_account">${ICONS.plusCircle}</button>
+        </div>
+      </div>
+      <div class="theme-quick-bar" role="group" aria-label="Uygulama teması">
+        <div class="theme-quick-label">
+          <span class="theme-quick-title">Tema</span>
+          <span class="theme-quick-sub">${themeSubMap[curTheme] || 'Koyu mod aktif'}</span>
+        </div>
+        <div class="theme-quick-seg">
+          <button type="button" class="theme-quick-btn ${curTheme === 'dark' || curTheme === 'amoled' ? 'active' : ''}" data-wp-action="set-theme-quick" data-arg="dark" aria-pressed="${curTheme === 'dark' || curTheme === 'amoled'}">${ICONS.moon}<span>Koyu</span></button>
+          <button type="button" class="theme-quick-btn ${curTheme === 'light' ? 'active' : ''}" data-wp-action="set-theme-quick" data-arg="light" aria-pressed="${curTheme === 'light'}">${ICONS.sun}<span>Açık</span></button>
+          <button type="button" class="theme-quick-btn ${curTheme === 'system' ? 'active' : ''}" data-wp-action="set-theme-quick" data-arg="system" aria-pressed="${curTheme === 'system'}">${ICONS.monitor}<span>Sistem</span></button>
         </div>
       </div>
       <div class="wp-set-list">
@@ -240,8 +256,8 @@ export function createWhatsAppSettingsController(ctx) {
           </div>`).join('')}
       </div>
       <div class="wp-footer-brand">
-        <span>from</span>
-        <strong>Quantro Zero-Trust v7.0</strong>
+        <strong>Quantro Messenger</strong>
+        <span>Uçtan uca şifreli iletişim</span>
       </div>`;
   }
 
@@ -986,7 +1002,7 @@ export function createWhatsAppSettingsController(ctx) {
     if (route === 'appearance') {
       setDetailTitle('Görünüm');
       const curTheme = u.theme || 'dark';
-      const curColor = u.bubble_color || '#3ed6c4';
+      const curColor = u.bubble_color || '#233457';
       const curIcon = prefs.app_icon || 'classic';
       box.innerHTML = `
         <h3>Uygulama teması</h3>
@@ -1666,6 +1682,10 @@ export function createWhatsAppSettingsController(ctx) {
         try { await ctx.deleteAllChats(); toast('Tüm sohbetler silindi.'); } catch (err) { toast(err.message, true); }
         return;
       }
+      case 'set-theme-quick':
+        await ctx.saveDbSettings({ theme: arg });
+        renderRootList();
+        return;
       case 'set-theme-db':
         await ctx.saveDbSettings({ theme: arg });
         return renderRoute('appearance');
@@ -1675,13 +1695,13 @@ export function createWhatsAppSettingsController(ctx) {
         await ctx.saveDbSettings({ bubble_color: th.bubble });
         await ctx.patchPrefs({ chat_theme_preset: th.id });
         await ctx.setWallpaper(th.bg);
-        toast(`${th.label} teması uygulandı ✓`);
+        toast(`${th.label} teması uygulandı.`);
         return renderRoute('appearance');
       }
       case 'set-app-icon':
         await ctx.patchPrefs({ app_icon: arg });
         applyDynamicAppIcon(arg);
-        toast('Uygulama simgesi güncellendi ✓');
+        toast('Uygulama simgesi güncellendi.');
         return renderRoute('appearance');
       case 'set-font-db':
         await ctx.saveDbSettings({ font_scale: arg });

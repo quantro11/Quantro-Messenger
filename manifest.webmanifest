@@ -1,11 +1,11 @@
 {
-  "name": "Quantro Messenger — Quantum RSA",
+  "name": "Quantro Messenger",
   "short_name": "Quantro",
-  "description": "Kuantum entropi + RSA-OAEP-4096 + AES-256-GCM uçtan uca şifreli gerçek zamanlı mesajlaşma.",
+  "description": "Uçtan uca şifreli gerçek zamanlı mesajlaşma.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0a0e17",
-  "theme_color": "#0a0e17",
+  "background_color": "#0a0b0e",
+  "theme_color": "#0a0b0e",
   "orientation": "portrait-primary",
   "icons": [
     {
