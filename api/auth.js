@@ -2,11 +2,14 @@ import {
   applySecurityHeaders,
   buildClearCookieHeader,
   buildSetCookieHeader,
+  checkAccountLockout,
   checkRateLimitDistributed,
+  clearAccountFailures,
   getSessionFromRequest,
   hashAccountPassword,
   isTrustedOrigin,
   parseJsonBody,
+  recordAccountFailure,
   signSessionToken,
   validateDisplayName,
   validatePhone,
@@ -23,8 +26,9 @@ import {
 } from './_supabase.js';
 import { verifyOtpChallenge } from './otp.js';
 
-// In-memory store for non-DB test environments to verify password enforcement
+// In-memory store for non-DB test environments to verify password & duplicate-register enforcement
 const localPasswordHashes = new Map();
+const localRegisteredPhones = new Set();
 
 function sanitizeUserRow(row) {
   if (!row || typeof row !== 'object') return row;
@@ -232,16 +236,59 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true, deleted: true });
   }
 
-  // Authenticated sign-in for existing registered users (enforces scrypt password or verified OTP)
+  // Authenticated password change/set (requires active HttpOnly session + current password if already set)
+  if (action === 'change_password') {
+    const session = await ensureFreshDbSession(req, res);
+    if (!session) return res.status(401).json({ ok: false, error: 'Oturum gerekli' });
+    const newPassword = typeof body.new_password === 'string' ? body.new_password : '';
+    const currentPassword = typeof body.current_password === 'string' ? body.current_password : '';
+    let newHash;
+    try {
+      newHash = hashAccountPassword(newPassword);
+    } catch (pwErr) {
+      return res.status(400).json({ ok: false, error: pwErr.message });
+    }
+    if (!dbCfg.configured) {
+      const existing = localPasswordHashes.get(session.phone);
+      if (existing && !verifyAccountPassword(currentPassword, existing)) {
+        return res.status(401).json({ ok: false, error: 'Mevcut şifre hatalı.' });
+      }
+      localPasswordHashes.set(session.phone, newHash);
+      return res.status(200).json({ ok: true, updated: true });
+    }
+    try {
+      const challenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: session.phone }, session.sbAccess).catch(() => null);
+      if (challenge?.has_password && !verifyAccountPassword(currentPassword, challenge.password_hash)) {
+        return res.status(401).json({ ok: false, error: 'Mevcut şifre hatalı.' });
+      }
+      await callSupabaseRpc('set_my_account_password', { p_password_hash: newHash }, session.sbAccess);
+      return res.status(200).json({ ok: true, updated: true });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: err.message || 'Şifre güncellenemedi.' });
+    }
+  }
+
+  // Authenticated sign-in for existing registered users (enforces scrypt password or verified OTP + per-account lockout)
   if (action === 'login_phone') {
     const phone = validatePhone(body.phone);
     if (!phone) return res.status(400).json({ ok: false, error: 'Geçersiz telefon numarası formatı (+905xxxxxxxxx)' });
+
+    const lock = checkAccountLockout(phone);
+    if (lock.locked) {
+      res.setHeader('Retry-After', String(lock.retryAfterSec));
+      return res.status(429).json({
+        ok: false,
+        code: 'ACCOUNT_LOCKED',
+        error: `Çok fazla hatalı deneme. Lütfen ${lock.retryAfterSec} saniye sonra tekrar deneyin.`,
+      });
+    }
 
     const suppliedPassword = typeof body.password === 'string' ? body.password : '';
     let otpVerified = false;
     if (body.otpToken || process.env.REQUIRE_OTP === '1') {
       const check = verifyOtpChallenge({ phone, code: body.otpCode, token: body.otpToken });
       if (!check.valid) {
+        recordAccountFailure(phone);
         return res.status(401).json({ ok: false, error: 'OTP doğrulaması başarısız', reason: check.reason });
       }
       otpVerified = true;
@@ -257,9 +304,11 @@ export default async function handler(req, res) {
           return res.status(401).json({ ok: false, code: 'PASSWORD_REQUIRED', error: 'Bu hesap şifre korumalıdır. Lütfen hesap şifrenizi girin.' });
         }
         if (!verifyAccountPassword(suppliedPassword, storedLocalHash)) {
+          recordAccountFailure(phone);
           return res.status(401).json({ ok: false, code: 'INVALID_PASSWORD', error: 'Telefon numarası veya şifre hatalı.' });
         }
       }
+      clearAccountFailures(phone);
       const token = signSessionToken({ uid: 'local-test-uid', phone, name: 'Kayıtlı Kullanıcı', otp: otpVerified });
       res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
       return res.status(200).json({
@@ -287,6 +336,7 @@ export default async function handler(req, res) {
           });
         }
         if (!verifyAccountPassword(suppliedPassword, challenge.password_hash)) {
+          recordAccountFailure(phone);
           return res.status(401).json({
             ok: false,
             code: 'INVALID_PASSWORD',
@@ -294,6 +344,7 @@ export default async function handler(req, res) {
           });
         }
       }
+      clearAccountFailures(phone);
 
       const userRow = await callSupabaseRpc('chat_login_existing', { p_identifier: phone }, sbAuth.accessToken);
 
@@ -384,6 +435,14 @@ export default async function handler(req, res) {
             : 'Sunucu veritabanı ayarları (SUPABASE_URL, SUPABASE_ANON_KEY) Vercel Environment Variables bölümünde tanımlı değil.';
         return res.status(503).json({ ok: false, error: reason });
       }
+      if (action === 'register' && (localRegisteredPhones.has(phone) || localPasswordHashes.has(phone))) {
+        return res.status(409).json({
+          ok: false,
+          code: 'ACCOUNT_EXISTS',
+          error: 'Bu telefon numarası zaten kayıtlı. Lütfen "Hesabım Var" sekmesinden şifrenizle giriş yapın.',
+        });
+      }
+      if (action === 'register') localRegisteredPhones.add(phone);
       if (passwordHash) localPasswordHashes.set(phone, passwordHash);
       const token = signSessionToken({ uid: 'local-test-uid', phone, name, otp: otpVerified });
       res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
@@ -404,6 +463,22 @@ export default async function handler(req, res) {
 
     try {
       const sbAuth = await createAnonymousSupabaseSession();
+
+      // P0 SECURITY: Block register-based Account Takeover! Existing accounts MUST sign in with password/OTP.
+      if (action === 'register') {
+        let existingChallenge = null;
+        try {
+          existingChallenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: phone }, sbAuth.accessToken);
+        } catch { /* older schema */ }
+        if (existingChallenge?.exists) {
+          return res.status(409).json({
+            ok: false,
+            code: 'ACCOUNT_EXISTS',
+            error: 'Bu telefon numarası zaten kayıtlı. Lütfen "Hesabım Var" sekmesinden şifrenizle giriş yapın.',
+          });
+        }
+      }
+
       let userRow = await callSupabaseRpc('chat_login', {
         p_display_name: name,
         p_identifier: phone,

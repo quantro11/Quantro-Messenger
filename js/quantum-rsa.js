@@ -593,6 +593,10 @@ export async function encryptMessage({
     keys,
   };
   if (ratchetIndex !== null) envelope.ri = ratchetIndex;
+  if (ratchetSession?.dhPublicJwk) {
+    envelope.dh = ratchetSession.dhPublicJwk;
+    envelope.dhs = ratchetSession.dhStep || 0;
+  }
   if (roomWrap) envelope.rw = roomWrap;
 
   const sigBuf = await crypto.subtle.sign(
@@ -613,6 +617,7 @@ export async function decryptMessage({
   myUserId,
   myIdentity,
   peerBundles = {},
+  ratchetSession = null,
   passphrase = '',
 }) {
   if (!isEncryptedWire(wire)) {
@@ -703,11 +708,30 @@ export async function decryptMessage({
     verified = ok;
   }
 
+  let dhRatcheted = false;
+  if (
+    ratchetSession &&
+    typeof ratchetSession.ratchetDh === 'function' &&
+    String(senderId) !== String(myUserId) &&
+    envelope.dh &&
+    envelope.dh.kty === 'EC' &&
+    envelope.dh.x &&
+    envelope.dh.x !== ratchetSession._lastPeerDhX
+  ) {
+    try {
+      await ratchetSession.ratchetDh(envelope.dh);
+      ratchetSession._lastPeerDhX = envelope.dh.x;
+      dhRatcheted = true;
+    } catch { /* ignore invalid peer DH key */ }
+  }
+
   return {
     encrypted: true,
     plaintext,
     verified,
     mode: envelope.mode,
+    dhRatcheted,
+    dhStep: ratchetSession ? ratchetSession.dhStep : (envelope.dhs ?? null),
     qrngSource: envelope.qsrc || 'unknown',
     qber: envelope.qber ?? 0,
     ratchetIndex: envelope.ri ?? null,

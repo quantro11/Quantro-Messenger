@@ -86,19 +86,101 @@ test('v13 Auth Hardening: scrypt password hashing & Account Takeover 401 protect
   }, okRes);
   assert.equal(okRes.statusCode, 200);
   assert.equal(okRes.body.authenticated, true);
+
+  // RED-TEAM TEST 1: Attacker tries register-based Account Takeover on existing phone -> MUST get 409 ACCOUNT_EXISTS!
+  const takeoverRes = createMockRes();
+  await authHandler({
+    method: 'POST',
+    headers: { 'x-forwarded-proto': 'https', origin: 'https://quantro-messenger.vercel.app' },
+    socket: { remoteAddress: '10.13.0.5' },
+    body: {
+      action: 'register',
+      display_name: 'Attacker',
+      username: 'attacker_99',
+      phone,
+      password: 'AttackerPassword99',
+    },
+  }, takeoverRes);
+  assert.equal(takeoverRes.statusCode, 409);
+  assert.equal(takeoverRes.body.code, 'ACCOUNT_EXISTS');
+
+  // RED-TEAM TEST 2: Distributed IP brute-force against same phone triggers 429 ACCOUNT_LOCKED after 5 failures!
+  for (let i = 0; i < 5; i++) {
+    const failRes = createMockRes();
+    await authHandler({
+      method: 'POST',
+      headers: { 'x-forwarded-proto': 'https', origin: 'https://quantro-messenger.vercel.app' },
+      socket: { remoteAddress: `10.13.9.${i + 1}` }, // different IP every attempt!
+      body: { action: 'login_phone', phone, password: `guess-${i}` },
+    }, failRes);
+    assert.equal(failRes.statusCode, 401);
+  }
+  const lockedRes = createMockRes();
+  await authHandler({
+    method: 'POST',
+    headers: { 'x-forwarded-proto': 'https', origin: 'https://quantro-messenger.vercel.app' },
+    socket: { remoteAddress: '10.13.9.99' },
+    body: { action: 'login_phone', phone, password: 'MyStrongPassword99' },
+  }, lockedRes);
+  assert.equal(lockedRes.statusCode, 429);
+  assert.equal(lockedRes.body.code, 'ACCOUNT_LOCKED');
+
+  // RED-TEAM TEST 3: Authenticated change_password verifies old password and updates hash
+  const cookieHeader = okRes.headers['set-cookie'].split(';')[0];
+  const badChange = createMockRes();
+  await authHandler({
+    method: 'POST',
+    headers: { 'x-forwarded-proto': 'https', origin: 'https://quantro-messenger.vercel.app', cookie: cookieHeader },
+    socket: { remoteAddress: '10.13.0.6' },
+    body: { action: 'change_password', current_password: 'wrong', new_password: 'NewPassword2026!' },
+  }, badChange);
+  assert.equal(badChange.statusCode, 401);
+
+  const goodChange = createMockRes();
+  await authHandler({
+    method: 'POST',
+    headers: { 'x-forwarded-proto': 'https', origin: 'https://quantro-messenger.vercel.app', cookie: cookieHeader },
+    socket: { remoteAddress: '10.13.0.6' },
+    body: { action: 'change_password', current_password: 'MyStrongPassword99', new_password: 'NewPassword2026!' },
+  }, goodChange);
+  assert.equal(goodChange.statusCode, 200);
+  assert.equal(goodChange.body.updated, true);
 });
 
-test('v13 Crypto Hardening: ECDH P-256 DH Ratchet rotates ephemeral keys and provides Post-Compromise Security', async () => {
-  const session = await QuantumRatchetSession.create({ roomId: 'room-pcs-test' });
-  assert.ok(session.dhPublicJwk && session.dhPublicJwk.kty === 'EC');
-  const fpBefore = session.getChainFingerprint();
-  const dhPubBefore = session.dhPublicJwk.x;
+test('v13 Crypto Hardening: ECDH P-256 DH Ratchet rotates ephemeral keys and advances live on QRSA1 wire', async () => {
+  const alice = await generateIdentityKeyPair({ modulusLength: 2048, extractable: false });
+  const bob = await generateIdentityKeyPair({ modulusLength: 2048, extractable: false });
+  const aliceRatchet = await QuantumRatchetSession.create({ roomId: 'room-pcs-wire' });
+  const bobRatchet = await QuantumRatchetSession.create({ roomId: 'room-pcs-wire' });
 
-  const peerDh = await generateEphemeralDhKeyPair();
-  const res = await session.ratchetDh(peerDh.publicJwk);
-  assert.equal(res.dhStep, 1);
-  assert.notEqual(session.getChainFingerprint(), fpBefore, 'Chain key must change after ECDH DH ratchet');
-  assert.notEqual(res.dhPublicJwk.x, dhPubBefore, 'Local ephemeral ECDH key must rotate after DH ratchet');
+  assert.ok(aliceRatchet.dhPublicJwk && aliceRatchet.dhPublicJwk.kty === 'EC');
+  const bobFpBefore = bobRatchet.getChainFingerprint();
+  const bobDhBefore = bobRatchet.dhPublicJwk.x;
+
+  const { wire, envelope } = await encryptMessage({
+    plaintext: 'Live ECDH DH Ratchet message',
+    roomId: 'room-pcs-wire',
+    senderId: 'alice',
+    senderIdentity: alice,
+    recipientBundles: { bob: await importPeerPublicBundle(bob.publicBundle) },
+    ratchetSession: aliceRatchet,
+  });
+  assert.ok(envelope.dh && envelope.dh.kty === 'EC', 'Wire envelope must carry ephemeral ECDH public key');
+
+  const dec = await decryptMessage({
+    wire,
+    roomId: 'room-pcs-wire',
+    senderId: 'alice',
+    myUserId: 'bob',
+    myIdentity: bob,
+    peerBundles: { alice: await importPeerPublicBundle(alice.publicBundle) },
+    ratchetSession: bobRatchet,
+  });
+  assert.equal(dec.plaintext, 'Live ECDH DH Ratchet message');
+  assert.equal(dec.dhRatcheted, true, 'Receiver must advance ECDH DH ratchet on live wire');
+  assert.equal(bobRatchet.dhStep, 1);
+  assert.notEqual(bobRatchet.getChainFingerprint(), bobFpBefore);
+  assert.notEqual(bobRatchet.dhPublicJwk.x, bobDhBefore);
 });
 
 test('v13 Crypto Hardening: Non-extractable WebCrypto CryptoKey identity cannot be exported yet encrypts/decrypts and persists', async () => {

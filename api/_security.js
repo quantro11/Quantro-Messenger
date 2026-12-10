@@ -19,6 +19,45 @@ const GRAPHEME_SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Se
 const rateBuckets = new Map();
 const MAX_RATE_BUCKETS = 4000;
 
+// Per-account brute-force lockout (blocks distributed IP password guessing against a single phone)
+const accountFailures = new Map();
+const MAX_ACCOUNT_LOCKOUTS = 4000;
+
+export function checkAccountLockout(identifier) {
+  const key = String(identifier || '').trim();
+  if (!key) return { locked: false, retryAfterSec: 0 };
+  const rec = accountFailures.get(key);
+  if (!rec) return { locked: false, retryAfterSec: 0 };
+  const now = Date.now();
+  if (rec.lockedUntil && now < rec.lockedUntil) {
+    return { locked: true, retryAfterSec: Math.max(1, Math.ceil((rec.lockedUntil - now) / 1000)) };
+  }
+  return { locked: false, retryAfterSec: 0 };
+}
+
+export function recordAccountFailure(identifier) {
+  const key = String(identifier || '').trim();
+  if (!key) return;
+  const now = Date.now();
+  const prev = accountFailures.get(key) || { count: 0, lockedUntil: 0 };
+  const count = prev.count + 1;
+  let lockedUntil = 0;
+  // Lockout thresholds: 5 fails -> 30s, 8 fails -> 120s, 11+ fails -> 600s
+  if (count >= 11) lockedUntil = now + 600_000;
+  else if (count >= 8) lockedUntil = now + 120_000;
+  else if (count >= 5) lockedUntil = now + 30_000;
+  if (accountFailures.size >= MAX_ACCOUNT_LOCKOUTS && !accountFailures.has(key)) {
+    const oldest = accountFailures.keys().next().value;
+    if (oldest !== undefined) accountFailures.delete(oldest);
+  }
+  accountFailures.set(key, { count, lockedUntil });
+}
+
+export function clearAccountFailures(identifier) {
+  const key = String(identifier || '').trim();
+  if (key) accountFailures.delete(key);
+}
+
 export function hashAccountPassword(password) {
   const pw = String(password ?? '');
   if (pw.length < 6 || pw.length > 128) {

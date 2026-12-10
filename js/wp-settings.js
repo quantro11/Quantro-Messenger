@@ -494,6 +494,7 @@ export function createWhatsAppSettingsController(ctx) {
     if (route === 'account') {
       setDetailTitle('Hesap');
       box.innerHTML = `
+        ${subRowHtml('Hesap şifresi', 'Giriş şifreni belirle veya değiştir (scrypt korumalı)', 'account:password')}
         ${subRowHtml('Güvenlik bildirimleri', prefs.security_notifications ? 'Açık — RSA-4096 kod değişiminde uyar' : 'Kapalı', 'account:security_notifications')}
         ${subRowHtml('Geçiş anahtarları (Passkeys)', `${(prefs.passkeys || []).length} kayıtlı anahtar`, 'account:passkeys')}
         ${subRowHtml('E-posta adresi', u.recovery_email || 'Henüz eklenmedi', 'account:email')}
@@ -505,6 +506,23 @@ export function createWhatsAppSettingsController(ctx) {
         <div style="margin-top:20px;">
           <button type="button" class="btn btn-secondary" data-wp-action="logout">Bu Cihazdan Çıkış Yap</button>
         </div>`;
+      return;
+    }
+
+    if (route === 'account:password') {
+      setDetailTitle('Hesap şifresi');
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>Hesap giriş şifresi</strong>
+          <div class="wp-t-sub">Yeni bir cihazdan giriş yapılırken yalnızca telefon numarası yetmez; bu şifre scrypt ile sunucuda doğrulanır.</div>
+        </div>
+        <label class="field-label" for="wp-cur-pass">Mevcut Şifre (ilk kez belirliyorsan boş bırak)</label>
+        <input type="password" id="wp-cur-pass" placeholder="Mevcut şifren" autocomplete="current-password">
+        <label class="field-label" for="wp-new-pass">Yeni Şifre (en az 6 karakter)</label>
+        <input type="password" id="wp-new-pass" placeholder="Yeni güçlü şifre" minlength="6" maxlength="128" autocomplete="new-password">
+        <label class="field-label" for="wp-new-pass2">Yeni Şifre (tekrar)</label>
+        <input type="password" id="wp-new-pass2" placeholder="Yeni şifreyi tekrar gir" minlength="6" maxlength="128" autocomplete="new-password">
+        <button type="button" class="btn btn-primary" data-wp-action="save-account-password">Şifreyi Güncelle</button>`;
       return;
     }
 
@@ -1681,6 +1699,21 @@ export function createWhatsAppSettingsController(ctx) {
         if (!ok) return;
         try { await ctx.deleteAllChats(); toast('Tüm sohbetler silindi.'); } catch (err) { toast(err.message, true); }
         return;
+      }
+      case 'save-account-password': {
+        const curPass = document.getElementById('wp-cur-pass')?.value || '';
+        const newPass = document.getElementById('wp-new-pass')?.value || '';
+        const newPass2 = document.getElementById('wp-new-pass2')?.value || '';
+        if (newPass.length < 6) return toast('Yeni şifre en az 6 karakter olmalıdır.', true);
+        if (newPass !== newPass2) return toast('Yeni şifreler eşleşmiyor.', true);
+        if (ctx.isDemoMode()) return toast('Demo modunda şifre kaydedilemez.', true);
+        try {
+          await ctx.apiFetch('/api/auth', { method: 'POST', body: { action: 'change_password', current_password: curPass, new_password: newPass } });
+          toast('Hesap şifren başarıyla güncellendi.');
+          return goBack();
+        } catch (err) {
+          return toast(err.message || 'Şifre güncellenemedi.', true);
+        }
       }
       case 'set-theme-quick':
         await ctx.saveDbSettings({ theme: arg });

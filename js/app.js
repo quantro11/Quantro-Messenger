@@ -514,11 +514,14 @@ async function decryptIncomingMessage(m) {
   if (!isEncryptedWire(m.content)) return { encrypted: false, plaintext: m.content, verified: false, mode: 'plaintext' };
   if (!state.qrsa.identity && identityReadyPromise) await identityReadyPromise;
   try {
+    const ratchet = await getRoomRatchet(m.room_id);
     const res = await decryptMessage({
       wire: m.content, roomId: m.room_id, senderId: m.sender_id,
       myUserId: state.user.id, myIdentity: state.qrsa.identity, peerBundles: state.qrsa.peerBundles,
+      ratchetSession: ratchet,
     });
     state.qrsa.messageMeta[m.id] = res;
+    if (res.dhRatcheted) updateQuantumStatusPill();
     return res;
   } catch (err) {
     return { encrypted: true, plaintext: 'Bu mesaj bu cihazda çözülemedi', verified: false, mode: 'locked', error: err.message };
@@ -2449,6 +2452,30 @@ async function loadMessages(isPoll = false) {
   if (state.multiSelectMode) updateMultiSelectBar();
 }
 
+function rebuildDateDividers(box) {
+  if (!box) return;
+  box.querySelectorAll('.date-divider').forEach((d) => d.remove());
+  let lastKey = '';
+  const rows = box.querySelectorAll('.msg-row[data-message-id]');
+  for (const row of rows) {
+    const iso = row.dataset.createdAt;
+    if (!iso) continue;
+    const dt = new Date(iso);
+    const key = `${dt.getFullYear()}-${dt.getMonth()}-${dt.getDate()}`;
+    if (key !== lastKey) {
+      lastKey = key;
+      const lbl = formatDateDividerLabel(dt);
+      if (lbl) {
+        const div = document.createElement('div');
+        div.className = 'date-divider';
+        div.textContent = lbl;
+        box.insertBefore(div, row);
+      }
+    }
+  }
+  state.lastRenderedDateKey = lastKey;
+}
+
 async function loadOlderMessages() {
   if (!state.activeRoom || state.demoMode || !state.oldestMessageCursor || state.loadingOlder) return;
   const btn = document.getElementById('load-older-btn');
@@ -2466,13 +2493,13 @@ async function loadOlderMessages() {
     state.hasMoreMessages = Boolean(res.has_more);
     state.oldestMessageCursor = res.next_cursor || null;
 
-    const anchor = box.querySelector('[data-message-id]') || null;
+    const anchor = box.querySelector('.msg-row[data-message-id]') || null;
     for (const m of older) {
       if (box.querySelector(`[data-message-id="${m.id}"]`)) continue;
-      await renderMessage(m, { autoScroll: false });
-      const inserted = box.querySelector(`[data-message-id="${m.id}"]`);
-      if (inserted && anchor) box.insertBefore(inserted, anchor);
+      await renderMessage(m, { autoScroll: false, insertBeforeEl: anchor, skipDateDivider: true });
     }
+    rebuildDateDividers(box);
+    state.activeMessagesCache.sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
 
     if (!state.hasMoreMessages || !state.oldestMessageCursor) {
       btn?.remove();
@@ -2575,7 +2602,7 @@ function bindSwipeToReply(row, msgId) {
   }, { passive: true });
 }
 
-async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {}) {
+async function renderMessage(m, { isNewIncoming = false, autoScroll = true, insertBeforeEl = null, skipDateDivider = false } = {}) {
   const box = document.getElementById('messages');
   if (!box) return;
   const emptyHint = box.querySelector('div:not(.e2ee-system-pill):not(.date-divider):not([data-message-id])');
@@ -2584,8 +2611,8 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {
   const mine = m.sender_id === state.user.id;
   let row = box.querySelector(`[data-message-id="${m.id}"]`);
   if (!row) {
-    // Insert WhatsApp-style date divider when crossing into a new calendar day
-    if (m.created_at) {
+    // Insert date divider when crossing into a new calendar day (unless prepending older page)
+    if (!skipDateDivider && m.created_at) {
       const dt = new Date(m.created_at);
       const dayKey = `${dt.getFullYear()}-${dt.getMonth()}-${dt.getDate()}`;
       if (dayKey !== state.lastRenderedDateKey) {
@@ -2595,14 +2622,19 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true } = {
           const div = document.createElement('div');
           div.className = 'date-divider';
           div.textContent = lbl;
-          box.appendChild(div);
+          if (insertBeforeEl) box.insertBefore(div, insertBeforeEl);
+          else box.appendChild(div);
         }
       }
     }
     row = document.createElement('div');
     row.dataset.messageId = m.id || '';
-    box.appendChild(row);
+    row.dataset.createdAt = m.created_at || '';
+    if (insertBeforeEl) box.insertBefore(row, insertBeforeEl);
+    else box.appendChild(row);
     bindSwipeToReply(row, m.id);
+  } else if (m.created_at) {
+    row.dataset.createdAt = m.created_at;
   }
   const selCls = state.multiSelectMode ? (' selecting' + (state.selectedMessageIds.has(m.id) ? ' selected' : '')) : '';
   row.className = 'msg-row ' + (mine ? 'me' : 'them') + (isNewIncoming ? ' msg-incoming-pop' : '') + selCls;
@@ -3116,15 +3148,22 @@ function initWhatsAppSettings() {
         }
         renderListFilterRow();
       },
-      collectBackupData: async () => ({
-        version: '7.0.0',
-        user: { display_name: state.user?.display_name, username: state.user?.username, about: state.user?.about },
-        preferences: state.wpPrefs,
-        wallpaper: state.wallpaper,
-        starredIds: Array.from(state.starredIds),
-        pinnedByRoom: state.pinnedByRoom,
-        rsaBackup: state.qrsa.identity ? await exportIdentityBackup(state.qrsa.identity) : null,
-      }),
+      collectBackupData: async () => {
+        let rsaBackup = null;
+        if (state.qrsa.identity?.encKeyPair?.privateKey?.extractable !== false && state.qrsa.identity) {
+          try { rsaBackup = await exportIdentityBackup(state.qrsa.identity); } catch { rsaBackup = null; }
+        }
+        return {
+          version: '13.0.0',
+          user: { display_name: state.user?.display_name, username: state.user?.username, about: state.user?.about },
+          preferences: state.wpPrefs,
+          wallpaper: state.wallpaper,
+          starredIds: Array.from(state.starredIds),
+          pinnedByRoom: state.pinnedByRoom,
+          publicFingerprint: state.qrsa.identity?.publicBundle?.fingerprint || null,
+          rsaBackup,
+        };
+      },
       applyBackupData: async (data) => {
         if (data.preferences) await patchWpPrefs(data.preferences);
         if (data.wallpaper) { state.wallpaper = data.wallpaper; await vaultSet('chat_wallpaper', data.wallpaper).catch(() => {}); }
@@ -4436,6 +4475,10 @@ function setupEventDelegation() {
         return;
       case 'switch-rsa': await initQuantumIdentity(Number(arg), true); return openSettingsDetail('quantum');
       case 'export-rsa': {
+        if (!state.qrsa.identity || state.qrsa.identity.encKeyPair?.privateKey?.extractable === false) {
+          showAppToast('Bu cihazdaki özel anahtar çıkarılamaz (non-extractable) koruma altında; güvenlik gereği dışa aktarılamaz.');
+          return;
+        }
         const backup = await exportIdentityBackup(state.qrsa.identity);
         const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
         const a = document.createElement('a'); a.href = url; a.download = 'quantro-rsa-key.json'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
