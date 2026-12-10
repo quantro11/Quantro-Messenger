@@ -83,9 +83,9 @@ const TICK_SVG = {
   delivered: '<svg class="icon tick" viewBox="0 0 24 24" style="width:16px;height:14px;"><path d="M18 6 7 17l-5-5M22 6 11 17l-2.5-2.5"/></svg>',
   read: '<svg class="icon tick tick-read" viewBox="0 0 24 24" style="width:16px;height:14px;"><path d="M18 6 7 17l-5-5M22 6 11 17l-2.5-2.5"/></svg>',
 };
-const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
 let state = createInitialState();
+let confirmResolver = null;
 let callManager = null;
 let callTimerInterval = null;
 let ringtoneInterval = null;
@@ -481,7 +481,7 @@ async function decryptIncomingMessage(m) {
   if (isKeyExchangeWire(m.content)) {
     const bundle = decodeKeyExchangeWire(m.content);
     if (bundle) await handleIncomingPublicKey(m.sender_id, bundle);
-    return { encrypted: true, plaintext: '🔑 Kuantum RSA açık anahtar değişimi tamamlandı', verified: true, mode: 'key-exchange' };
+    return { encrypted: true, plaintext: 'Güvenlik anahtarı güncellendi', verified: true, mode: 'key-exchange' };
   }
   if (!isEncryptedWire(m.content)) return { encrypted: false, plaintext: m.content, verified: false, mode: 'plaintext' };
   if (!state.qrsa.identity && identityReadyPromise) await identityReadyPromise;
@@ -493,7 +493,7 @@ async function decryptIncomingMessage(m) {
     state.qrsa.messageMeta[m.id] = res;
     return res;
   } catch (err) {
-    return { encrypted: true, plaintext: '🔒 Şifreli mesaj (bu cihazın RSA anahtarıyla çözülemedi)', verified: false, mode: 'locked', error: err.message };
+    return { encrypted: true, plaintext: 'Bu mesaj bu cihazda çözülemedi', verified: false, mode: 'locked', error: err.message };
   }
 }
 
@@ -555,7 +555,7 @@ async function handleRegister() {
   const name = document.getElementById('auth-name').value.trim();
   const username = (document.getElementById('auth-username')?.value.trim() || '').replace(/^@+/, '').toLowerCase();
   const phone = normalizeTrPhone(document.getElementById('auth-id').value.trim());
-  const about = document.getElementById('auth-about')?.value.trim() || 'Müsait — Quantum RSA aktif';
+  const about = document.getElementById('auth-about')?.value.trim() || 'Müsait';
   const btn = document.getElementById('auth-submit');
 
   if (name.length < 2) { showError('auth-error', 'Lütfen isim soyisim gir (en az 2 karakter).'); setStep(1, 'error'); return; }
@@ -671,7 +671,7 @@ async function handleStartDemoMode() {
   const btn = document.getElementById('demo-submit');
   const nameInput = document.getElementById('auth-name').value.trim();
   setStep(1, 'done'); setLine('1-2', true); setStep(2, 'active');
-  if (btn) { btn.disabled = true; btn.textContent = 'Kuantum RSA-4096 & Double Ratchet hazırlanıyor...'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Demo açılıyor...'; }
 
   try {
     await initQuantumIdentity(4096);
@@ -682,9 +682,9 @@ async function handleStartDemoMode() {
     const myId = 'demo-user-1';
     const peerId = 'demo-peer-ada';
     state.user = {
-      id: myId, display_name: nameInput.length >= 2 ? nameInput : 'Quantro Araştırmacı', identifier: '+905550000001',
+      id: myId, display_name: nameInput.length >= 2 ? nameInput : 'Misafir', identifier: '+905550000001',
       theme: 'dark', font_scale: 'normal', reduce_motion: false, enter_to_send: true,
-      notifications_enabled: true, last_seen_visible: true, read_receipts_enabled: true, app_language: 'tr', bubble_color: '#3ed6c4',
+      notifications_enabled: true, last_seen_visible: true, read_receipts_enabled: true, app_language: 'tr', bubble_color: '#005c4b',
     };
     state.qrsa.peerBundles[peerId] = await importPeerPublicBundle(peerIdentity.publicBundle);
     const roomId = 'demo-room-qrsa';
@@ -995,7 +995,7 @@ function startDisappearingWatcher() {
         const bubble = el.querySelector('.bubble');
         if (bubble && !bubble.classList.contains('bubble-deleted')) {
           bubble.className = 'bubble bubble-deleted';
-          bubble.textContent = '⏱ Süreli mesajın süresi doldu ve silindi';
+          bubble.textContent = 'Süreli mesajın süresi doldu';
         }
       }
     });
@@ -1164,6 +1164,33 @@ function showAppToast(msg, isError = false) {
   el.classList.remove('hidden');
   clearTimeout(el._t);
   el._t = setTimeout(() => el.classList.add('hidden'), 2800);
+}
+
+function openConfirmDialog({ title = 'Onayla', message = '', confirmLabel = 'Onayla', danger = false } = {}) {
+  return new Promise((resolve) => {
+    const overlay = document.getElementById('confirm-dialog-overlay');
+    const titleEl = document.getElementById('confirm-dialog-title');
+    const msgEl = document.getElementById('confirm-dialog-message');
+    const okBtn = document.getElementById('confirm-dialog-ok');
+    if (!overlay) { resolve(false); return; }
+    if (confirmResolver) confirmResolver(false);
+    confirmResolver = resolve;
+    if (titleEl) titleEl.textContent = title;
+    if (msgEl) msgEl.textContent = message;
+    if (okBtn) {
+      okBtn.textContent = confirmLabel;
+      okBtn.className = danger ? 'btn btn-danger' : 'btn btn-primary';
+      okBtn.style.marginTop = '0';
+    }
+    overlay.classList.remove('hidden');
+  });
+}
+
+function resolveConfirmDialog(accepted) {
+  document.getElementById('confirm-dialog-overlay')?.classList.add('hidden');
+  const fn = confirmResolver;
+  confirmResolver = null;
+  if (fn) fn(Boolean(accepted));
 }
 
 function getRoomDisplayName(r) {
@@ -1475,7 +1502,13 @@ function openRoomListsSheet(roomId) {
 async function clearRoomChat(roomId) {
   const r = state.rooms.find((x) => x.room_id === roomId);
   if (!r) return;
-  if (!confirm(`"${getRoomDisplayName(r)}" sohbetindeki tüm mesajları sadece senin için temizlemek istiyor musun?`)) return;
+  const ok = await openConfirmDialog({
+    title: 'Sohbeti temizle',
+    message: `"${getRoomDisplayName(r)}" sohbetindeki tüm mesajlar yalnızca senin için temizlenecek.`,
+    confirmLabel: 'Temizle',
+    danger: true,
+  });
+  if (!ok) return;
   if (state.demoMode) {
     state.demoMessages[roomId] = [];
     r.last_message = null;
@@ -1497,7 +1530,13 @@ async function deleteRoomChat(roomId) {
   const r = state.rooms.find((x) => x.room_id === roomId);
   if (!r) return;
   const label = getRoomDisplayName(r);
-  if (!confirm(`"${label}" sohbetini tamamen silmek istediğine emin misin?`)) return;
+  const ok = await openConfirmDialog({
+    title: 'Sohbeti sil',
+    message: `"${label}" sohbeti listeden kalıcı olarak kaldırılacak.`,
+    confirmLabel: 'Sil',
+    danger: true,
+  });
+  if (!ok) return;
   if (state.demoMode) {
     state.rooms = state.rooms.filter((x) => x.room_id !== roomId);
     delete state.demoMessages[roomId];
@@ -2662,12 +2701,12 @@ async function sendMessage() {
             peerBundles: { [state.user.id]: await importPeerPublicBundle(state.qrsa.identity.publicBundle) },
           });
           const encReply = await encryptMessage({
-            plaintext: `⚛ Zero-Trust PFS #${peerDec.ratchetIndex ?? 0} mesajın çözüldü ve RSA-PSS imzası ${peerDec.verified ? 'doğrulandı ✓' : 'kontrol edildi'}.`,
+            plaintext: 'Mesajın ulaştı, birazdan dönüş yapıyorum.',
             roomId: state.activeRoom.room_id, senderId: 'demo-peer-ada', senderIdentity: state.demoPeerIdentity,
             recipientBundles: { [state.user.id]: await importPeerPublicBundle(state.qrsa.identity.publicBundle) },
             quantumEntropy: state.qrsa.quantumEntropy, qrngSource: state.qrsa.qrngSource, bb84Session: state.qrsa.bb84Session,
           });
-          const replyMsg = { id: 'demo-reply-' + Date.now(), room_id: state.activeRoom.room_id, sender: 'Dr. Ada (Kuantum Lab)', sender_id: 'demo-peer-ada', content: encReply.wire, created_at: new Date().toISOString() };
+          const replyMsg = { id: 'demo-reply-' + Date.now(), room_id: state.activeRoom.room_id, sender: 'Ada Yılmaz', sender_id: 'demo-peer-ada', content: encReply.wire, created_at: new Date().toISOString() };
           state.demoMessages[state.activeRoom.room_id].push(replyMsg);
           if (state.activeRoom?.room_id === replyMsg.room_id) await renderMessage(replyMsg);
         }, 550);
@@ -2784,7 +2823,7 @@ async function uploadAndSendAttachment(file, type, transcript = null, { viewOnce
     const ns = state.wpPrefs?.net_stats || {};
     patchWpPrefs({ net_stats: { ...ns, media_sent_kb: (ns.media_sent_kb || 0) + Math.max(1, Math.round(file.size / 1024)) } });
   } catch (e) {
-    alert('Şifreli dosya gönderilemedi: ' + e.message);
+    showAppToast('Dosya gönderilemedi: ' + e.message, true);
   } finally {
     input.placeholder = prev; input.disabled = false;
   }
@@ -2803,16 +2842,16 @@ async function openQuantumInspector() {
 
   body.innerHTML = `
     <div class="q-card">
-      <div class="q-card-title"><span>Zero-Trust BFF + QRSA1 v6</span><span class="q-pill">CSP script-src 'self'</span></div>
+      <div class="q-card-title"><span>Uçtan Uca Şifreleme</span><span class="q-pill">Aktif</span></div>
       <div class="q-stat-grid">
-        <div class="q-stat"><div class="q-stat-label">Asimetrik & PFS</div><div class="q-stat-val">RSA-${state.qrsa.identity.publicBundle.modulusLength} · #${ratchet ? ratchet.step : 0}</div></div>
-        <div class="q-stat"><div class="q-stat-label">Oturum Çerezi</div><div class="q-stat-val">HttpOnly AES-GCM</div></div>
-        <div class="q-stat"><div class="q-stat-label">Kuantum Entropi</div><div class="q-stat-val">${escapeHtml(state.qrsa.qrngSource)}</div></div>
-        <div class="q-stat"><div class="q-stat-label">Kuyruk / 2FA OTP</div><div class="q-stat-val">${outboxCount} bekleyen · ${state.otpVerified ? 'OTP ✓' : 'Hızlı'}</div></div>
+        <div class="q-stat"><div class="q-stat-label">Anahtar &amp; PFS</div><div class="q-stat-val">RSA-${state.qrsa.identity.publicBundle.modulusLength} · #${ratchet ? ratchet.step : 0}</div></div>
+        <div class="q-stat"><div class="q-stat-label">Oturum</div><div class="q-stat-val">HttpOnly AES-GCM</div></div>
+        <div class="q-stat"><div class="q-stat-label">Entropi Kaynağı</div><div class="q-stat-val">${escapeHtml(state.qrsa.qrngSource)}</div></div>
+        <div class="q-stat"><div class="q-stat-label">Kuyruk / 2FA</div><div class="q-stat-val">${outboxCount} bekleyen · ${state.otpVerified ? 'Doğrulandı' : 'Standart'}</div></div>
       </div>
     </div>
     <div class="q-card">
-      <div class="q-card-title"><span>BB84 QKD</span><span class="q-pill ${bb84?.eveDetected ? 'warn' : ''}">${bb84?.eveDetected ? '⚠ Dinleyici (Eve) Tespit Edildi!' : '✓ Kanal Güvenli'}</span></div>
+      <div class="q-card-title"><span>Kanal Bütünlüğü (BB84)</span><span class="q-pill ${bb84?.eveDetected ? 'warn' : ''}">${bb84?.eveDetected ? 'Anomali Tespit Edildi' : 'Kanal Güvenli'}</span></div>
       <div class="q-stat-grid">
         <div class="q-stat"><div class="q-stat-label">Kübit / Elek</div><div class="q-stat-val">${bb84?.numQubits || 128} / ${bb84?.siftedLength || 0}</div></div>
         <div class="q-stat"><div class="q-stat-label">QBER</div><div class="q-stat-val">${((bb84?.qber || 0) * 100).toFixed(2)}%</div></div>
@@ -2837,6 +2876,7 @@ async function openQuantumInspector() {
 function initWhatsAppSettings() {
   if (!wpSettings) {
     wpSettings = createWhatsAppSettingsController({
+      confirmDialog: openConfirmDialog,
       getUser: () => state.user,
       getPrefs: () => state.wpPrefs,
       getRooms: () => state.rooms,
@@ -3314,21 +3354,16 @@ function setupEventDelegation() {
     const file = ev.dataTransfer?.files?.[0];
     if (file && state.activeRoom) openMediaPreviewSheet(file);
   });
-  // Double-click any message bubble -> instant ❤️ reaction + burst animation
+  // Double-click any message bubble -> instant ❤️ reaction
   document.getElementById('messages')?.addEventListener('dblclick', (ev) => {
     const bubble = ev.target.closest('.bubble[data-arg]');
     if (!bubble || state.multiSelectMode || bubble.classList.contains('bubble-deleted')) return;
-    const msgId = bubble.dataset.arg;
-    const heart = document.createElement('span');
-    heart.className = 'double-tap-heart';
-    heart.textContent = '❤️';
-    bubble.parentElement?.appendChild(heart);
-    setTimeout(() => heart.remove(), 700);
-    toggleMessageReaction(msgId, '❤️');
+    toggleMessageReaction(bubble.dataset.arg, '❤️');
   });
   // Global Escape shortcut closes popovers, overlays, reply/edit, or multi-select cleanly
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (confirmResolver) { resolveConfirmDialog(false); return; }
     if (state.activeViewOnceId) { closeViewOnceViewer(); return; }
     document.getElementById('quick-react-bar')?.classList.add('hidden');
     document.getElementById('emoji-autocomplete-bar')?.classList.add('hidden');
@@ -3449,6 +3484,8 @@ function setupEventDelegation() {
     const arg = el.dataset.arg || '';
 
     switch (action) {
+      case 'confirm-dialog-yes': return resolveConfirmDialog(true);
+      case 'confirm-dialog-no': return resolveConfirmDialog(false);
       case 'open-incoming-toast': {
         document.getElementById('incoming-msg-toast')?.classList.add('hidden');
         const targetRoom = state.rooms.find((r) => r.room_id === state.incomingToastRoomId);
@@ -3649,7 +3686,15 @@ function setupEventDelegation() {
         if (!r || !r.other_phone) return;
         closeOverlay('room-quick-actions-overlay');
         const nextBlock = !r.is_blocked;
-        if (nextBlock && !confirm(`${getRoomDisplayName(r)} kişisini engellemek istediğine emin misin?`)) return;
+        if (nextBlock) {
+          const ok = await openConfirmDialog({
+            title: 'Kişiyi engelle',
+            message: `${getRoomDisplayName(r)} artık sana mesaj gönderemeyecek.`,
+            confirmLabel: 'Engelle',
+            danger: true,
+          });
+          if (!ok) return;
+        }
         if (state.demoMode) {
           r.is_blocked = nextBlock;
         } else {
@@ -3727,7 +3772,14 @@ function setupEventDelegation() {
         return;
       case 'ci-report': {
         const r = state.rooms.find((x) => x.room_id === state.quickActionRoomId);
-        if (!r || !confirm(`"${getRoomDisplayName(r)}" sohbetini güvenlik ekibine şikayet etmek istiyor musun?`)) return;
+        if (!r) return;
+        const ok = await openConfirmDialog({
+          title: 'Sohbeti şikayet et',
+          message: `"${getRoomDisplayName(r)}" sohbeti incelenmek üzere bildirilecek.`,
+          confirmLabel: 'Şikayet Et',
+          danger: true,
+        });
+        if (!ok) return;
         if (!state.demoMode) {
           await apiFetch('/api/settings', {
             method: 'POST',
@@ -3993,7 +4045,7 @@ function setupEventDelegation() {
       case 'create-poll': {
         const q = document.getElementById('poll-question').value.trim();
         const opts = [1, 2, 3].map((i) => document.getElementById('poll-opt-' + i).value.trim()).filter(Boolean);
-        if (!q || opts.length < 2) { alert('Soru ve en az 2 seçenek girin.'); return; }
+        if (!q || opts.length < 2) { showAppToast('Soru ve en az 2 seçenek girin.', true); return; }
         closeOverlay('poll-overlay');
         document.getElementById('msg-input').value = JSON.stringify({ __qrsa_type: 'poll', id: 'poll-' + Date.now(), question: q, options: opts });
         return sendMessage();
@@ -4268,11 +4320,11 @@ function setupEventDelegation() {
         state.qrsa.bb84Session = await simulateBB84Session({ numQubits: 128, evePresent: arg === 'eve', entropyBytes: state.qrsa.quantumEntropy });
         return openQuantumInspector();
       case 'copy-pem':
-        await navigator.clipboard?.writeText(state.qrsa.identity.publicBundle.encPem); alert('PEM kopyalandı.'); return;
+        await navigator.clipboard?.writeText(state.qrsa.identity.publicBundle.encPem); showAppToast('Açık anahtar (PEM) kopyalandı.'); return;
       case 'publish-pubkey':
         if (state.activeRoom && !state.demoMode) {
           await apiFetch('/api/messages', { method: 'POST', body: { action: 'send', room_id: state.activeRoom.room_id, content: encodeKeyExchangeWire(state.qrsa.identity.publicBundle) } });
-          alert('Kuantum RSA açık anahtarınız odaya yayınlandı.');
+          showAppToast('Açık anahtarın odaya yayınlandı.');
         }
         return;
       case 'switch-rsa': await initQuantumIdentity(Number(arg), true); return openSettingsDetail('quantum');
@@ -4301,7 +4353,7 @@ function setupEventDelegation() {
       case 'set-font': await saveSettings({ font_scale: arg }); return openSettingsDetail('accessibility');
       case 'set-lang': await saveSettings({ app_language: arg }); return openSettingsDetail('language');
       case 'flush-outbox': await flushPendingOutboxNow(); return openSettingsDetail('storage');
-      case 'copy-invite': await navigator.clipboard?.writeText(window.location.href.split('?')[0]); alert('Link kopyalandı ✓'); return;
+      case 'copy-invite': await navigator.clipboard?.writeText(window.location.href.split('?')[0]); showAppToast('Davet bağlantısı kopyalandı.'); return;
       case 'save-contact': {
         const name = document.getElementById('contact-name').value.trim();
         const phone = normalizeTrPhone(document.getElementById('contact-phone').value.trim());

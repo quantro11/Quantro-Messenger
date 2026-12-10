@@ -70,6 +70,7 @@ test('STRICT CSP AUDIT: index.html and js/* have ZERO inline JS handlers (onclic
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.equal(inlineHandlerRe.test(src), false, `${rel} must contain ZERO inline JS event handlers`);
     assert.equal(/\beval\s*\(/.test(src), false, `${rel} must not use eval()`);
+    assert.equal(/\b(alert|confirm|prompt)\s*\(/.test(src), false, `${rel} must use in-app dialogs/toasts instead of native browser alert/confirm/prompt`);
   }
 
   const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));

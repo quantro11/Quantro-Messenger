@@ -141,11 +141,16 @@ export function createWhatsAppSettingsController(ctx) {
 
   function toast(msg, isError = false) {
     const el = document.getElementById('wp-settings-toast');
-    if (!el) { alert(msg); return; }
+    if (!el) return;
     el.textContent = msg;
     el.className = `wp-toast ${isError ? 'err' : 'ok'}`;
     clearTimeout(el._t);
     el._t = setTimeout(() => { el.className = 'wp-toast hidden'; }, 3200);
+  }
+
+  async function askConfirm(opts) {
+    if (typeof ctx.confirmDialog === 'function') return ctx.confirmDialog(opts);
+    return false;
   }
 
   function langLabel() {
@@ -993,8 +998,8 @@ export function createWhatsAppSettingsController(ctx) {
         </div>
         <h3>Sohbet teması & Önizleme</h3>
         <div class="wp-theme-preview">
-          <div class="wp-prev-bubble them">Merhaba! Kuantum RSA aktif mi?</div>
-          <div class="wp-prev-bubble me" style="background:${esc(curColor)};">Evet, Double Ratchet PFS ile uçtan uca şifreli 🔒</div>
+          <div class="wp-prev-bubble them">Akşam 8'de buluşuyor muyuz?</div>
+          <div class="wp-prev-bubble me" style="background:${esc(curColor)};">Evet, orada olacağım.</div>
         </div>
         <div class="wp-swatch-grid">
           ${CHAT_THEMES.map((th) => `
@@ -1537,7 +1542,13 @@ export function createWhatsAppSettingsController(ctx) {
       case 'delete-account-confirm': {
         const typed = ctx.normalizePhone(document.getElementById('wp-del-phone')?.value.trim());
         if (!typed || typed !== u.identifier) { toast('Telefon numarası hesabınızla eşleşmiyor.', true); return; }
-        if (!confirm('Hesabınız ve tüm verileriniz kalıcı olarak silinecek. Emin misiniz?')) return;
+        const ok = await askConfirm({
+          title: 'Hesabı kalıcı olarak sil',
+          message: 'Hesabın, profilin ve tüm sohbet üyeliklerin kalıcı olarak silinecek.',
+          confirmLabel: 'Hesabı Sil',
+          danger: true,
+        });
+        if (!ok) return;
         try {
           await ctx.deleteAccount();
           closeAll();
@@ -1566,7 +1577,7 @@ export function createWhatsAppSettingsController(ctx) {
         if (!/^\d{6}$/.test(pin)) { toast('Kilit PIN\'i tam olarak 6 rakam olmalıdır.', true); return; }
         const hash = await hashPinPBKDF2(pin);
         await ctx.patchPrefs({ app_lock_enabled: true, app_lock_pin_hash: hash });
-        toast('Uygulama kilidi etkinleştirildi 🔒');
+        toast('Uygulama kilidi etkinleştirildi.');
         return renderRoute('privacy:app_lock');
       }
       case 'disable-app-lock':
@@ -1612,7 +1623,7 @@ export function createWhatsAppSettingsController(ctx) {
           a.href = url; a.download = `quantro-yedek-${Date.now()}.qbackup`;
           document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
           await ctx.patchPrefs({ last_backup_at: new Date().toISOString() });
-          toast('Şifreli .qbackup yedeği indirildi 🔒');
+          toast('Şifreli .qbackup yedeği indirildi.');
           return renderRoute('chats:backup');
         } catch (err) { toast(err.message, true); return; }
       }
@@ -1637,18 +1648,24 @@ export function createWhatsAppSettingsController(ctx) {
         toast('Sohbet geçmişi dışa aktarıldı ✓');
         return;
       }
-      case 'archive-all-chats':
-        if (!confirm('Tüm sohbetleriniz arşivlensin mi?')) return;
-        try { await ctx.archiveAllChats(); toast('Tüm sohbetler arşivlendi ✓'); } catch (err) { toast(err.message, true); }
+      case 'archive-all-chats': {
+        const ok = await askConfirm({ title: 'Tüm sohbetleri arşivle', message: 'Aktif sohbetlerinin tamamı Arşivlenmiş klasörüne taşınacak.', confirmLabel: 'Arşivle' });
+        if (!ok) return;
+        try { await ctx.archiveAllChats(); toast('Tüm sohbetler arşivlendi.'); } catch (err) { toast(err.message, true); }
         return;
-      case 'clear-all-chats':
-        if (!confirm('Gönderdiğiniz tüm mesaj içerikleri temizlensin mi?')) return;
-        try { await ctx.clearAllChats(); toast('Tüm mesajlarınız temizlendi ✓'); } catch (err) { toast(err.message, true); }
+      }
+      case 'clear-all-chats': {
+        const ok = await askConfirm({ title: 'Tüm mesajları temizle', message: 'Gönderdiğin tüm mesaj içerikleri temizlenecek.', confirmLabel: 'Temizle', danger: true });
+        if (!ok) return;
+        try { await ctx.clearAllChats(); toast('Tüm mesajlarınız temizlendi.'); } catch (err) { toast(err.message, true); }
         return;
-      case 'delete-all-chats':
-        if (!confirm('Tüm sohbet odalarından ayrılıp sohbet listesi silinsin mi?')) return;
-        try { await ctx.deleteAllChats(); toast('Tüm sohbetler silindi'); } catch (err) { toast(err.message, true); }
+      }
+      case 'delete-all-chats': {
+        const ok = await askConfirm({ title: 'Tüm sohbetleri sil', message: 'Tüm sohbet odalarından ayrılıp sohbet listen temizlenecek.', confirmLabel: 'Hepsini Sil', danger: true });
+        if (!ok) return;
+        try { await ctx.deleteAllChats(); toast('Tüm sohbetler silindi.'); } catch (err) { toast(err.message, true); }
         return;
+      }
       case 'set-theme-db':
         await ctx.saveDbSettings({ theme: arg });
         return renderRoute('appearance');
