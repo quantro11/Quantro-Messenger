@@ -2367,8 +2367,50 @@ function closeActiveRoom() {
   renderRoomList();
 }
 
+function renderChatSkeleton(box) {
+  if (!box) return;
+  box.innerHTML = `<div class="msg-skeleton-wrap" aria-hidden="true">
+    <div class="skel-row them"><div class="skel-bubble skel-w-md"></div></div>
+    <div class="skel-row me"><div class="skel-bubble skel-w-sm"></div></div>
+    <div class="skel-row them"><div class="skel-bubble skel-w-lg"></div></div>
+    <div class="skel-row me"><div class="skel-bubble skel-w-md"></div></div>
+  </div>`;
+}
+
+function applyMessageClustering(box) {
+  if (!box) return;
+  const rows = Array.from(box.querySelectorAll('.msg-row[data-message-id]'));
+  for (let i = 0; i < rows.length; i++) {
+    const cur = rows[i];
+    cur.classList.remove('cluster-first', 'cluster-mid', 'cluster-last');
+    const prev = cur.previousElementSibling;
+    const next = cur.nextElementSibling;
+    const curSender = cur.dataset.senderId || '';
+    const curTs = cur.dataset.createdAt ? Date.parse(cur.dataset.createdAt) : 0;
+
+    const samePrev = Boolean(
+      prev?.classList?.contains('msg-row') &&
+      (prev.dataset.senderId || '') === curSender &&
+      curSender &&
+      Math.abs(curTs - (prev.dataset.createdAt ? Date.parse(prev.dataset.createdAt) : 0)) <= 180_000,
+    );
+    const sameNext = Boolean(
+      next?.classList?.contains('msg-row') &&
+      (next.dataset.senderId || '') === curSender &&
+      curSender &&
+      Math.abs((next.dataset.createdAt ? Date.parse(next.dataset.createdAt) : 0) - curTs) <= 180_000,
+    );
+
+    if (samePrev && sameNext) cur.classList.add('cluster-mid');
+    else if (!samePrev && sameNext) cur.classList.add('cluster-first');
+    else if (samePrev && !sameNext) cur.classList.add('cluster-last');
+  }
+}
+
 async function loadMessages(isPoll = false) {
   if (!state.activeRoom) return;
+  const boxEl = document.getElementById('messages');
+  if (!isPoll && !state.demoMode && boxEl) renderChatSkeleton(boxEl);
   let data = [];
   let ticks = [];
   let reactions = [];
@@ -2446,6 +2488,7 @@ async function loadMessages(isPoll = false) {
       if (state.wpPrefs?.conversation_tones) playSynthTone('recv_pop');
     }
   }
+  applyMessageClustering(box);
   applyTicks(ticks);
   applyReactions(reactions);
   if (state.multiSelectMode) updateMultiSelectBar();
@@ -2498,6 +2541,7 @@ async function loadOlderMessages() {
       await renderMessage(m, { autoScroll: false, insertBeforeEl: anchor, skipDateDivider: true });
     }
     rebuildDateDividers(box);
+    applyMessageClustering(box);
     state.activeMessagesCache.sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
 
     if (!state.hasMoreMessages || !state.oldestMessageCursor) {
@@ -2629,11 +2673,13 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
     row = document.createElement('div');
     row.dataset.messageId = m.id || '';
     row.dataset.createdAt = m.created_at || '';
+    row.dataset.senderId = m.sender_id || '';
     if (insertBeforeEl) box.insertBefore(row, insertBeforeEl);
     else box.appendChild(row);
     bindSwipeToReply(row, m.id);
-  } else if (m.created_at) {
-    row.dataset.createdAt = m.created_at;
+  } else {
+    if (m.created_at) row.dataset.createdAt = m.created_at;
+    if (m.sender_id) row.dataset.senderId = m.sender_id;
   }
   const selCls = state.multiSelectMode ? (' selecting' + (state.selectedMessageIds.has(m.id) ? ' selected' : '')) : '';
   row.className = 'msg-row ' + (mine ? 'me' : 'them') + (isNewIncoming ? ' msg-incoming-pop' : '') + selCls;
@@ -2771,6 +2817,7 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
     </div>
     <div class="reactions-row" id="reactions-${escapeHtml(m.id)}"></div>`;
   if (!isViewOnceMedia) hydrateAttachments(row, m, encAttachmentDesc);
+  if (!skipDateDivider) applyMessageClustering(box);
   if (autoScroll) box.scrollTop = box.scrollHeight;
 }
 
@@ -4610,6 +4657,19 @@ if (typeof window !== 'undefined') {
       if ((state.user?.theme || localStorage.getItem('quantro_theme')) === 'system') {
         if (state.user) applyUserPreferences();
         else applyThemeMode('system');
+      }
+    });
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        const search = document.getElementById('sidebar-search-input');
+        if (!search || !state.user) return;
+        e.preventDefault();
+        if (isMobile()) {
+          document.getElementById('sidebar')?.classList.remove('mobile-hidden');
+          document.getElementById('chat-pane')?.classList.add('mobile-hidden');
+        }
+        search.focus();
+        search.select();
       }
     });
     setupEventDelegation();

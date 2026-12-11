@@ -26,6 +26,12 @@
   --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.22);
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.38);
   --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.54);
+  --r-xs: 8px;
+  --r-sm: 12px;
+  --r-md: 16px;
+  --r-lg: 20px;
+  --r-xl: 26px;
+  --r-pill: 999px;
   --ease: cubic-bezier(.22, .61, .36, 1);
 }
 
@@ -1470,3 +1476,96 @@ body.theme-light .wp-switch::after { background: #ffffff; box-shadow: 0 1px 3px 
 }
 .load-older-pill:hover { background: var(--panel-2); border-color: var(--accent-border); }
 .load-older-pill:disabled { opacity: .55; cursor: default; }
+
+/* ---------------- v16.0 Staff Product Design — Clustering, Skeletons, Editorial Empty & Header ---------------- */
+.chat-empty {
+  max-width: 400px;
+}
+.chat-empty-wordmark {
+  font-size: 12px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--cyan); margin-bottom: 12px; opacity: 0.9;
+}
+.chat-empty h2 {
+  font-size: 24px; font-weight: 600; letter-spacing: -0.03em; margin: 0 0 8px; color: var(--text);
+}
+.chat-empty p {
+  font-size: 14px; line-height: 1.55; color: var(--muted); max-width: 310px; margin: 0;
+}
+.chat-empty-actions {
+  display: flex; align-items: center; gap: 12px; margin-top: 22px; flex-wrap: wrap; justify-content: center;
+}
+.chat-empty-btn {
+  border: 0; border-radius: var(--r-pill); padding: 10px 20px;
+  background: var(--cyan); color: var(--accent-fg);
+  font-family: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), var(--shadow-sm);
+  transition: background .16s var(--ease), transform .12s var(--ease);
+}
+.chat-empty-btn:hover { background: var(--cyan-hover); }
+.chat-empty-btn:active { transform: scale(.97); }
+.chat-empty-kbd {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted);
+}
+.chat-empty-kbd kbd {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px;
+  padding: 2px 6px; border-radius: 6px; background: var(--panel);
+  border: 1px solid var(--line-strong); color: var(--text);
+}
+@media (max-width: 859px) { .chat-empty-kbd { display: none; } }
+
+/* Decluttered 4-action header + whisper-quiet inline E2EE lock */
+.rname-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.header-e2ee-dot {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border: 0; background: transparent; padding: 0;
+  color: var(--muted); cursor: pointer; flex-shrink: 0; border-radius: 6px;
+  transition: color .15s var(--ease), background .15s var(--ease);
+}
+.header-e2ee-dot .icon { width: 13px; height: 13px; }
+.header-e2ee-dot:hover { color: var(--cyan); background: var(--accent-soft); }
+.room-header-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+
+/* Native flagship Message Clustering (consecutive same-sender messages within 3 min) */
+.msg-row { margin-bottom: 8px; }
+.msg-row.cluster-first,
+.msg-row.cluster-mid { margin-bottom: 2px; }
+.msg-row.cluster-mid .msg-sender,
+.msg-row.cluster-last .msg-sender { display: none; }
+
+.msg-row.me.cluster-first .bubble { border-bottom-right-radius: 6px; }
+.msg-row.me.cluster-mid .bubble { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
+.msg-row.me.cluster-last .bubble { border-top-right-radius: 6px; border-bottom-right-radius: 18px; }
+
+.msg-row.them.cluster-first .bubble { border-bottom-left-radius: 6px; }
+.msg-row.them.cluster-mid .bubble { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
+.msg-row.them.cluster-last .bubble { border-top-left-radius: 6px; border-bottom-left-radius: 18px; }
+
+/* Calm matte chat loading skeleton (eliminates blank pop on room switch) */
+.msg-skeleton-wrap {
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 0; margin-top: 8px;
+}
+.skel-row { display: flex; }
+.skel-row.me { justify-content: flex-end; }
+.skel-row.them { justify-content: flex-start; }
+.skel-bubble {
+  height: 44px; border-radius: var(--r-lg);
+  background: var(--panel); border: 1px solid var(--line);
+  position: relative; overflow: hidden;
+}
+.skel-bubble::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, var(--inset-light), transparent);
+  transform: translateX(-100%);
+  animation: skelShimmer 1.3s ease-in-out infinite;
+}
+@keyframes skelShimmer {
+  100% { transform: translateX(100%); }
+}
+.skel-w-sm { width: 150px; }
+.skel-w-md { width: 230px; }
+.skel-w-lg { width: 290px; height: 58px; }
+
+/* Harmonized theme transitions */
+.sidebar, .chat-pane, .room-header, .composer, .bubble, .room-item, .settings-page {
+  transition: background-color .2s var(--ease), border-color .2s var(--ease), color .2s var(--ease);
+}
