@@ -140,6 +140,29 @@ export function invalidateCachedSessionVersion(uid) {
   if (uid) svCache.delete(String(uid));
 }
 
+export async function getCachedSessionVersionDistributed(uid) {
+  if (!uid) return null;
+  const data = await redisPipeline([['GET', `sv:${uid}`]]);
+  if (data) {
+    const raw = data?.[0]?.result;
+    if (raw !== null && raw !== undefined) return Number(raw);
+    return null;
+  }
+  return getCachedSessionVersion(uid);
+}
+
+export async function setCachedSessionVersionDistributed(uid, sv) {
+  if (!uid || typeof sv !== 'number') return;
+  setCachedSessionVersion(uid, sv);
+  await redisPipeline([['SET', `sv:${uid}`, String(sv), 'EX', 60]]);
+}
+
+export async function invalidateCachedSessionVersionDistributed(uid) {
+  if (!uid) return;
+  invalidateCachedSessionVersion(uid);
+  await redisPipeline([['DEL', `sv:${uid}`]]);
+}
+
 export function hashAccountPassword(password) {
   const pw = String(password ?? '');
   if (pw.length < 6 || pw.length > 128) {

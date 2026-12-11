@@ -1,9 +1,12 @@
 /**
- * Quantro Messenger v15.0 — High-Scale Visibility-Aware Realtime & Multi-Tab Sync Client
- * - Pauses SSE streams when tab is hidden (cuts background server/DB load by ~80%).
+ * Quantro Messenger v15.1 — High-Scale Single-Leader Visibility-Aware Realtime Client
+ * - Single-Leader Multi-Tab Election via Web Locks API (navigator.locks):
+ *   Only ONE tab per browser opens the SSE stream and broadcasts events to follower tabs.
+ * - Pauses SSE when tab is hidden (cuts background server/DB load by ~80%).
  * - Applies randomized exponential jitter on reconnects (prevents thundering-herd storms).
- * - Syncs events across same-origin tabs via BroadcastChannel without multiplying connections.
  */
+
+const LEADER_LOCK_NAME = 'quantro_realtime_leader_v15';
 
 export function computeJitteredDelay(attempt = 0, baseMs = 1500, maxMs = 30_000, randFn = Math.random) {
   const exp = Math.min(maxMs, baseMs * Math.pow(1.6, Math.min(attempt, 8)));
@@ -29,6 +32,8 @@ export class HighScaleRealtimeClient {
 
     this.es = null;
     this.running = false;
+    this.isLeader = false;
+    this._releaseLockFn = null;
     this.reconnectTimer = null;
     this.reconnectAttempt = 0;
     this.channel = null;
@@ -44,6 +49,11 @@ export class HighScaleRealtimeClient {
           if (msg.type === 'rooms') this.onRooms(msg.payload);
           else if (msg.type === 'typing') this.onTyping(msg.payload);
           else if (msg.type === 'call') this.onCallSignals(msg.payload);
+          else if (msg.type === 'leader_released' && this.running && !this.isLeader) {
+            if (typeof document === 'undefined' || !document.hidden) {
+              this._tryAcquireLeadership();
+            }
+          }
         };
       } catch { this.channel = null; }
     }
@@ -52,6 +62,48 @@ export class HighScaleRealtimeClient {
   _broadcast(type, payload) {
     if (!this.channel) return;
     try { this.channel.postMessage({ from: this._tabId, type, payload }); } catch { /* ignore */ }
+  }
+
+  _releaseLeadership() {
+    this._closeStream();
+    if (this._releaseLockFn) {
+      const fn = this._releaseLockFn;
+      this._releaseLockFn = null;
+      this.isLeader = false;
+      fn();
+      this._broadcast('leader_released', { ts: Date.now() });
+    } else {
+      this.isLeader = false;
+    }
+  }
+
+  _tryAcquireLeadership() {
+    if (!this.running || this.isLeader) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      navigator.locks.request(LEADER_LOCK_NAME, { ifAvailable: true }, (lock) => {
+        if (!lock) {
+          // Another tab already owns the SSE stream — stay a zero-connection follower!
+          this.isLeader = false;
+          return;
+        }
+        this.isLeader = true;
+        this.reconnectAttempt = 0;
+        this._connect();
+        return new Promise((resolve) => {
+          this._releaseLockFn = resolve;
+        });
+      }).catch(() => {
+        // Fallback if Web Locks blocked in private context
+        this.isLeader = true;
+        this._connect();
+      });
+      return;
+    }
+
+    this.isLeader = true;
+    this._connect();
   }
 
   start() {
@@ -63,31 +115,36 @@ export class HighScaleRealtimeClient {
       this._onVisibility = () => {
         if (!this.running) return;
         if (document.hidden) {
-          this._closeStream();
+          this._releaseLeadership();
         } else {
           this.reconnectAttempt = 0;
-          this._connect();
+          this._tryAcquireLeadership();
         }
       };
       document.addEventListener('visibilitychange', this._onVisibility);
     }
 
     if (typeof document === 'undefined' || !document.hidden) {
-      this._connect();
+      this._tryAcquireLeadership();
     }
   }
 
   restart() {
-    this._closeStream();
-    if (this.running && (typeof document === 'undefined' || !document.hidden)) {
-      this.reconnectAttempt = 0;
-      this._connect();
+    if (!this.running) return;
+    if (this.isLeader) {
+      this._closeStream();
+      if (typeof document === 'undefined' || !document.hidden) {
+        this.reconnectAttempt = 0;
+        this._connect();
+      }
+    } else if (typeof document === 'undefined' || !document.hidden) {
+      this._tryAcquireLeadership();
     }
   }
 
   stop() {
     this.running = false;
-    this._closeStream();
+    this._releaseLeadership();
     if (typeof document !== 'undefined' && this._onVisibility) {
       document.removeEventListener('visibilitychange', this._onVisibility);
       this._onVisibility = null;
@@ -106,13 +163,13 @@ export class HighScaleRealtimeClient {
   }
 
   _scheduleReconnect() {
-    if (!this.running) return;
+    if (!this.running || !this.isLeader) return;
     if (typeof document !== 'undefined' && document.hidden) return;
     const delay = computeJitteredDelay(this.reconnectAttempt);
     this.reconnectAttempt = Math.min(this.reconnectAttempt + 1, 8);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      if (this.running && (typeof document === 'undefined' || !document.hidden)) {
+      if (this.running && this.isLeader && (typeof document === 'undefined' || !document.hidden)) {
         this._connect();
       }
     }, delay);
@@ -120,6 +177,7 @@ export class HighScaleRealtimeClient {
 
   _connect() {
     this._closeStream();
+    if (!this.isLeader) return;
     if (typeof EventSource === 'undefined') {
       this.onFallbackPoll();
       this._scheduleReconnect();

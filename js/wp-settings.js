@@ -1,5 +1,10 @@
 import { LANGUAGES } from './i18n.js';
 import {
+  createDeviceTransferOffer,
+  decryptDeviceTransferBundle,
+  encryptDeviceTransferBundle,
+} from './quantum-rsa.js';
+import {
   APP_ICONS,
   CALL_RINGTONES,
   CHAT_THEMES,
@@ -138,6 +143,8 @@ export function createWhatsAppSettingsController(ctx) {
   let cachedAudit = null;
   let activePairingCode = null;
   let activeListEditId = null;
+  let activeTransferOffer = null;
+  let lastTransferBundle = '';
 
   function getPrefs() { return ctx.getPrefs(); }
   function getUser() { return ctx.getUser(); }
@@ -976,13 +983,33 @@ export function createWhatsAppSettingsController(ctx) {
     }
 
     if (route === 'chats:transfer') {
-      setDetailTitle('Sohbetleri aktar');
+      setDetailTitle('Sohbetleri aktar (ECDH)');
+      const offerJson = activeTransferOffer ? JSON.stringify({ code: activeTransferOffer.pairingCode, pub: activeTransferOffer.publicJwk }) : '';
       box.innerHTML = `
         <div class="wp-info-banner">
-          <strong>Cihazlar Arası Şifreli Aktarım</strong>
-          <div class="wp-t-sub">Ayarlarınızı, yıldızlı mesajlarınızı, RSA-4096 kimliğinizi ve sohbet tercihlerinizi şifreli paketle yeni cihaza taşıyın.</div>
+          <strong>Ephemeral ECDH P-256 Cihazdan Cihaza Aktarım</strong>
+          <div class="wp-t-sub">Sunucu veriyi asla görmez. Yeni cihazda tek kullanımlık ECDH teklifi üretin, eski cihazda şifreleyip aktarın.</div>
         </div>
-        <button type="button" class="btn btn-primary" data-wp-action="nav" data-arg="chats:backup">Şifreli Aktarım Paketi Oluştur / Yükle</button>`;
+        <h3>1. Yeni Cihaz (Veri Al)</h3>
+        <button type="button" class="btn btn-primary" data-wp-action="ecdh-create-offer">Tek Kullanımlık ECDH Teklifi Üret</button>
+        ${activeTransferOffer ? `
+          <div class="wp-qr-card" style="margin-top:10px;">
+            <div class="wp-t-sub">Eşleştirme Kodu</div>
+            <div class="wp-pairing-code mono">${esc(activeTransferOffer.pairingCode)}</div>
+            <label class="field-label" for="wp-ecdh-offer-out" style="width:100%;">Açık ECDH Teklif Kodu (eski cihaza kopyala)</label>
+            <textarea id="wp-ecdh-offer-out" class="pem-box" readonly>${esc(offerJson)}</textarea>
+            <label class="field-label" for="wp-ecdh-bundle-in" style="width:100%;">Eski Cihazdan Gelen Şifreli Paketi Yapıştır</label>
+            <textarea id="wp-ecdh-bundle-in" class="pem-box" placeholder='{"v":1,"alg":"ECDH-P256..."}'></textarea>
+            <button type="button" class="btn btn-primary" data-wp-action="ecdh-decrypt-bundle">Şifreyi Çöz ve Cihaza Aktar</button>
+          </div>` : ''}
+        <h3>2. Eski Cihaz (Şifreli Gönder)</h3>
+        <label class="field-label" for="wp-ecdh-offer-in">Yeni Cihazın ECDH Teklif Kodunu Yapıştır</label>
+        <textarea id="wp-ecdh-offer-in" class="pem-box" placeholder='{"code":"QTR-...","pub":{"kty":"EC",...}}'></textarea>
+        <button type="button" class="btn btn-secondary" data-wp-action="ecdh-encrypt-bundle">Verilerimi ECDH ile Şifrele</button>
+        ${lastTransferBundle ? `
+          <label class="field-label" for="wp-ecdh-bundle-out">Şifreli Aktarım Paketi (yeni cihaza kopyala)</label>
+          <textarea id="wp-ecdh-bundle-out" class="pem-box" readonly>${esc(lastTransferBundle)}</textarea>` : ''}
+        <button type="button" class="btn btn-secondary" style="margin-top:16px;" data-wp-action="nav" data-arg="chats:backup">Dosya Olarak Yedekle (.qbackup)</button>`;
       return;
     }
 
@@ -1710,6 +1737,47 @@ export function createWhatsAppSettingsController(ctx) {
         if (!ok) return;
         try { await ctx.deleteAllChats(); toast('Tüm sohbetler silindi.'); } catch (err) { toast(err.message, true); }
         return;
+      }
+      case 'ecdh-create-offer': {
+        try {
+          const code = generatePairingCode();
+          activeTransferOffer = await createDeviceTransferOffer(code);
+          toast('Ephemeral ECDH aktarım teklifi oluşturuldu.');
+          return renderRoute('chats:transfer');
+        } catch (err) { toast(err.message || 'Teklif üretilemedi.', true); return; }
+      }
+      case 'ecdh-encrypt-bundle': {
+        const raw = document.getElementById('wp-ecdh-offer-in')?.value.trim() || '';
+        if (!raw) { toast('Yeni cihazın ECDH teklif kodunu yapıştırın.', true); return; }
+        try {
+          const offer = JSON.parse(raw);
+          const payload = await ctx.collectBackupData();
+          const bundle = await encryptDeviceTransferBundle({
+            payload,
+            receiverPublicJwk: offer.pub,
+            pairingCode: offer.code,
+          });
+          lastTransferBundle = JSON.stringify(bundle);
+          toast('Veriler ephemeral ECDH + AES-256-GCM ile şifrelendi.');
+          return renderRoute('chats:transfer');
+        } catch (err) { toast('Teklif kodu geçersiz veya şifreleme başarısız.', true); return; }
+      }
+      case 'ecdh-decrypt-bundle': {
+        if (!activeTransferOffer) { toast('Önce yeni cihazda ECDH teklifi üretin.', true); return; }
+        const raw = document.getElementById('wp-ecdh-bundle-in')?.value.trim() || '';
+        if (!raw) { toast('Şifreli aktarım paketini yapıştırın.', true); return; }
+        try {
+          const bundle = JSON.parse(raw);
+          const restored = await decryptDeviceTransferBundle({
+            bundle,
+            receiverPrivateKey: activeTransferOffer.privateKey,
+            pairingCode: activeTransferOffer.pairingCode,
+          });
+          await ctx.applyBackupData(restored);
+          activeTransferOffer = null;
+          toast('Veriler ECDH kanalıyla doğrulandı ve cihaza aktarıldı.');
+          return renderRoute('chats:transfer');
+        } catch { toast('Şifre çözme başarısız — eşleştirme kodu veya paket bozuk.', true); return; }
       }
       case 'save-account-password': {
         const curPass = document.getElementById('wp-cur-pass')?.value || '';

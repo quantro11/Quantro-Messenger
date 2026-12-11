@@ -61,3 +61,25 @@ export function releaseFocusTrap(restoreFocus = true) {
   }
   previousFocus = null;
 }
+
+/**
+ * Automatically traps keyboard focus inside ANY modal/overlay/viewer in the app
+ * whenever its `.hidden` class is removed, and restores focus when hidden again.
+ */
+export function attachUniversalModalFocusTraps() {
+  if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return null;
+  const targets = document.querySelectorAll('.overlay, .settings-modal, .vo-viewer');
+  const observer = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      const el = m.target;
+      if (!(el instanceof HTMLElement)) continue;
+      if (!el.classList.contains('hidden')) {
+        activateFocusTrap(el);
+      } else if (activeContainer === el) {
+        releaseFocusTrap(true);
+      }
+    }
+  });
+  targets.forEach((el) => observer.observe(el, { attributes: true, attributeFilter: ['class'] }));
+  return observer;
+}

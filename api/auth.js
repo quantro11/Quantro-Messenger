@@ -5,16 +5,16 @@ import {
   checkAccountLockoutDistributed,
   checkRateLimitDistributed,
   clearAccountFailuresDistributed,
-  getCachedSessionVersion,
+  getCachedSessionVersionDistributed,
   getClientIp,
   getSessionFromRequest,
   hashAccountPassword,
-  invalidateCachedSessionVersion,
+  invalidateCachedSessionVersionDistributed,
   isTrustedOrigin,
   logSecurityEvent,
   parseJsonBody,
   recordAccountFailureDistributed,
-  setCachedSessionVersion,
+  setCachedSessionVersionDistributed,
   signSessionToken,
   validateDisplayName,
   validatePhone,
@@ -170,8 +170,8 @@ export async function ensureFreshDbSession(req, res) {
   }
 
   if (session.sbAccess) {
-    // Enforce server-side session_version revocation using 5s L1 cache + indexed DB PK lookup
-    const cachedSv = getCachedSessionVersion(session.uid);
+    // Enforce server-side session_version revocation using Redis/L1 cache + indexed DB PK lookup
+    const cachedSv = await getCachedSessionVersionDistributed(session.uid);
     if (cachedSv !== null) {
       if (Number(session.sv || 1) < cachedSv) {
         res.setHeader('Set-Cookie', buildClearCookieHeader(isHttpsRequest(req)));
@@ -183,7 +183,7 @@ export async function ensureFreshDbSession(req, res) {
     try {
       const dbSv = await callSupabaseRpc('get_my_session_version', {}, session.sbAccess);
       if (typeof dbSv === 'number') {
-        setCachedSessionVersion(session.uid, dbSv);
+        await setCachedSessionVersionDistributed(session.uid, dbSv);
         if (Number(session.sv || 1) < dbSv) {
           res.setHeader('Set-Cookie', buildClearCookieHeader(isHttpsRequest(req)));
           logSecurityEvent('session_revoked_rejected', { phone: session.phone, ip: getClientIp(req) });
@@ -335,7 +335,7 @@ export default async function handler(req, res) {
         return res.status(502).json({ ok: false, error: err.message || 'Oturumlar sonlandırılamadı.' });
       }
     }
-    invalidateCachedSessionVersion(session.uid);
+    await invalidateCachedSessionVersionDistributed(session.uid);
     const freshToken = signSessionToken({
       uid: session.uid,
       phone: session.phone,
@@ -382,7 +382,7 @@ export default async function handler(req, res) {
         return res.status(401).json({ ok: false, error: 'Mevcut şifre hatalı.' });
       }
       const nextSv = Number(await callSupabaseRpc('set_my_account_password', { p_password_hash: newHash }, session.sbAccess)) || (Number(session.sv || 1) + 1);
-      invalidateCachedSessionVersion(session.uid);
+      await invalidateCachedSessionVersionDistributed(session.uid);
       const freshToken = signSessionToken({
         uid: session.uid, phone: session.phone, name: session.name, otp: session.otp, sv: nextSv,
         sbAccess: session.sbAccess, sbRefresh: session.sbRefresh,

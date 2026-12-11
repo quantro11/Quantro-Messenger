@@ -166,12 +166,21 @@ test('v15 High-Scale SQL Architecture, Single-Query Delta SSE & Zero-Leak New Mo
   assert.ok(sql.includes('FORCE ROW LEVEL SECURITY'));
   assert.ok(sql.includes('auth.uid()'));
   assert.ok(sql.includes('get_realtime_delta'));
+  assert.ok(sql.includes('LEFT JOIN LATERAL'), 'get_realtime_delta must use O(rooms) LATERAL lookup instead of scanning all messages');
+  assert.ok(sql.includes('GREATEST('), 'get_realtime_delta watermark must detect message edits and soft-deletes');
+  assert.equal(/COUNT\s*\(\s*m\.id\s*\)/i.test(sql), false, 'get_realtime_delta must NOT run O(total_messages) COUNT(m.id)');
   assert.ok(sql.includes('idx_room_members_user_room'));
   assert.ok(sql.includes('idx_chat_messages_room_created_desc'));
   assert.ok(sql.includes('idx_call_signals_room_created_desc'));
   assert.ok(sql.includes('idx_typing_indicators_room_updated'));
   assert.equal(/\bEXECUTE\s+format\s*\(/i.test(sql), false);
   assert.equal(/\bEXECUTE\s+'/i.test(sql), false);
+
+  const realtimeClient = fs.readFileSync(path.join(ROOT, 'js/realtime-client.js'), 'utf8');
+  assert.ok(realtimeClient.includes('navigator.locks.request'), 'HighScaleRealtimeClient must use Web Locks single-leader election');
+
+  const wpSettings = fs.readFileSync(path.join(ROOT, 'js/wp-settings.js'), 'utf8');
+  assert.ok(wpSettings.includes('createDeviceTransferOffer') && wpSettings.includes('encryptDeviceTransferBundle') && wpSettings.includes('decryptDeviceTransferBundle'), 'Settings transfer UI must wire real ECDH device transfer');
 
   const realtimeApi = fs.readFileSync(path.join(ROOT, 'api/realtime.js'), 'utf8');
   assert.ok(realtimeApi.includes('get_realtime_delta'), 'api/realtime.js must use single-query get_realtime_delta RPC');

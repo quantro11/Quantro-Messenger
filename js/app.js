@@ -34,7 +34,7 @@ import {
 } from './storage.js';
 import { CALL_STATES, WebRtcCallManager } from './webrtc-call.js';
 import { HighScaleRealtimeClient } from './realtime-client.js';
-import { activateFocusTrap, releaseFocusTrap } from './ui-a11y.js';
+import { activateFocusTrap, attachUniversalModalFocusTraps, releaseFocusTrap } from './ui-a11y.js';
 import {
   applyDynamicAppIcon,
   detectDeviceInfo,
@@ -4613,6 +4613,7 @@ if (typeof window !== 'undefined') {
       }
     });
     setupEventDelegation();
+    attachUniversalModalFocusTraps();
     tryAutoRestoreSession();
   };
   if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', boot);

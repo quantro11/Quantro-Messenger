@@ -95,11 +95,26 @@ BEGIN
       ) t;
   END IF;
 
-  -- 3. Cheap rooms watermark (max message timestamp + count across user's rooms)
-  SELECT COALESCE(MAX(m.created_at)::TEXT, '') || ':' || COUNT(m.id)::TEXT
+  -- 3. O(rooms) LATERAL watermark (touches only 1 latest message per room; detects inserts, edits & soft-deletes)
+  SELECT COALESCE(
+           MAX(
+             GREATEST(
+               latest.created_at,
+               COALESCE(latest.edited_at, latest.created_at),
+               COALESCE(latest.deleted_at, latest.created_at)
+             )
+           )::TEXT,
+           ''
+         ) || ':' || COUNT(rm.room_id)::TEXT
     INTO v_watermark
     FROM public.room_members rm
-    LEFT JOIN public.chat_messages m ON m.room_id = rm.room_id
+    LEFT JOIN LATERAL (
+      SELECT m.created_at, m.edited_at, m.deleted_at
+        FROM public.chat_messages m
+       WHERE m.room_id = rm.room_id
+       ORDER BY m.created_at DESC
+       LIMIT 1
+    ) latest ON TRUE
    WHERE rm.user_id = v_uid;
 
   RETURN jsonb_build_object(
