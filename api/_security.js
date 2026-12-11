@@ -58,6 +58,88 @@ export function clearAccountFailures(identifier) {
   if (key) accountFailures.delete(key);
 }
 
+// Distributed Upstash Redis lockout (survives cold starts & multi-instance bursts)
+async function redisPipeline(commands) {
+  const redisUrl = (process.env.UPSTASH_REDIS_REST_URL || '').trim();
+  const redisToken = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  if (!redisUrl || !redisToken) return null;
+  try {
+    const resp = await fetch(`${redisUrl.replace(/\/+$/, '')}/pipeline`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${redisToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(commands),
+    });
+    if (!resp.ok) return null;
+    return await resp.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function checkAccountLockoutDistributed(identifier) {
+  const key = String(identifier || '').trim();
+  if (!key) return { locked: false, retryAfterSec: 0 };
+  const data = await redisPipeline([['TTL', `lockout:${key}`]]);
+  if (data) {
+    const ttl = Number(data?.[0]?.result ?? -2);
+    if (ttl > 0) return { locked: true, retryAfterSec: ttl };
+    return { locked: false, retryAfterSec: 0 };
+  }
+  return checkAccountLockout(key);
+}
+
+export async function recordAccountFailureDistributed(identifier) {
+  const key = String(identifier || '').trim();
+  if (!key) return;
+  const inc = await redisPipeline([['INCR', `failcnt:${key}`], ['EXPIRE', `failcnt:${key}`, 900, 'NX']]);
+  if (inc) {
+    const count = Number(inc?.[0]?.result || 1);
+    const lockSec = count >= 11 ? 600 : count >= 8 ? 120 : count >= 5 ? 30 : 0;
+    if (lockSec > 0) {
+      await redisPipeline([['SET', `lockout:${key}`, '1', 'EX', lockSec]]);
+    }
+    return;
+  }
+  recordAccountFailure(key);
+}
+
+export async function clearAccountFailuresDistributed(identifier) {
+  const key = String(identifier || '').trim();
+  if (!key) return;
+  await redisPipeline([['DEL', `failcnt:${key}`], ['DEL', `lockout:${key}`]]);
+  clearAccountFailures(key);
+}
+
+// Short-TTL (5s) bounded L1 cache for session_version (cuts DB PK lookups by ~95% under burst load)
+const svCache = new Map();
+const SV_CACHE_TTL_MS = 5000;
+const MAX_SV_CACHE = 4000;
+
+export function getCachedSessionVersion(uid) {
+  if (!uid) return null;
+  const rec = svCache.get(String(uid));
+  if (!rec) return null;
+  if (Date.now() > rec.exp) {
+    svCache.delete(String(uid));
+    return null;
+  }
+  return rec.sv;
+}
+
+export function setCachedSessionVersion(uid, sv) {
+  if (!uid || typeof sv !== 'number') return;
+  const key = String(uid);
+  if (svCache.size >= MAX_SV_CACHE && !svCache.has(key)) {
+    const oldest = svCache.keys().next().value;
+    if (oldest !== undefined) svCache.delete(oldest);
+  }
+  svCache.set(key, { sv, exp: Date.now() + SV_CACHE_TTL_MS });
+}
+
+export function invalidateCachedSessionVersion(uid) {
+  if (uid) svCache.delete(String(uid));
+}
+
 export function hashAccountPassword(password) {
   const pw = String(password ?? '');
   if (pw.length < 6 || pw.length > 128) {

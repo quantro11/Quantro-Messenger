@@ -2,16 +2,19 @@ import {
   applySecurityHeaders,
   buildClearCookieHeader,
   buildSetCookieHeader,
-  checkAccountLockout,
+  checkAccountLockoutDistributed,
   checkRateLimitDistributed,
-  clearAccountFailures,
+  clearAccountFailuresDistributed,
+  getCachedSessionVersion,
   getClientIp,
   getSessionFromRequest,
   hashAccountPassword,
+  invalidateCachedSessionVersion,
   isTrustedOrigin,
   logSecurityEvent,
   parseJsonBody,
-  recordAccountFailure,
+  recordAccountFailureDistributed,
+  setCachedSessionVersion,
   signSessionToken,
   validateDisplayName,
   validatePhone,
@@ -167,13 +170,25 @@ export async function ensureFreshDbSession(req, res) {
   }
 
   if (session.sbAccess) {
-    // Enforce server-side session_version revocation even when sbAccess JWT has not expired yet!
-    try {
-      const dbSv = await callSupabaseRpc('get_my_session_version', {}, session.sbAccess);
-      if (typeof dbSv === 'number' && Number(session.sv || 1) < dbSv) {
+    // Enforce server-side session_version revocation using 5s L1 cache + indexed DB PK lookup
+    const cachedSv = getCachedSessionVersion(session.uid);
+    if (cachedSv !== null) {
+      if (Number(session.sv || 1) < cachedSv) {
         res.setHeader('Set-Cookie', buildClearCookieHeader(isHttpsRequest(req)));
         logSecurityEvent('session_revoked_rejected', { phone: session.phone, ip: getClientIp(req) });
         return null;
+      }
+      return session;
+    }
+    try {
+      const dbSv = await callSupabaseRpc('get_my_session_version', {}, session.sbAccess);
+      if (typeof dbSv === 'number') {
+        setCachedSessionVersion(session.uid, dbSv);
+        if (Number(session.sv || 1) < dbSv) {
+          res.setHeader('Set-Cookie', buildClearCookieHeader(isHttpsRequest(req)));
+          logSecurityEvent('session_revoked_rejected', { phone: session.phone, ip: getClientIp(req) });
+          return null;
+        }
       }
       return session;
     } catch (err) {
@@ -320,6 +335,7 @@ export default async function handler(req, res) {
         return res.status(502).json({ ok: false, error: err.message || 'Oturumlar sonlandırılamadı.' });
       }
     }
+    invalidateCachedSessionVersion(session.uid);
     const freshToken = signSessionToken({
       uid: session.uid,
       phone: session.phone,
@@ -366,6 +382,7 @@ export default async function handler(req, res) {
         return res.status(401).json({ ok: false, error: 'Mevcut şifre hatalı.' });
       }
       const nextSv = Number(await callSupabaseRpc('set_my_account_password', { p_password_hash: newHash }, session.sbAccess)) || (Number(session.sv || 1) + 1);
+      invalidateCachedSessionVersion(session.uid);
       const freshToken = signSessionToken({
         uid: session.uid, phone: session.phone, name: session.name, otp: session.otp, sv: nextSv,
         sbAccess: session.sbAccess, sbRefresh: session.sbRefresh,
@@ -383,7 +400,7 @@ export default async function handler(req, res) {
     const phone = validatePhone(body.phone);
     if (!phone) return res.status(400).json({ ok: false, error: 'Geçersiz telefon numarası formatı (+905xxxxxxxxx)' });
 
-    const lock = checkAccountLockout(phone);
+    const lock = await checkAccountLockoutDistributed(phone);
     if (lock.locked) {
       res.setHeader('Retry-After', String(lock.retryAfterSec));
       return res.status(429).json({
@@ -398,7 +415,7 @@ export default async function handler(req, res) {
     if (body.otpToken || process.env.REQUIRE_OTP === '1') {
       const check = verifyOtpChallenge({ phone, code: body.otpCode, token: body.otpToken });
       if (!check.valid) {
-        recordAccountFailure(phone);
+        await recordAccountFailureDistributed(phone);
         return res.status(401).json({ ok: false, error: 'OTP doğrulaması başarısız', reason: check.reason });
       }
       otpVerified = true;
@@ -414,11 +431,11 @@ export default async function handler(req, res) {
           return res.status(401).json({ ok: false, code: 'PASSWORD_REQUIRED', error: 'Bu hesap şifre korumalıdır. Lütfen hesap şifrenizi girin.' });
         }
         if (!verifyAccountPassword(suppliedPassword, storedLocalHash)) {
-          recordAccountFailure(phone);
+          await recordAccountFailureDistributed(phone);
           return res.status(401).json({ ok: false, code: 'INVALID_PASSWORD', error: 'Telefon numarası veya şifre hatalı.' });
         }
       }
-      clearAccountFailures(phone);
+      await clearAccountFailuresDistributed(phone);
       const token = signSessionToken({ uid: 'local-test-uid', phone, name: 'Kayıtlı Kullanıcı', otp: otpVerified, sv: getLocalSessionVersion(phone) });
       res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
       return res.status(200).json({
@@ -446,7 +463,7 @@ export default async function handler(req, res) {
           });
         }
         if (!verifyAccountPassword(suppliedPassword, challenge.password_hash)) {
-          recordAccountFailure(phone);
+          await recordAccountFailureDistributed(phone);
           return res.status(401).json({
             ok: false,
             code: 'INVALID_PASSWORD',
@@ -454,7 +471,7 @@ export default async function handler(req, res) {
           });
         }
       }
-      clearAccountFailures(phone);
+      await clearAccountFailuresDistributed(phone);
 
       const userRow = await callSupabaseRpc('chat_login_existing', { p_identifier: phone }, sbAuth.accessToken);
 

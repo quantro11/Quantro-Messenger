@@ -967,3 +967,67 @@ export async function decryptAttachment({
     sha256: actualHash,
   };
 }
+
+// ---------------- Multi-Device Ephemeral ECDH Transfer Protocol (v15.0) ----------------
+
+export async function createDeviceTransferOffer(pairingCode) {
+  const code = String(pairingCode || '').trim().toUpperCase();
+  if (code.length < 6) throw new Error('Pairing code must be at least 6 characters');
+  const dh = await generateEphemeralDhKeyPair();
+  return {
+    pairingCode: code,
+    privateKey: dh.keyPair.privateKey,
+    publicJwk: dh.publicJwk,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export async function encryptDeviceTransferBundle({ payload, receiverPublicJwk, pairingCode }) {
+  const crypto = getCrypto();
+  const code = String(pairingCode || '').trim().toUpperCase();
+  if (!receiverPublicJwk || receiverPublicJwk.kty !== 'EC') throw new Error('Invalid receiver ECDH public key');
+  const senderDh = await generateEphemeralDhKeyPair();
+  const shared = await deriveDhSharedSecret(senderDh.keyPair.privateKey, receiverPublicJwk);
+  const salt = randomBytes(16);
+  const iv = randomBytes(12);
+  const keyBytes = await hkdfDeriveBytes(shared, salt, `QRSA1-DEV-TRANSFER|${code}`, 32);
+  shared.fill(0);
+
+  const aesKey = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt']);
+  keyBytes.fill(0);
+  const aad = textEncoder.encode(`QRSA1-DEV-TRANSFER-AAD|${code}`);
+  const ctBuf = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 },
+    aesKey,
+    textEncoder.encode(JSON.stringify(payload)),
+  );
+  return {
+    v: 1,
+    alg: 'ECDH-P256+HKDF-SHA512+AES-256-GCM',
+    senderPublicJwk: senderDh.publicJwk,
+    salt: bytesToBase64Url(salt),
+    iv: bytesToBase64Url(iv),
+    ct: bytesToBase64Url(new Uint8Array(ctBuf)),
+  };
+}
+
+export async function decryptDeviceTransferBundle({ bundle, receiverPrivateKey, pairingCode }) {
+  const crypto = getCrypto();
+  const code = String(pairingCode || '').trim().toUpperCase();
+  if (!bundle?.senderPublicJwk || !bundle?.salt || !bundle?.iv || !bundle?.ct) {
+    throw new Error('Malformed device transfer bundle');
+  }
+  const shared = await deriveDhSharedSecret(receiverPrivateKey, bundle.senderPublicJwk);
+  const keyBytes = await hkdfDeriveBytes(shared, base64UrlToBytes(bundle.salt), `QRSA1-DEV-TRANSFER|${code}`, 32);
+  shared.fill(0);
+
+  const aesKey = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
+  keyBytes.fill(0);
+  const aad = textEncoder.encode(`QRSA1-DEV-TRANSFER-AAD|${code}`);
+  const ptBuf = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: base64UrlToBytes(bundle.iv), additionalData: aad, tagLength: 128 },
+    aesKey,
+    base64UrlToBytes(bundle.ct),
+  );
+  return JSON.parse(textDecoder.decode(ptBuf));
+}

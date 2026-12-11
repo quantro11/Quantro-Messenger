@@ -33,6 +33,8 @@ import {
   vaultStoreCryptoIdentity,
 } from './storage.js';
 import { CALL_STATES, WebRtcCallManager } from './webrtc-call.js';
+import { HighScaleRealtimeClient } from './realtime-client.js';
+import { activateFocusTrap, releaseFocusTrap } from './ui-a11y.js';
 import {
   applyDynamicAppIcon,
   detectDeviceInfo,
@@ -315,7 +317,10 @@ function showError(elId, message) {
   el.className = 'error-box';
 }
 function clearError(elId) { document.getElementById(elId)?.classList.add('hidden'); }
-function closeOverlay(id) { document.getElementById(id)?.classList.add('hidden'); }
+function closeOverlay(id) {
+  document.getElementById(id)?.classList.add('hidden');
+  releaseFocusTrap(true);
+}
 
 export function normalizeTrPhone(value) {
   let digits = String(value || '').replace(/[^0-9]/g, '');
@@ -847,7 +852,12 @@ function initCallManager() {
   }
 }
 
+let realtimeClient = null;
+
 function stopRealtimeStream() {
+  if (realtimeClient) {
+    realtimeClient.stop();
+  }
   if (sseSource) {
     try { sseSource.close(); } catch { /* noop */ }
     sseSource = null;
@@ -880,35 +890,28 @@ function handleIncomingCallSignals(signals) {
 }
 
 function startRealtimeStream() {
-  stopRealtimeStream();
-  if (state.demoMode || !state.user || typeof EventSource === 'undefined') return;
-  const qs = new URLSearchParams({ mode: 'stream' });
-  if (state.activeRoom?.room_id) qs.set('room_id', state.activeRoom.room_id);
-  if (sseCursor) qs.set('since', sseCursor);
-
-  try {
-    const es = new EventSource(`/api/realtime?${qs.toString()}`);
-    sseSource = es;
-
-    es.addEventListener('typing', (ev) => {
-      try {
-        const d = JSON.parse(ev.data);
-        if (!d.room_id || d.room_id === state.activeRoom?.room_id) renderTypingUsers(d.users || []);
-      } catch { /* ignore */ }
-    });
-
-    es.addEventListener('call', (ev) => {
-      try {
-        const d = JSON.parse(ev.data);
-        if (d.cursor) sseCursor = d.cursor;
-        handleIncomingCallSignals(d.signals || []);
-      } catch { /* ignore */ }
-    });
-
-    es.addEventListener('rooms', (ev) => {
-      try {
-        const d = JSON.parse(ev.data);
-        if (Array.isArray(d.rooms)) {
+  if (state.demoMode || !state.user) {
+    stopRealtimeStream();
+    return;
+  }
+  if (!realtimeClient) {
+    realtimeClient = new HighScaleRealtimeClient({
+      getStreamUrl: () => {
+        if (state.demoMode || !state.user) return null;
+        const qs = new URLSearchParams({ mode: 'stream' });
+        if (state.activeRoom?.room_id) qs.set('room_id', state.activeRoom.room_id);
+        if (sseCursor) qs.set('since', sseCursor);
+        return `/api/realtime?${qs.toString()}`;
+      },
+      onTyping: (d) => {
+        if (!d?.room_id || d.room_id === state.activeRoom?.room_id) renderTypingUsers(d?.users || []);
+      },
+      onCallSignals: (d) => {
+        if (d?.cursor) sseCursor = d.cursor;
+        handleIncomingCallSignals(d?.signals || []);
+      },
+      onRooms: (d) => {
+        if (Array.isArray(d?.rooms)) {
           const prevActiveAt = state.activeRoom
             ? state.rooms.find((r) => r.room_id === state.activeRoom.room_id)?.last_at
             : null;
@@ -920,23 +923,17 @@ function startRealtimeStream() {
             loadMessages(true).catch(() => {});
           }
         }
-      } catch { /* ignore */ }
+      },
+      onHeartbeat: (d) => {
+        if (d?.cursor) sseCursor = d.cursor;
+      },
+      onFallbackPoll: () => {
+        loadRooms().catch(() => {});
+      },
     });
-
-    es.addEventListener('heartbeat', (ev) => {
-      try {
-        const d = JSON.parse(ev.data);
-        if (d.cursor) sseCursor = d.cursor;
-      } catch { /* ignore */ }
-    });
-
-    es.addEventListener('error', () => {
-      // Browser EventSource reconnects automatically; ensure cursor stays fresh
-      if (es.readyState === EventSource.CLOSED && state.user && !state.demoMode) {
-        setTimeout(() => { if (sseSource === es) startRealtimeStream(); }, 1500);
-      }
-    });
-  } catch { /* fallback polling still active */ }
+  }
+  if (realtimeClient.running) realtimeClient.restart();
+  else realtimeClient.start();
 }
 
 function sendTypingStatus(isTyping) {
@@ -1218,11 +1215,13 @@ function openConfirmDialog({ title = 'Onayla', message = '', confirmLabel = 'Ona
       okBtn.style.marginTop = '0';
     }
     overlay.classList.remove('hidden');
+    activateFocusTrap(overlay);
   });
 }
 
 function resolveConfirmDialog(accepted) {
   document.getElementById('confirm-dialog-overlay')?.classList.add('hidden');
+  releaseFocusTrap(true);
   const fn = confirmResolver;
   confirmResolver = null;
   if (fn) fn(Boolean(accepted));
