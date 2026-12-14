@@ -117,4 +117,29 @@ test('v17 Operational Maturity: CI gate, jsconfig, load benchmark, runbook, heal
   assert.ok(sql.includes('cleanup_expired_ephemeral_data'));
   assert.equal(/\bEXECUTE\s+format\s*\(/i.test(sql), false);
   assert.equal(/\bEXECUTE\s+'/i.test(sql), false);
+
+  const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+  assert.ok(Array.isArray(vercelCfg.crons) && vercelCfg.crons.some((c) => c.path === '/api/health?cron=retention'), 'vercel.json must schedule daily KVKK retention cron');
+});
+
+test('v18 Daily KVKK Retention Cron enforces CRON_SECRET (401 without token, 200 with valid Bearer token)', async () => {
+  const prevSecret = process.env.CRON_SECRET;
+  process.env.CRON_SECRET = 'test-cron-secret-v18-xyz';
+  try {
+    const unauth = createMockRes();
+    await healthHandler({ method: 'GET', query: { cron: 'retention' }, headers: {} }, unauth);
+    assert.equal(unauth.statusCode, 401);
+
+    const wrong = createMockRes();
+    await healthHandler({ method: 'GET', query: { cron: 'retention' }, headers: { authorization: 'Bearer wrong-secret' } }, wrong);
+    assert.equal(wrong.statusCode, 401);
+
+    const ok = createMockRes();
+    await healthHandler({ method: 'GET', query: { cron: 'retention' }, headers: { authorization: 'Bearer test-cron-secret-v18-xyz' } }, ok);
+    assert.equal(ok.statusCode, 200);
+    assert.equal(ok.body.ok, true);
+  } finally {
+    if (prevSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = prevSecret;
+  }
 });

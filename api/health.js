@@ -1,11 +1,48 @@
-import { getSupabaseConfig } from './_supabase.js';
+import { timingSafeEqual } from 'node:crypto';
+import { callSupabaseRpc, createAnonymousSupabaseSession, getSupabaseConfig } from './_supabase.js';
 import { getSmsProviderStatus } from './otp.js';
 import { buildIceConfig } from './realtime.js';
+
+function verifyCronSecret(req) {
+  const expected = String(process.env.CRON_SECRET || '').trim();
+  if (!expected) return false;
+  const auth = String(req.headers?.authorization || '');
+  const prefix = 'Bearer ';
+  if (!auth.startsWith(prefix)) return false;
+  const supplied = auth.slice(prefix.length);
+  const a = Buffer.from(supplied, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+async function handleRetentionCron(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (!verifyCronSecret(req)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized cron invocation' });
+  }
+  const db = getSupabaseConfig();
+  if (!db.configured) {
+    return res.status(200).json({ ok: true, skipped: true, reason: 'db_not_configured' });
+  }
+  try {
+    const sbAuth = await createAnonymousSupabaseSession();
+    const result = await callSupabaseRpc('cleanup_expired_ephemeral_data', {}, sbAuth.accessToken);
+    return res.status(200).json({ ok: true, retention: result });
+  } catch (err) {
+    return res.status(502).json({ ok: false, error: err?.message || 'Retention cleanup failed' });
+  }
+}
 
 export default function handler(req, res) {
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET');
     return res.status(405).json({ error: 'Method Not Allowed' });
+  }
+
+  if (req.query?.cron === 'retention') {
+    return handleRetentionCron(req, res);
   }
 
   const db = getSupabaseConfig();
