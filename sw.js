@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quantro-messenger-v18.0.0';
+const CACHE_NAME = 'quantro-messenger-v19.0.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -8,6 +8,7 @@ const SHELL_ASSETS = [
   '/js/webrtc-call.js',
   '/js/api-client.js',
   '/js/chat-render.js',
+  '/js/format-utils.js',
   '/js/realtime-client.js',
   '/js/ui-a11y.js',
   '/js/i18n.js',

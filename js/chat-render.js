@@ -70,3 +70,18 @@ export function rebuildDateDividers(box) {
   }
   return lastKey;
 }
+
+/**
+ * Windowed DOM cap for massive chats (5,000+ messages):
+ * Keeps live DOM capped at maxDomRows (default 250) to preserve 60fps scrolling on mobile.
+ */
+export function pruneOffscreenMessages(box, maxDomRows = 250) {
+  if (!box || maxDomRows < 50) return 0;
+  const rows = box.querySelectorAll('.msg-row[data-message-id]');
+  const excess = rows.length - maxDomRows;
+  if (excess <= 0) return 0;
+  for (let i = 0; i < excess; i++) {
+    rows[i].remove();
+  }
+  return excess;
+}

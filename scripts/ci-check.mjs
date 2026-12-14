@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Quantro Messenger v18.0 — Single-Command Quality & Security Gate
- * Runs syntax checks across all JS/MJS files, builds public/, and executes the full test suite.
+ * Quantro Messenger v19.0 — Unified Static Linter, Security Analyzer, Build & Test Gate
+ * Single source of truth used both locally and in .github/workflows/ci.yml.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -13,16 +13,28 @@ const nodeBin = process.execPath;
 
 const dirsToCheck = ['api', 'js', 'scripts'];
 let checked = 0;
+const lintErrors = [];
+
 for (const dir of dirsToCheck) {
   const full = path.join(ROOT, dir);
   if (!fs.existsSync(full)) continue;
   for (const name of fs.readdirSync(full)) {
     if (!/\.(m?js)$/.test(name)) continue;
-    execFileSync(nodeBin, ['--check', path.join(full, name)], { stdio: 'inherit' });
+    const filePath = path.join(full, name);
+    execFileSync(nodeBin, ['--check', filePath], { stdio: 'inherit' });
+    const src = fs.readFileSync(filePath, 'utf8');
+    if (/\bdebugger\s*;/.test(src)) lintErrors.push(`${dir}/${name}: forbidden debugger statement`);
+    if (dir === 'js' && /\b(eval|Function)\s*\(/.test(src)) lintErrors.push(`${dir}/${name}: forbidden eval/Function`);
+    if (dir === 'js' && /\b(alert|confirm|prompt)\s*\(/.test(src)) lintErrors.push(`${dir}/${name}: forbidden native browser dialog`);
     checked++;
   }
 }
-console.log(`[ci-check] Syntax OK across ${checked} JS/MJS files.`);
+
+if (lintErrors.length) {
+  console.error('[ci-check] STATIC LINT FAILED:\n - ' + lintErrors.join('\n - '));
+  process.exit(1);
+}
+console.log(`[ci-check] Syntax & static lint OK across ${checked} JS/MJS files.`);
 
 execFileSync(nodeBin, [path.join(ROOT, 'scripts', 'migrate.mjs')], { cwd: ROOT, stdio: 'inherit' });
 
@@ -36,4 +48,4 @@ execFileSync(nodeBin, ['--test', ...testFiles], {
   env: { ...process.env, NODE_ENV: 'test' },
   stdio: 'inherit',
 });
-console.log('[ci-check] ALL CHECKS PASSED.');
+console.log('[ci-check] ALL QUALITY, LINT & SECURITY GATES PASSED.');

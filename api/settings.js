@@ -43,6 +43,37 @@ export default async function handler(req, res) {
 
   const session = await ensureFreshDbSession(req, res);
   if (!session) return res.status(401).json({ ok: false, error: 'Oturum doğrulanamadı' });
+
+  // Client telemetry works even if DB is degraded (SRE best practice)
+  if (req.method === 'POST') {
+    const preBody = (() => { try { return parseJsonBody(req, 160_000); } catch { return null; } })();
+    if (preBody?.action === 'client_telemetry') {
+      const kind = String(preBody.kind || 'client_error').replace(/[^a-z0-9_-]/gi, '').slice(0, 32) || 'client_error';
+      const msg = validateSafeText(String(preBody.message || '').slice(0, 240), 240);
+      if (!msg) return res.status(400).json({ ok: false, error: 'Geçersiz telemetri mesajı' });
+      const record = {
+        ts: new Date().toISOString(),
+        type: 'client_telemetry',
+        kind,
+        uid: String(session.uid || '').slice(0, 12),
+        message: msg,
+        route: String(preBody.route || '/').slice(0, 64),
+      };
+      if (process.env.NODE_ENV !== 'test') {
+        try { console.warn(JSON.stringify(record)); } catch { /* ignore */ }
+      }
+      const webhookUrl = String(process.env.ERROR_WEBHOOK_URL || '').trim();
+      if (webhookUrl && /^https:\/\//i.test(webhookUrl)) {
+        fetch(webhookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: `[Quantro ${kind}] ${msg}`, ...record }),
+        }).catch(() => {});
+      }
+      return res.status(200).json({ ok: true, recorded: true });
+    }
+  }
+
   if (!getSupabaseConfig().configured) return res.status(503).json({ ok: false, error: 'Veritabanı yapılandırılmadı' });
 
   const token = session.sbAccess;
@@ -268,6 +299,32 @@ export default async function handler(req, res) {
         p_include_diagnostics: Boolean(body.include_diagnostics),
       }, token);
       return res.status(200).json({ ok: true, feedback_id: id });
+    }
+
+    if (action === 'client_telemetry') {
+      const kind = String(body.kind || 'client_error').replace(/[^a-z0-9_-]/gi, '').slice(0, 32) || 'client_error';
+      const msg = validateSafeText(String(body.message || '').slice(0, 240), 240);
+      if (!msg) return res.status(400).json({ ok: false, error: 'Geçersiz telemetri mesajı' });
+      const record = {
+        ts: new Date().toISOString(),
+        type: 'client_telemetry',
+        kind,
+        uid: String(session.uid || '').slice(0, 12),
+        message: msg,
+        route: String(body.route || '/').slice(0, 64),
+      };
+      if (process.env.NODE_ENV !== 'test') {
+        try { console.warn(JSON.stringify(record)); } catch { /* ignore */ }
+      }
+      const webhookUrl = String(process.env.ERROR_WEBHOOK_URL || '').trim();
+      if (webhookUrl && /^https:\/\//i.test(webhookUrl)) {
+        fetch(webhookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: `[Quantro ${kind}] ${msg}`, ...record }),
+        }).catch(() => {});
+      }
+      return res.status(200).json({ ok: true, recorded: true });
     }
 
     return res.status(400).json({ ok: false, error: 'Geçersiz action' });

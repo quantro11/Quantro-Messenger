@@ -34,9 +34,12 @@ import {
 } from './storage.js';
 import { CALL_STATES, WebRtcCallManager } from './webrtc-call.js';
 import { apiFetch } from './api-client.js';
-import { applyMessageClustering, rebuildDateDividers as rebuildDomDateDividers, renderChatSkeleton } from './chat-render.js';
+import { applyMessageClustering, pruneOffscreenMessages, rebuildDateDividers as rebuildDomDateDividers, renderChatSkeleton } from './chat-render.js';
+import { avatarToneIndex, escapeHtml, initialOf, isLightHex, normalizeTrPhone } from './format-utils.js';
 import { HighScaleRealtimeClient } from './realtime-client.js';
 import { activateFocusTrap, attachUniversalModalFocusTraps, releaseFocusTrap } from './ui-a11y.js';
+
+export { normalizeTrPhone };
 import {
   applyDynamicAppIcon,
   detectDeviceInfo,
@@ -304,20 +307,7 @@ function closeOverlay(id) {
   releaseFocusTrap(true);
 }
 
-export function normalizeTrPhone(value) {
-  let digits = String(value || '').replace(/[^0-9]/g, '');
-  if (digits.startsWith('90') && digits.length === 12) digits = digits.slice(2);
-  else if (digits.startsWith('0') && digits.length === 11) digits = digits.slice(1);
-  if (digits.length !== 10 || !digits.startsWith('5')) return null;
-  return '+90' + digits;
-}
-
-function initialOf(name) { return (name || '?').trim().charAt(0).toUpperCase(); }
-function escapeHtml(str) {
-  const d = document.createElement('div');
-  d.textContent = str ?? '';
-  return d.innerHTML;
-}
+// normalizeTrPhone, initialOf, escapeHtml, avatarToneIndex, isLightHex are imported from ./format-utils.js
 function timeAgo(iso) {
   if (!iso) return '';
   const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
@@ -1038,12 +1028,7 @@ async function logout() {
 }
 
 // ---------------- Rooms & Live Unread Incoming Effects ----------------
-function avatarToneIndex(label) {
-  let h = 0;
-  const s = String(label || '');
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return h % 6;
-}
+// avatarToneIndex imported from ./format-utils.js
 
 function buildAvatarHtml(label, avatarData, small = false) {
   const cls = `room-avatar av-${avatarToneIndex(label)}${small ? ' small' : ''}`;
@@ -2431,6 +2416,7 @@ async function loadMessages(isPoll = false) {
     }
   }
   applyMessageClustering(box);
+  pruneOffscreenMessages(box, 250);
   applyTicks(ticks);
   applyReactions(reactions);
   if (state.multiSelectMode) updateMultiSelectBar();
@@ -3246,15 +3232,7 @@ async function saveSettings(patch) {
   applyUserPreferences(); applyLanguage();
 }
 
-function isLightHex(hex) {
-  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
-  if (!m) return false;
-  const n = parseInt(m[1], 16);
-  const r = (n >> 16) & 255;
-  const g = (n >> 8) & 255;
-  const b = n & 255;
-  return (0.299 * r + 0.587 * g + 0.114 * b) > 155;
-}
+// isLightHex imported from ./format-utils.js
 
 function applyThemeMode(theme = 'dark') {
   const prefersLight = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)')?.matches;
@@ -4631,18 +4609,20 @@ if (typeof window !== 'undefined') {
         else applyThemeMode('system');
       }
     });
-    window.addEventListener('error', (ev) => {
+    let lastTelemetryAt = 0;
+    const reportClientTelemetry = (kind, rawMsg) => {
       try {
-        const msg = ev?.message || 'Unexpected runtime error';
-        console.warn('[Quantro Telemetry]', JSON.stringify({ ts: new Date().toISOString(), type: 'client_error', msg: String(msg).slice(0, 180) }));
+        const msg = String(rawMsg || 'Unexpected error').slice(0, 220);
+        console.warn('[Quantro Telemetry]', JSON.stringify({ ts: new Date().toISOString(), type: kind, msg }));
+        const now = Date.now();
+        if (state.user && !state.demoMode && now - lastTelemetryAt > 15_000) {
+          lastTelemetryAt = now;
+          apiFetch('/api/settings', { method: 'POST', body: { action: 'client_telemetry', kind, message: msg, route: state.activeRoom ? '/chat' : '/home' } }).catch(() => {});
+        }
       } catch { /* ignore */ }
-    });
-    window.addEventListener('unhandledrejection', (ev) => {
-      try {
-        const reason = ev?.reason?.message || String(ev?.reason || 'Unhandled rejection');
-        console.warn('[Quantro Telemetry]', JSON.stringify({ ts: new Date().toISOString(), type: 'unhandled_rejection', msg: String(reason).slice(0, 180) }));
-      } catch { /* ignore */ }
-    });
+    };
+    window.addEventListener('error', (ev) => reportClientTelemetry('client_error', ev?.message));
+    window.addEventListener('unhandledrejection', (ev) => reportClientTelemetry('unhandled_rejection', ev?.reason?.message || ev?.reason));
     window.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         const search = document.getElementById('sidebar-search-input');
