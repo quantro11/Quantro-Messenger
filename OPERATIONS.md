@@ -14,7 +14,7 @@ All code integrations are live and tested. Activate external production SLAs by 
 Verify readiness anytime via `GET /api/health` (reports capability booleans with zero secret leakage).
 
 ## 2. Automated CI/CD & Quality Gate
-- `scripts/ci-workflow.yml` (copy into `.github/workflows/ci.yml` via GitHub UI to activate) runs on every `push` and `pull_request` to `main` on Node 20 & 22:
+- `.github/workflows/ci.yml` runs automatically on every `push` and `pull_request` to `main` on Node 20 & 22:
   1. Syntax check on all `api/*.js`, `js/*.js`, `scripts/*.mjs`
   2. `node scripts/migrate.mjs` allowlisted `public/` build staging
   3. Full `node --test test/*.test.js` security, crypto, scale & regression suite

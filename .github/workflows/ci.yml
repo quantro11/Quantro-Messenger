@@ -1,0 +1,41 @@
+name: Quantro CI — Security, Build & Test Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20, 22]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Syntax check all JS/MJS modules
+        run: |
+          for f in api/*.js js/*.js scripts/*.mjs; do
+            node --check "$f"
+          done
+
+      - name: Build & stage public assets
+        run: node scripts/migrate.mjs
+
+      - name: Run full security, crypto, scale & regression test suite
+        env:
+          NODE_ENV: test
+        run: node --test test/*.test.js
