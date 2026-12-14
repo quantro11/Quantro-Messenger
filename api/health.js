@@ -38,6 +38,10 @@ export default function handler(req, res) {
       turn_configured: ice.hasTurn,
       sms_provider_configured: sms.configured,
       vapid_push_configured: Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY),
+      upstash_redis_configured: Boolean(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN),
+      otp_password_reset: true,
+      session_revocation: true,
+      single_query_realtime_delta: true,
       billing_configured: Boolean(process.env.STRIPE_SECRET_KEY || process.env.IYZICO_API_KEY),
     },
     security: {

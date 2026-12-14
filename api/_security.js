@@ -259,6 +259,8 @@ export async function checkRateLimitDistributed(req, bucket = 'default', maxRequ
 }
 
 export function applySecurityHeaders(req, res) {
+  const reqId = String(req.headers?.['x-request-id'] || randomBytes(8).toString('hex')).slice(0, 64);
+  res.setHeader('X-Request-Id', reqId);
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');

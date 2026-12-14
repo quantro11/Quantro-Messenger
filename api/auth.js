@@ -395,6 +395,59 @@ export default async function handler(req, res) {
     }
   }
 
+  // OTP-verified Password Reset ("Şifremi Unuttum") — strictly requires valid HMAC-signed 6-digit OTP!
+  if (action === 'reset_password') {
+    const phone = validatePhone(body.phone);
+    if (!phone) return res.status(400).json({ ok: false, error: 'Geçersiz telefon numarası formatı (+905xxxxxxxxx)' });
+
+    const lock = await checkAccountLockoutDistributed(phone);
+    if (lock.locked) {
+      res.setHeader('Retry-After', String(lock.retryAfterSec));
+      return res.status(429).json({ ok: false, code: 'ACCOUNT_LOCKED', error: `Çok fazla deneme. ${lock.retryAfterSec} saniye sonra tekrar deneyin.` });
+    }
+
+    const check = verifyOtpChallenge({ phone, code: body.otpCode, token: body.otpToken });
+    if (!check.valid) {
+      await recordAccountFailureDistributed(phone);
+      logSecurityEvent('password_reset_otp_failed', { phone, reason: check.reason, ip: getClientIp(req) });
+      return res.status(401).json({ ok: false, code: 'OTP_REQUIRED', error: 'Şifre sıfırlamak için geçerli 6 haneli OTP doğrulaması gereklidir.' });
+    }
+
+    let newHash;
+    try {
+      newHash = hashAccountPassword(typeof body.new_password === 'string' ? body.new_password : '');
+    } catch (pwErr) {
+      return res.status(400).json({ ok: false, error: pwErr.message });
+    }
+
+    if (!dbCfg.configured) {
+      if (!localRegisteredPhones.has(phone) && !localPasswordHashes.has(phone)) {
+        return res.status(404).json({ ok: false, code: 'ACCOUNT_NOT_FOUND', error: 'Bu numara ile kayıtlı hesap bulunamadı.' });
+      }
+      localPasswordHashes.set(phone, newHash);
+      const nextSv = bumpLocalSessionVersion(phone);
+      await clearAccountFailuresDistributed(phone);
+      logSecurityEvent('password_reset_verified', { phone, sv: nextSv, ip: getClientIp(req) });
+      return res.status(200).json({ ok: true, reset: true, session_version: nextSv });
+    }
+
+    try {
+      const sbAuth = await createAnonymousSupabaseSession();
+      const nextSv = Number(await callSupabaseRpc('reset_account_password_by_identifier', {
+        p_identifier: phone,
+        p_new_password_hash: newHash,
+      }, sbAuth.accessToken)) || 2;
+      await clearAccountFailuresDistributed(phone);
+      logSecurityEvent('password_reset_verified', { phone, sv: nextSv, ip: getClientIp(req) });
+      return res.status(200).json({ ok: true, reset: true, session_version: nextSv });
+    } catch (err) {
+      if (String(err?.message || '').includes('account_not_found')) {
+        return res.status(404).json({ ok: false, code: 'ACCOUNT_NOT_FOUND', error: 'Bu numara ile kayıtlı hesap bulunamadı.' });
+      }
+      return res.status(502).json({ ok: false, error: err.message || 'Şifre sıfırlanamadı.' });
+    }
+  }
+
   // Authenticated sign-in for existing registered users (enforces scrypt password or verified OTP + per-account lockout)
   if (action === 'login_phone') {
     const phone = validatePhone(body.phone);

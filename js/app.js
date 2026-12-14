@@ -3697,6 +3697,56 @@ function setupEventDelegation() {
       case 'request-otp': return handleRequestOtp();
       case 'register': case 'login': return handleRegister();
       case 'login-phone': return handlePhoneSignIn();
+      case 'toggle-reset-pane': {
+        document.getElementById('auth-reset-pane')?.classList.toggle('hidden');
+        return;
+      }
+      case 'request-reset-otp': {
+        clearError('auth-error');
+        const phone = normalizeTrPhone(document.getElementById('signin-phone')?.value.trim() || '');
+        if (!phone) { showError('auth-error', 'Önce kayıtlı telefon numaranı gir.'); return; }
+        const btn = document.getElementById('reset-otp-btn');
+        if (btn) btn.disabled = true;
+        try {
+          const res = await apiFetch('/api/otp', { method: 'POST', body: { action: 'request', phone } });
+          state.resetOtpToken = res.token;
+          const hint = document.getElementById('reset-otp-hint');
+          if (hint) hint.textContent = res.previewCode ? `(Kod: ${res.previewCode})` : '(SMS gönderildi)';
+          showAppToast('Doğrulama kodu gönderildi.');
+        } catch (err) {
+          showError('auth-error', err.message || 'OTP gönderilemedi.');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+        return;
+      }
+      case 'submit-reset-password': {
+        clearError('auth-error');
+        const phone = normalizeTrPhone(document.getElementById('signin-phone')?.value.trim() || '');
+        const otpCode = document.getElementById('reset-otp')?.value.trim() || '';
+        const newPassword = document.getElementById('reset-new-password')?.value || '';
+        if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir.'); return; }
+        if (!state.resetOtpToken || otpCode.length !== 6) { showError('auth-error', 'Önce OTP Al ve 6 haneli kodu gir.'); return; }
+        if (newPassword.length < 6) { showError('auth-error', 'Yeni şifre en az 6 karakter olmalıdır.'); return; }
+        const btn = document.getElementById('reset-submit');
+        if (btn) btn.disabled = true;
+        try {
+          await apiFetch('/api/auth', {
+            method: 'POST',
+            body: { action: 'reset_password', phone, otpCode, otpToken: state.resetOtpToken, new_password: newPassword },
+          });
+          state.resetOtpToken = null;
+          document.getElementById('auth-reset-pane')?.classList.add('hidden');
+          const pwEl = document.getElementById('signin-password');
+          if (pwEl) pwEl.value = newPassword;
+          showAppToast('Şifren sıfırlandı ve diğer oturumlar kapatıldı. Şimdi giriş yapabilirsin.');
+        } catch (err) {
+          showError('auth-error', err.message || 'Şifre sıfırlanamadı.');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+        return;
+      }
       case 'demo-login': return handleStartDemoMode();
       case 'logout': return logout();
       case 'close-overlay': return closeOverlay(arg);
@@ -4658,6 +4708,18 @@ if (typeof window !== 'undefined') {
         if (state.user) applyUserPreferences();
         else applyThemeMode('system');
       }
+    });
+    window.addEventListener('error', (ev) => {
+      try {
+        const msg = ev?.message || 'Unexpected runtime error';
+        console.warn('[Quantro Telemetry]', JSON.stringify({ ts: new Date().toISOString(), type: 'client_error', msg: String(msg).slice(0, 180) }));
+      } catch { /* ignore */ }
+    });
+    window.addEventListener('unhandledrejection', (ev) => {
+      try {
+        const reason = ev?.reason?.message || String(ev?.reason || 'Unhandled rejection');
+        console.warn('[Quantro Telemetry]', JSON.stringify({ ts: new Date().toISOString(), type: 'unhandled_rejection', msg: String(reason).slice(0, 180) }));
+      } catch { /* ignore */ }
     });
     window.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {

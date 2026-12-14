@@ -135,6 +135,18 @@
         <input type="password" id="signin-password" placeholder="Hesap şifren" maxlength="128" autocomplete="current-password">
 
         <button type="button" class="btn btn-primary" id="signin-submit" data-action="login-phone">Giriş Yap</button>
+        <button type="button" class="link-btn" data-action="toggle-reset-pane">Şifremi unuttum (OTP ile sıfırla)</button>
+
+        <div id="auth-reset-pane" class="hidden" style="margin-top:12px; padding-top:12px; border-top:1px solid var(--line);">
+          <label class="field-label" for="reset-otp">6 Haneli Doğrulama Kodu <span id="reset-otp-hint" class="mono" style="color:var(--cyan);"></span></label>
+          <div style="display:flex; gap:8px;">
+            <input type="text" id="reset-otp" placeholder="6 haneli OTP" maxlength="6" inputmode="numeric">
+            <button type="button" class="subtle-pill-btn" id="reset-otp-btn" data-action="request-reset-otp">OTP Al</button>
+          </div>
+          <label class="field-label" for="reset-new-password">Yeni Hesap Şifresi</label>
+          <input type="password" id="reset-new-password" placeholder="En az 6 karakter" minlength="6" maxlength="128" autocomplete="new-password">
+          <button type="button" class="btn btn-secondary" id="reset-submit" data-action="submit-reset-password">Şifreyi Sıfırla</button>
+        </div>
       </div>
 
       <button type="button" class="link-btn subtle-demo-link" id="demo-submit" data-action="demo-login" data-i18n="demoBtn">Çevrimdışı demo modunu dene</button>
