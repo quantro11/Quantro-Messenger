@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quantro-messenger-v20.0.0';
+const CACHE_NAME = 'quantro-messenger-v21.0.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -15,12 +15,19 @@ const SHELL_ASSETS = [
   '/js/i18n.js',
   '/js/wp-extras.js',
   '/js/wp-settings.js',
+  '/js/app-updater.js',
   '/js/chat-features.js',
   '/js/emoji-data.js',
   '/js/app.js',
   '/assets/icon.svg',
   '/manifest.webmanifest',
 ];
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -40,7 +47,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/downloads/') || url.pathname.endsWith('.apk')) return;
   event.respondWith(
     fetch(request)
       .then((res) => {

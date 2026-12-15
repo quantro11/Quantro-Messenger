@@ -72,6 +72,9 @@ export const DEFAULT_WP_PREFS = Object.freeze({
   screen_reader_live: true,
   // Dil
   use_device_language: true,
+  // Uygulama Güncellemeleri
+  auto_check_updates: true,
+  update_channel: 'stable',           // stable | beta
   // Ağ İstatistikleri (yerel sayaç)
   net_stats: {
     sent_messages: 0,

@@ -25,6 +25,10 @@
   - **Kuantum RSA Demo Modu:** Giriş ekranından tek tıkla çevrimdışı olarak gerçek RSA-4096 + AES-256-GCM + BB84 iki yönlü mesajlaşma testi yapılabilir.
 - **10 Dil Desteği:** Türkçe, İngilizce, Arapça (RTL), İspanyolca, Fransızca, İtalyanca, Rusça, Japonca, Korece, Çince.
 - **PWA & Sıfır Harici Bağımlılık:** `manifest.webmanifest` + `sw.js` ile kurulabilir; Node.js ≥ 20 ve tarayıcı Web Crypto API üzerinde sıfır npm runtime bağımlılığıyla çalışır.
+- **Uygulama İçi Güncelleme & İmzalı Android APK (`v21.0.0`):**
+  - `Ayarlar → Uygulama güncellemeleri` ve `/api/updates` üzerinden sürüm denetimi, canlı ilerleme çubuğuyla SHA-256 doğrulamalı APK indirme ve PWA anlık önbellek güncellemesi.
+  - `android/` altında APK Signature v2 + v3 imzalı yerel Android uygulaması (`com.quantro.messenger`) ve yerleşik `window.QuantroAndroid` güncelleme köprüsü.
+  - `/tanitim/` altında **21st.dev** premium bileşen kompozitiyle oluşturulmuş tanıtım sitesi ve QR kodlu APK indirme merkezi.
 
 ---
 

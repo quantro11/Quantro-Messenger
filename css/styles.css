@@ -1569,3 +1569,67 @@ body.theme-light .wp-switch::after { background: #ffffff; box-shadow: 0 1px 3px 
 .sidebar, .chat-pane, .room-header, .composer, .bubble, .room-item, .settings-page {
   transition: background-color .2s var(--ease), border-color .2s var(--ease), color .2s var(--ease);
 }
+
+/* ---------------- v21.0 In-App Update Banner & Update Center ---------------- */
+.update-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 14px; font-size: 12.5px; font-weight: 500;
+  background: linear-gradient(90deg, rgba(91, 140, 255, 0.16), rgba(52, 211, 153, 0.12));
+  border-bottom: 1px solid var(--accent-border); color: var(--text);
+  z-index: 40;
+}
+.update-banner-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.update-banner-btn {
+  border: 0; border-radius: var(--r-pill); padding: 5px 12px;
+  background: var(--cyan); color: var(--accent-fg);
+  font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.update-banner-btn:hover { background: var(--cyan-hover); }
+.update-banner-close {
+  border: 0; background: transparent; color: var(--muted); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 8px;
+}
+.update-banner-close:hover { background: var(--panel-hover); color: var(--text); }
+
+.upd-hero-card {
+  background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  padding: 16px; margin-bottom: 12px; box-shadow: var(--shadow-sm);
+}
+.upd-hero-card.has-update {
+  border-color: var(--accent-border);
+  background: linear-gradient(180deg, rgba(91, 140, 255, 0.08), var(--panel));
+}
+.upd-hero-top { display: flex; align-items: center; gap: 14px; }
+.upd-hero-meta { flex: 1; min-width: 0; }
+.upd-hero-title { display: flex; align-items: center; gap: 8px; font-size: 15.5px; font-weight: 600; flex-wrap: wrap; }
+.upd-hero-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.upd-platform-tag {
+  display: inline-block; margin-top: 6px; padding: 2px 8px; border-radius: var(--r-pill);
+  font-size: 11px; color: var(--cyan); background: var(--accent-soft); border: 1px solid var(--accent-border);
+}
+.upd-status-pill {
+  font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: var(--r-pill);
+}
+.upd-status-pill.ok { background: rgba(52, 211, 153, 0.14); color: var(--emerald); border: 1px solid rgba(52, 211, 153, 0.32); }
+.upd-status-pill.new { background: var(--accent-soft-strong); color: var(--cyan-hover); border: 1px solid var(--accent-border); }
+.upd-sha-row {
+  display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 8px 10px;
+  border-radius: var(--r-sm); background: var(--bg-subtle); border: 1px solid var(--line);
+}
+.upd-sha-label { font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; color: var(--emerald); flex-shrink: 0; }
+.upd-sha-code { flex: 1; min-width: 0; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.upd-progress-box {
+  background: var(--panel); border: 1px solid var(--accent-border); border-radius: var(--r-md);
+  padding: 14px; margin-bottom: 12px;
+}
+.upd-progress-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 12.5px; font-weight: 500; margin-bottom: 8px;
+}
+.upd-actions-stack { display: flex; flex-direction: column; gap: 8px; margin-bottom: 6px; }
+.upd-release-card { margin-bottom: 10px; }
+.upd-release-list { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.upd-release-list li { margin-bottom: 4px; }
+.upd-footer-links { margin-top: 14px; display: flex; justify-content: center; }
+.upd-footer-links a { text-decoration: none; }

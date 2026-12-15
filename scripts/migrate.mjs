@@ -17,7 +17,7 @@ function stagePublicAssets() {
   fs.mkdirSync(PUBLIC_DIR, { recursive: true });
 
   const files = ['index.html', 'manifest.webmanifest', 'sw.js'];
-  const dirs = ['css', 'js', 'assets'];
+  const dirs = ['css', 'js', 'assets', 'downloads', 'releases', 'tanitim'];
 
   for (const f of files) {
     const src = path.join(ROOT, f);

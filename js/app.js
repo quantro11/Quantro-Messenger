@@ -71,6 +71,7 @@ import {
   searchEmojis,
 } from './emoji-data.js';
 import { createWhatsAppSettingsController } from './wp-settings.js';
+import { checkForAppUpdates, checkPwaServiceWorkerUpdate } from './app-updater.js';
 
 /**
  * Quantro Messenger v6.0 — Zero-Trust BFF Frontend
@@ -4420,6 +4421,14 @@ function setupEventDelegation() {
         if (name) { await apiFetch('/api/rooms', { method: 'POST', body: { action: 'list_create', name } }); openSettingsDetail('lists'); }
         return;
       }
+      case 'open-updates': {
+        document.getElementById('update-available-banner')?.classList.add('hidden');
+        if (wpSettings) return wpSettings.openRoute('updates');
+        return openSettingsDetail('updates');
+      }
+      case 'dismiss-update-banner':
+        document.getElementById('update-available-banner')?.classList.add('hidden');
+        return;
       case 'cancel-voice': {
         if (state.mediaRecorder?.state === 'recording') {
           state.voiceRecCancelled = true;
@@ -4548,6 +4557,24 @@ if (typeof window !== 'undefined') {
     setupEventDelegation();
     attachUniversalModalFocusTraps();
     tryAutoRestoreSession();
+    setTimeout(async () => {
+      try {
+        if (state.wpPrefs?.auto_check_updates === false) return;
+        const [res, sw] = await Promise.all([
+          checkForAppUpdates({ channel: state.wpPrefs?.update_channel || 'stable' }).catch(() => null),
+          checkPwaServiceWorkerUpdate().catch(() => ({ hasWaiting: false })),
+        ]);
+        const hasNew = Boolean(res?.update_available || sw?.hasWaiting);
+        if (hasNew) {
+          const banner = document.getElementById('update-available-banner');
+          const txt = document.getElementById('update-banner-text');
+          if (txt && res?.latest_version) {
+            txt.textContent = `Quantro Messenger v${res.latest_version} güncellemesi hazır — uygulama içinden indirebilirsiniz.`;
+          }
+          banner?.classList.remove('hidden');
+        }
+      } catch { /* silent background check */ }
+    }, 3200);
   };
   if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', boot);
   else boot();

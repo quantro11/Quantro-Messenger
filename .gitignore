@@ -8,3 +8,7 @@ public/
 .DS_Store
 Thumbs.db
 coverage/
+android/build/
+android/*.keystore
+site/node_modules/
+site/dist/

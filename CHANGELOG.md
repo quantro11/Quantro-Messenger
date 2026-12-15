@@ -2,6 +2,19 @@
 
 Tüm önemli değişiklikler [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) ve [SemVer](https://semver.org/) standartlarına göre kaydedilir.
 
+## [21.0.0] — 2026-12-15 (In-App Update Engine, Signed Android APK & 21st.dev Promotional Site)
+
+### Added
+- **Uygulama İçi Güncelleme Bölümü (`js/app-updater.js`, `js/wp-settings.js`, `api/updates.js`):**
+  - `Ayarlar → Uygulama güncellemeleri` kategorisi, sürüm denetimi, canlı ilerleme çubuğu, iptal desteği ve sürüm geçmişi (Changelog).
+  - Açılışta arka planda sessiz sürüm denetimi ve kapatılabilir üst bildirim şeridi (`#update-available-banner`).
+  - İstemci tarafı Web Crypto / Android `SHA-256` kriptografik bütünlük doğrulaması + tek tıkla PWA Service Worker güncellemesi (`SKIP_WAITING`).
+- **İmzalı Yerel Android APK (`android/`, `downloads/quantro-messenger-v21.0.0.apk`, `.github/workflows/build-apk.yml`):**
+  - APK Signature Scheme v2 + v3 imzalı `com.quantro.messenger` Android uygulaması (minSdk 26 / targetSdk 34).
+  - Yerleşik `window.QuantroAndroid` Java köprüsü ve `ApkContentProvider` ile uygulama içinden doğrudan APK indirip Android Paket Yükleyici'yi başlatma.
+- **21st.dev Premium Tanıtım Sitesi & APK İndirme Merkezi (`/tanitim/`, `/root/projects/quantro-messenger-site`):**
+  - HeroSpotlight, BackgroundBeams, ContainerScroll, BorderBeam, AnimatedBeam, GlowingEffect Bento Grid, ShimmerButton, Marquee, NumberTicker ve taranabilir QR kodlu APK İndirme Merkezi.
+
 ## [6.0.0] — 2026-11-25 (Ultra-Hardened Zero-Trust BFF Architecture)
 
 ### Security & Breaking Architecture Upgrade

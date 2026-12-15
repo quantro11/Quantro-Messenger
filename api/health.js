@@ -82,6 +82,8 @@ export default function handler(req, res) {
       abuse_reporting: true,
       hybrid_pqc_combiner: true,
       kvkk_legal_notices: true,
+      in_app_updater: true,
+      android_apk_distribution: true,
       billing_configured: Boolean(process.env.STRIPE_SECRET_KEY || process.env.IYZICO_API_KEY),
     },
     security: {

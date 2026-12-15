@@ -22,6 +22,16 @@ import {
   playSynthTone,
   registerWebAuthnPasskey,
 } from './wp-extras.js';
+import {
+  APP_VERSION,
+  applyWaitingPwaUpdate,
+  checkForAppUpdates,
+  checkPwaServiceWorkerUpdate,
+  downloadAndVerifyApk,
+  formatBytes as fmtUpdateBytes,
+  getInstalledVersionInfo,
+  isAndroidNativeBridge,
+} from './app-updater.js';
 
 /**
  * Quantro Messenger v7.0 — Complete WhatsApp Settings & Sub-Branches Engine
@@ -73,6 +83,7 @@ const ICONS = {
   sun: '<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
   moon: '<svg class="icon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
   monitor: '<svg class="icon" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
+  updates: '<svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
 };
 
 export const WP_SETTINGS_CATEGORIES = [
@@ -87,7 +98,8 @@ export const WP_SETTINGS_CATEGORIES = [
   { id: 'storage', title: 'Depolama ve veriler', sub: 'Ağ kullanımı, otomatik indirme', keywords: 'depolama onbellek kuyruk ag kullanimi daha az veri proxy kalite hd standart otomatik indirme mobil wifi dolasim', icon: 'storage' },
   { id: 'accessibility', title: 'Erişilebilirlik', sub: 'Kontrastı artır, animasyon', keywords: 'kontrast yuksek animasyon azalt buyuk yazi ekran okuyucu aria', icon: 'accessibility' },
   { id: 'language', title: 'Uygulama dili', sub: 'Türkçe (cihaz dili)', keywords: 'dil turkce english arapca almanca fransizca cihaz dili', icon: 'language' },
-  { id: 'help', title: 'Yardım ve geri bildirim', sub: 'Yardım Merkezi, bize ulaşın, gizlilik ilkesi', keywords: 'yardim sss destek bize ulasin geri bildirim gizlilik ilkesi kosullar denetim gunlugu audit surum bilgi', icon: 'help', hasDot: true },
+  { id: 'updates', title: 'Uygulama güncellemeleri', sub: 'Sürüm denetimi, Android APK ve sürüm notları', keywords: 'guncelleme update apk indir surum yeni surum changelog sha256 pwa', icon: 'updates', hasDot: true },
+  { id: 'help', title: 'Yardım ve geri bildirim', sub: 'Yardım Merkezi, bize ulaşın, gizlilik ilkesi', keywords: 'yardim sss destek bize ulasin geri bildirim gizlilik ilkesi kosullar denetim gunlugu audit surum bilgi', icon: 'help' },
   { id: 'invite', title: 'Kişi davet et', sub: 'Arkadaşlarını Quantro\'ya davet et', keywords: 'davet paylas link qr rehber', icon: 'invite' },
   { id: 'quantum', title: 'Kuantum RSA Güvenlik', sub: 'RSA-4096, Double Ratchet PFS, BB84 QKD', keywords: 'rsa 4096 2048 kuantum bb84 anahtar yedek pem', icon: 'quantum' },
   { id: 'contacts', title: 'Rehber', sub: 'Kayıtlı kişileri ekle ve yönet', keywords: 'kisi rehber telefon kaydet sil', icon: 'contacts' },
@@ -132,6 +144,8 @@ export const WP_SEARCH_INDEX = [
   { label: 'Bize Ulaşın (Geri Bildirim)', parent: 'Yardım ve geri bildirim', route: 'help:contact', keywords: 'destek iletisim geri bildirim' },
   { label: 'Güvenlik Denetim Günlüğü (Audit Log)', parent: 'Yardım ve geri bildirim', route: 'help:audit', keywords: 'audit denetim kaydi log' },
   { label: 'Gizlilik İlkesi ve Koşullar', parent: 'Yardım ve geri bildirim', route: 'help:terms', keywords: 'gizlilik ilkesi kvkk kosullar' },
+  { label: 'Güncellemeleri Denetle & APK İndir', parent: 'Uygulama güncellemeleri', route: 'updates', keywords: 'guncelleme apk indir surum kontrol sha256 pwa changelog' },
+  { label: 'Sürüm Notları (Changelog)', parent: 'Uygulama güncellemeleri', route: 'updates', keywords: 'surum notlari yenilikler changelog v21' },
 ];
 
 export function createWhatsAppSettingsController(ctx) {
@@ -145,6 +159,10 @@ export function createWhatsAppSettingsController(ctx) {
   let activeListEditId = null;
   let activeTransferOffer = null;
   let lastTransferBundle = '';
+  let cachedUpdateState = null;
+  let updateDownloadCtrl = null;
+  let updateProgress = null;
+  let swUpdateWaiting = false;
 
   function getPrefs() { return ctx.getPrefs(); }
   function getUser() { return ctx.getUser(); }
@@ -1251,6 +1269,125 @@ export function createWhatsAppSettingsController(ctx) {
       return;
     }
 
+    // ---- 11.5 UYGULAMA GÜNCELLEMELERİ (IN-APP UPDATER) ----
+    if (route === 'updates') {
+      setDetailTitle('Uygulama güncellemeleri');
+      const installed = getInstalledVersionInfo();
+      if (!cachedUpdateState) {
+        try {
+          cachedUpdateState = await checkForAppUpdates({ channel: prefs.update_channel || 'stable' });
+        } catch (err) {
+          cachedUpdateState = {
+            error: err?.message || 'Sunucu erişilemedi',
+            installed,
+            latest_version: APP_VERSION,
+            apk: {
+              filename: `quantro-messenger-v${APP_VERSION}.apk`,
+              url: `/downloads/quantro-messenger-v${APP_VERSION}.apk`,
+              size_label: '52.8 KB',
+              min_android: 'Android 8.0+ (API 26)',
+              sha256: '',
+            },
+            releases: [],
+            update_available: false,
+          };
+        }
+      }
+      const swState = await checkPwaServiceWorkerUpdate();
+      swUpdateWaiting = Boolean(swState.hasWaiting);
+
+      const upd = cachedUpdateState;
+      const apk = upd.apk || {};
+      const hasNew = Boolean(upd.update_available || swUpdateWaiting);
+      const isNative = isAndroidNativeBridge();
+      const prog = updateProgress;
+      const isDownloading = prog && (prog.status === 'downloading' || prog.status === 'verifying');
+      const shaShort = apk.sha256 ? `${apk.sha256.slice(0, 14)}…${apk.sha256.slice(-10)}` : 'Doğrulanıyor';
+
+      box.innerHTML = `
+        <div class="upd-hero-card ${hasNew ? 'has-update' : ''}">
+          <div class="upd-hero-top">
+            <div class="wp-avatar-svg" style="width:52px;height:52px;">${buildAppIconSvg(prefs.app_icon || 'classic')}</div>
+            <div class="upd-hero-meta">
+              <div class="upd-hero-title">
+                <span>Quantro Messenger</span>
+                <span class="upd-status-pill ${hasNew ? 'new' : 'ok'}">${hasNew ? 'Yeni Sürüm Hazır' : 'Güncel'}</span>
+              </div>
+              <div class="upd-hero-sub mono">Kurulu: v${esc(installed.version)} · En Son: v${esc(upd.latest_version || APP_VERSION)}</div>
+              <div class="upd-platform-tag">${esc(installed.platformLabel)}</div>
+            </div>
+          </div>
+          <div class="q-stat-grid" style="margin-top:14px;">
+            <div class="q-stat"><div class="q-stat-label">Android APK</div><div class="q-stat-val mono">${esc(apk.size_label || '52.8 KB')}</div></div>
+            <div class="q-stat"><div class="q-stat-label">Uyumluluk</div><div class="q-stat-val">${esc(apk.min_android || 'Android 8.0+')}</div></div>
+            <div class="q-stat"><div class="q-stat-label">İmza</div><div class="q-stat-val">APK v2 / v3</div></div>
+            <div class="q-stat"><div class="q-stat-label">Son Kontrol</div><div class="q-stat-val">${upd.checked_at ? fmtDate(upd.checked_at) : 'Şimdi'}</div></div>
+          </div>
+          ${apk.sha256 ? `
+            <div class="upd-sha-row">
+              <span class="upd-sha-label">SHA-256</span>
+              <code class="mono upd-sha-code">${esc(shaShort)}</code>
+              <button type="button" class="wp-pill-btn" data-wp-action="copy-text" data-arg="${esc(apk.sha256)}">Kopyala</button>
+            </div>` : ''}
+        </div>
+
+        <div id="wp-update-progress-box" class="upd-progress-box ${prog ? '' : 'hidden'}">
+          <div class="upd-progress-head">
+            <span id="wp-update-progress-msg">${esc(prog?.message || 'İndiriliyor...')}</span>
+            <span id="wp-update-progress-pct" class="mono">${Number(prog?.percent || 0)}%</span>
+          </div>
+          <div class="wp-bar-track"><div id="wp-update-progress-fill" class="wp-bar-fill" style="width:${Number(prog?.percent || 0)}%;"></div></div>
+          <div id="wp-update-progress-sub" class="wp-t-sub mono" style="margin-top:6px;">
+            ${prog?.downloaded ? `${fmtUpdateBytes(prog.downloaded)}${prog.total ? ` / ${fmtUpdateBytes(prog.total)}` : ''}` : ''}
+          </div>
+        </div>
+
+        <div class="upd-actions-stack">
+          ${isDownloading
+            ? '<button type="button" class="btn btn-secondary" data-wp-action="cancel-apk-download">İndirmeyi İptal Et</button>'
+            : `<button type="button" class="btn btn-primary" data-wp-action="download-apk-update">${isNative ? `v${esc(upd.latest_version || APP_VERSION)} Güncellemesini İndir ve Kur` : `Android APK İndir (v${esc(upd.latest_version || APP_VERSION)} · ${esc(apk.size_label || '52.8 KB')})`}</button>`}
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-secondary" style="margin-top:0; flex:1;" data-wp-action="check-updates-now">Güncellemeleri Denetle</button>
+            ${swUpdateWaiting
+              ? '<button type="button" class="btn btn-primary" style="margin-top:0; flex:1;" data-wp-action="apply-pwa-update">Web Sürümünü Yenile</button>'
+              : '<button type="button" class="btn btn-secondary" style="margin-top:0; flex:1;" data-wp-action="check-pwa-update">PWA Önbellek Yenile</button>'}
+          </div>
+        </div>
+
+        ${!isNative ? `
+          <div class="wp-info-banner" style="margin-top:12px;">
+            <strong>Android APK Nasıl Kurulur?</strong>
+            <div class="wp-t-sub">1) Yukarıdaki butonla SHA-256 doğrulamalı <b>${esc(apk.filename || 'quantro-messenger-v21.0.0.apk')}</b> paketini indirin.<br>
+            2) İndirilen dosyaya dokunup gerekirse <i>Bilinmeyen kaynaklardan yükleme</i> iznini onaylayın.<br>
+            3) Yerel Android uygulamasından sonraki tüm güncellemeler tek dokunuşla uygulama içi paket yükleyiciyle kurulur.</div>
+          </div>` : ''}
+
+        <div class="wp-section-cap">Güncelleme Tercihleri</div>
+        ${toggleHtml('Otomatik güncelleme kontrolü', 'Uygulama açılışında yeni sürüm olup olmadığını arka planda denetler.', 'auto_check_updates', prefs.auto_check_updates !== false)}
+        <h3>Sürüm Kanalı</h3>
+        <div class="choice-row">
+          <button type="button" class="${(prefs.update_channel || 'stable') === 'stable' ? 'active' : ''}" data-wp-action="set-update-channel" data-arg="stable">Kararlı (Stable)</button>
+          <button type="button" class="${prefs.update_channel === 'beta' ? 'active' : ''}" data-wp-action="set-update-channel" data-arg="beta">Beta Erken Erişim</button>
+        </div>
+
+        <div class="wp-section-cap">Sürüm Geçmişi (Changelog)</div>
+        ${(upd.releases || []).length ? (upd.releases || []).map((rel, idx) => `
+          <div class="q-card upd-release-card">
+            <div class="q-card-title">
+              <span>v${esc(rel.version)} — ${esc(rel.title)}</span>
+              ${idx === 0 ? '<span class="wp-badge ok">Son Sürüm</span>' : `<span class="mono" style="font-size:11px; color:var(--muted);">${esc(rel.date || '')}</span>`}
+            </div>
+            <ul class="upd-release-list">
+              ${(rel.highlights || []).map((h) => `<li>${esc(h)}</li>`).join('')}
+            </ul>
+          </div>`).join('') : '<p class="hint">Sürüm geçmişi bilgisi alınamadı.</p>'}
+
+        <div class="upd-footer-links">
+          <a class="wp-pill-btn" href="${esc(upd.landing_url || '/tanitim/')}" target="_blank" rel="noopener noreferrer">Tanıtım Sitesi & APK Merkezi ↗</a>
+        </div>`;
+      return;
+    }
+
     // ---- 12. YARDIM VE GERİ BİLDİRİM ----
     if (route === 'help') {
       setDetailTitle('Yardım ve geri bildirim');
@@ -1260,7 +1397,8 @@ export function createWhatsAppSettingsController(ctx) {
         ${subRowHtml('Kötüye Kullanım / İhlal Bildir', 'Spam, taciz veya güvenlik ihlali raporla', 'help:report')}
         ${subRowHtml('Koşullar ve KVKK Gizlilik İlkesi', '6698 sayılı KVKK Aydınlatma Metni & Kullanım Koşulları', 'help:terms')}
         ${subRowHtml('Güvenlik Denetim Günlüğü', 'Hesabınızdaki giriş, cihaz ve kilit olayları (Audit Log)', 'help:audit', 'Canlı')}
-        ${subRowHtml('Uygulama bilgisi', 'Quantro Messenger v20.0.0 · Sistem durumu', 'help:info')}`;
+        ${subRowHtml('Uygulama güncellemeleri', 'Yeni sürüm denetle ve Android APK indir', 'updates', 'v21.0')}
+        ${subRowHtml('Uygulama bilgisi', 'Quantro Messenger v21.0.0 · Sistem durumu', 'help:info')}`;
       return;
     }
 
@@ -1378,6 +1516,7 @@ export function createWhatsAppSettingsController(ctx) {
             <div class="q-stat"><div class="q-stat-label">Şifreleme</div><div class="q-stat-val">RSA-4096 + PFS</div></div>
             <div class="q-stat"><div class="q-stat-label">Oturum</div><div class="q-stat-val">HttpOnly AES-GCM</div></div>
           </div>
+          <button type="button" class="btn btn-primary" style="margin-top:14px; width:100%;" data-wp-action="nav" data-arg="updates">Güncellemeleri Denetle & APK İndir</button>
         </div>`;
       return;
     }
@@ -1936,6 +2075,110 @@ export function createWhatsAppSettingsController(ctx) {
           toast('İhlal bildiriminiz güvenlik ekibine iletildi ✓');
           goBack();
         } catch (err) { toast(err.message, true); }
+        return;
+      }
+      case 'check-updates-now': {
+        toast('Güncellemeler denetleniyor...');
+        try {
+          cachedUpdateState = await checkForAppUpdates({ channel: prefs.update_channel || 'stable' });
+          const swRes = await checkPwaServiceWorkerUpdate();
+          swUpdateWaiting = Boolean(swRes.hasWaiting);
+          if (cachedUpdateState.update_available || swUpdateWaiting) {
+            toast(`Yeni sürüm hazır: v${cachedUpdateState.latest_version} ✓`);
+          } else {
+            toast(`Uygulamanız güncel (v${cachedUpdateState.latest_version}) ✓`);
+          }
+        } catch (err) {
+          toast(err?.message || 'Güncelleme kontrolü başarısız oldu.', true);
+        }
+        return renderRoute('updates');
+      }
+      case 'set-update-channel': {
+        const ch = arg === 'beta' ? 'beta' : 'stable';
+        await ctx.patchPrefs({ update_channel: ch });
+        cachedUpdateState = null;
+        toast(ch === 'beta' ? 'Beta erken erişim kanalı seçildi.' : 'Kararlı (Stable) kanal seçildi.');
+        return renderRoute('updates');
+      }
+      case 'check-pwa-update': {
+        const swRes = await checkPwaServiceWorkerUpdate();
+        swUpdateWaiting = Boolean(swRes.hasWaiting);
+        if (swUpdateWaiting) {
+          toast('Yeni Web/PWA güncellemesi indirildi, uygulamak için yenileyin ✓');
+        } else {
+          toast('Web/PWA önbelleği zaten güncel ✓');
+        }
+        return renderRoute('updates');
+      }
+      case 'apply-pwa-update': {
+        const applied = await applyWaitingPwaUpdate();
+        if (applied) {
+          toast('Yeni sürüm etkinleştiriliyor...');
+          setTimeout(() => window.location.reload(), 650);
+        } else {
+          window.location.reload();
+        }
+        return;
+      }
+      case 'cancel-apk-download': {
+        if (updateDownloadCtrl) {
+          updateDownloadCtrl.abort();
+          updateDownloadCtrl = null;
+        }
+        updateProgress = null;
+        toast('İndirme iptal edildi.');
+        return renderRoute('updates');
+      }
+      case 'download-apk-update': {
+        const manifest = cachedUpdateState || await checkForAppUpdates({ channel: prefs.update_channel || 'stable' }).catch(() => null);
+        const apk = manifest?.apk || {
+          url: `/downloads/quantro-messenger-v${APP_VERSION}.apk`,
+          filename: `quantro-messenger-v${APP_VERSION}.apk`,
+          sha256: '',
+        };
+        updateDownloadCtrl = new AbortController();
+        updateProgress = { status: 'downloading', percent: 2, downloaded: 0, total: apk.size_bytes || 0, message: 'İndirme başlatılıyor...' };
+        await renderRoute('updates');
+
+        const syncDomProgress = (p) => {
+          updateProgress = p;
+          const pBox = document.getElementById('wp-update-progress-box');
+          const pMsg = document.getElementById('wp-update-progress-msg');
+          const pPct = document.getElementById('wp-update-progress-pct');
+          const pFill = document.getElementById('wp-update-progress-fill');
+          const pSub = document.getElementById('wp-update-progress-sub');
+          if (pBox) pBox.classList.remove('hidden');
+          if (pMsg && p.message) pMsg.textContent = p.message;
+          if (pPct) pPct.textContent = `${Number(p.percent || 0)}%`;
+          if (pFill) pFill.style.width = `${Math.max(0, Math.min(100, Number(p.percent || 0)))}%`;
+          if (pSub && p.downloaded) {
+            pSub.textContent = `${fmtUpdateBytes(p.downloaded)}${p.total ? ` / ${fmtUpdateBytes(p.total)}` : ''}`;
+          }
+        };
+
+        try {
+          const res = await downloadAndVerifyApk({
+            url: apk.url || apk.latest_url || `/downloads/quantro-messenger-v${APP_VERSION}.apk`,
+            filename: apk.filename || `quantro-messenger-v${APP_VERSION}.apk`,
+            expectedSha256: apk.sha256 || '',
+            version: manifest?.latest_version || APP_VERSION,
+            onProgress: syncDomProgress,
+            signal: updateDownloadCtrl.signal,
+          });
+          updateDownloadCtrl = null;
+          toast(res.mode === 'native' ? 'APK doğrulandı, Android yükleyici açılıyor ✓' : 'APK SHA-256 ile doğrulandı ve indirildi ✓');
+          await renderRoute('updates');
+        } catch (err) {
+          updateDownloadCtrl = null;
+          if (err?.name === 'AbortError') {
+            updateProgress = null;
+            toast('İndirme iptal edildi.');
+          } else {
+            updateProgress = { status: 'error', percent: 0, message: err?.message || 'APK indirilemedi.' };
+            toast(err?.message || 'APK indirilemedi.', true);
+          }
+          await renderRoute('updates');
+        }
         return;
       }
       default: break;
