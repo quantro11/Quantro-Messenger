@@ -35,19 +35,62 @@
 
 <div id="app-toast" class="wp-toast hidden" role="status" aria-live="polite"></div>
 
-<!-- ======================= INCOMING MESSAGE FLOATING BANNER ======================= -->
-<div id="incoming-msg-toast" class="incoming-toast hidden" role="button" tabindex="0" data-action="open-incoming-toast" aria-live="polite">
-  <div id="incoming-toast-avatar" class="incoming-toast-avatar"></div>
-  <div class="incoming-toast-body">
-    <div class="incoming-toast-top">
-      <span id="incoming-toast-name" class="incoming-toast-name"></span>
-      <span class="incoming-toast-time">şimdi</span>
+<!-- ======================= WHATSAPP-STYLE PREMIUM MESSAGE NOTIFICATION BANNER ======================= -->
+<div id="incoming-msg-toast" class="incoming-toast hidden" role="region" aria-label="Gelen mesaj bildirimi" aria-live="polite">
+  <div class="incoming-toast-main" role="button" tabindex="0" data-action="open-incoming-toast">
+    <div id="incoming-toast-avatar" class="incoming-toast-avatar"></div>
+    <div class="incoming-toast-body">
+      <div class="incoming-toast-top">
+        <span id="incoming-toast-name" class="incoming-toast-name"></span>
+        <span class="incoming-toast-e2ee" title="Uçtan uca şifreli">
+          <svg class="icon" viewBox="0 0 24 24" style="width:11px;height:11px;"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        </span>
+        <span id="incoming-toast-time" class="incoming-toast-time">şimdi</span>
+      </div>
+      <div id="incoming-toast-preview" class="incoming-toast-preview"></div>
     </div>
-    <div id="incoming-toast-preview" class="incoming-toast-preview"></div>
+    <button type="button" class="incoming-toast-close" aria-label="Bildirimi kapat" data-action="dismiss-incoming-toast">
+      <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
   </div>
-  <button type="button" class="incoming-toast-close" aria-label="Bildirimi kapat" data-action="dismiss-incoming-toast">
-    <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
-  </button>
+  <div class="incoming-toast-reply-bar">
+    <input type="text" id="incoming-quick-reply-input" class="incoming-quick-input" placeholder="Hızlı yanıtla..." maxlength="500" autocomplete="off">
+    <button type="button" class="incoming-action-chip primary" data-action="send-incoming-quick-reply">Gönder</button>
+    <button type="button" class="incoming-action-chip" data-action="mark-incoming-read">Okundu</button>
+  </div>
+</div>
+
+<!-- ======================= WHATSAPP-STYLE INCOMING CALL HEADS-UP BANNER ======================= -->
+<div id="incoming-call-banner" class="incoming-call-banner hidden" role="alertdialog" aria-label="Gelen arama bildirimi">
+  <div class="icb-top">
+    <div id="icb-avatar" class="icb-avatar">?</div>
+    <div class="icb-meta">
+      <div id="icb-name" class="icb-name">Gelen Arama</div>
+      <div id="icb-sub" class="icb-sub">Gelen sesli arama · Uçtan uca şifreli</div>
+    </div>
+    <button type="button" class="icb-expand-btn" aria-label="Tam ekran arama görünümü" title="Tam ekran" data-action="expand-call-overlay">
+      <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+    </button>
+  </div>
+  <div class="icb-actions">
+    <button type="button" class="icb-btn reject" data-action="call-hangup">
+      <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      <span>Reddet</span>
+    </button>
+    <button type="button" class="icb-btn reply" data-action="toggle-call-quick-replies">
+      <svg class="icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span>Mesaj</span>
+    </button>
+    <button type="button" class="icb-btn accept" data-action="call-accept">
+      <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+      <span>Yanıtla</span>
+    </button>
+  </div>
+  <div id="icb-quick-replies" class="icb-quick-replies hidden">
+    <button type="button" class="icb-qr-chip" data-action="call-decline-reply" data-arg="Şu an açamıyorum, birazdan ararım.">Şu an açamıyorum, birazdan ararım.</button>
+    <button type="button" class="icb-qr-chip" data-action="call-decline-reply" data-arg="Toplantıdayım, mesaj yazabilir misin?">Toplantıdayım, mesaj yazabilir misin?</button>
+    <button type="button" class="icb-qr-chip" data-action="call-decline-reply" data-arg="5 dakika içinde dönüş yapacağım.">5 dakika içinde dönüş yapacağım.</button>
+  </div>
 </div>
 
 <!-- ======================= MINIMAL LOADING BAR LAUNCH (MAX 1.5s, NO LOGO) ======================= -->
@@ -242,8 +285,8 @@
         <button type="button" class="icon-btn ghost back" data-action="close-room" aria-label="Sohbet listesine dön">
           <svg class="icon" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
         </button>
+        <div id="room-header-avatar" class="room-avatar small clickable-avatar" role="button" tabindex="0" title="Profil fotoğrafını görüntüle" aria-label="Profil fotoğrafını tam ekran görüntüle" data-action="view-room-avatar"></div>
         <div class="room-header-clickable" role="button" tabindex="0" data-action="open-chat-info" aria-label="Sohbet ve kişi bilgisi">
-          <div id="room-header-avatar" class="room-avatar small"></div>
           <div class="room-meta">
             <div class="rname-row">
               <div class="rname" id="room-name-label"></div>
@@ -347,19 +390,51 @@
         </button>
       </div>
 
-      <div id="emoji-picker-popover" class="emoji-popover hidden" role="dialog" aria-label="Emoji ve ifade seçici">
+      <div id="emoji-picker-popover" class="emoji-popover hidden" role="dialog" aria-label="Emoji ve çıkartma seçici">
         <div id="emoji-picker-mode-bar" class="emoji-mode-bar hidden">
           <span id="emoji-picker-mode-title">Mesaja ifade bırak</span>
           <button type="button" class="icon-btn ghost" style="width:26px;height:26px;" aria-label="Seçiciyi kapat" data-action="close-emoji-picker">
             <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
         </div>
-        <div class="emoji-search-row">
-          <input type="search" id="emoji-search-input" placeholder="Emoji ara... (kalp, ateş, türkiye)">
-          <div class="emoji-skin-row" id="emoji-skin-row" role="group" aria-label="Ten rengi"></div>
+        <div id="picker-main-tabs" class="picker-main-tabs" role="tablist" aria-label="Emoji veya çıkartma">
+          <button type="button" id="picker-tab-emoji" class="picker-main-tab active" role="tab" aria-selected="true" data-action="switch-picker-tab" data-arg="emoji">😀 Emojiler</button>
+          <button type="button" id="picker-tab-stickers" class="picker-main-tab" role="tab" aria-selected="false" data-action="switch-picker-tab" data-arg="stickers">🎨 Çıkartmalar</button>
+          <button type="button" id="picker-tab-import" class="picker-main-tab" role="tab" aria-selected="false" data-action="switch-picker-tab" data-arg="import">➕ WP / Ekle</button>
         </div>
-        <div class="emoji-cat-tabs" id="emoji-cat-tabs"></div>
-        <div class="emoji-grid" id="emoji-grid"></div>
+        <div id="picker-emoji-view">
+          <div class="emoji-search-row">
+            <input type="search" id="emoji-search-input" placeholder="Emoji ara... (kalp, ateş, türkiye)">
+            <div class="emoji-skin-row" id="emoji-skin-row" role="group" aria-label="Ten rengi"></div>
+          </div>
+          <div class="emoji-cat-tabs" id="emoji-cat-tabs"></div>
+          <div class="emoji-grid" id="emoji-grid"></div>
+        </div>
+        <div id="picker-sticker-view" class="hidden">
+          <div class="sticker-pack-tabs" id="sticker-pack-tabs"></div>
+          <div class="sticker-grid" id="sticker-grid"></div>
+        </div>
+        <div id="picker-import-view" class="hidden sticker-import-pane">
+          <div class="sticker-import-title">WhatsApp Çıkartmalarını Aktar veya Özel Oluştur</div>
+          <p class="hint" style="margin:0 0 10px; font-size:12px;">Android <b>WhatsApp Stickers</b> klasöründeki tüm <code>.webp</code> dosyalarını, <code>.wastickers</code> paketlerini veya galerinden fotoğraf seçerek uçtan uca şifreli çıkartmaya dönüştür.</p>
+          <label class="field-label" for="sticker-pack-name-input" style="margin-top:0;">Paket Adı</label>
+          <input type="text" id="sticker-pack-name-input" placeholder="Örn: WhatsApp Çıkartmalarım" maxlength="36">
+          <label class="field-label" for="sticker-caption-input">Üzerine Yazı Ekle (isteğe bağlı, tekli fotoğrafta)</label>
+          <input type="text" id="sticker-caption-input" placeholder="Örn: EFSANE!" maxlength="26">
+          <div class="sticker-shape-row">
+            <label class="field-label" for="sticker-shape-select" style="margin:0;">Çerçeve:</label>
+            <select id="sticker-shape-select" class="wp-select" style="flex:1;">
+              <option value="original">Orijinal (Şeffaf WP .webp)</option>
+              <option value="rounded">Yumuşak Kare</option>
+              <option value="circle">Yuvarlak</option>
+            </select>
+          </div>
+          <label class="btn btn-primary" style="display:block; text-align:center; cursor:pointer; margin-top:10px;">
+            WhatsApp (.webp / .wastickers) veya Fotoğraf Seç
+            <input type="file" id="sticker-import-input" class="visually-hidden" multiple accept=".webp,.wastickers,.zip,image/webp,image/png,image/jpeg,image/gif">
+          </label>
+          <div id="sticker-import-status" class="hint" style="margin-top:8px; text-align:center;"></div>
+        </div>
       </div>
 
       <div id="voice-record-bar" class="voice-record-bar hidden" role="status" aria-live="polite">
@@ -377,17 +452,20 @@
 
       <form class="composer" id="composer-form">
         <input type="file" id="attachment-input" class="visually-hidden" accept="image/*,video/*,.pdf,.doc,.docx,.zip,.txt">
-        <button type="button" class="icon-btn ghost" aria-label="Emoji seçici" title="Emoji (1.800+)" data-action="toggle-emoji-picker">
+        <button type="button" class="icon-btn ghost" aria-label="Emoji ve çıkartma seçici" title="Emoji & Çıkartma (Sticker)" data-action="toggle-emoji-picker">
           <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
         </button>
         <button type="button" class="icon-btn ghost" aria-label="Ekle (Dosya, Anket, Konum, Kişi)" title="Ekle" data-action="open-attach-menu">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
         </button>
+        <button type="button" class="icon-btn ghost" id="schedule-msg-btn" aria-label="Zamanlanmış mesaj" title="Mesaj zamanla" data-action="open-schedule-modal">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+        </button>
         <button type="button" class="icon-btn ghost" id="view-once-btn" aria-label="Tek seferlik görüntüleme" title="Tek seferlik mesaj" data-action="toggle-view-once">
           <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="18 5"/><path d="M12 8v8M10 10l2-2"/></svg>
         </button>
         <label for="msg-input" class="visually-hidden" data-i18n="composerPlaceholder">Mesaj yaz</label>
-        <textarea id="msg-input" class="composer-textarea" rows="1" placeholder="Mesaj yazın... (:kalp, Shift+Enter yeni satır)" maxlength="2000" data-i18n-placeholder="composerPlaceholder"></textarea>
+        <textarea id="msg-input" class="composer-textarea" rows="1" placeholder="Mesaj yazın... (:kalp, /selam, Shift+Enter)" maxlength="2000" data-i18n-placeholder="composerPlaceholder"></textarea>
         <button type="button" class="icon-btn ghost" id="mic-btn" aria-label="Sesli mesaj kaydet" title="Sesli mesaj" data-action="toggle-voice">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg>
         </button>
@@ -421,6 +499,9 @@
     <button type="button" class="call-btn" id="call-cam-btn" aria-label="Kamerayı kapat/aç" data-action="call-cam">
       <svg class="icon" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
     </button>
+    <button type="button" class="call-btn hidden" id="call-switch-cam-btn" aria-label="Ön/arka kamera değiştir" title="Kamera değiştir" data-action="call-switch-cam">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+    </button>
     <button type="button" class="call-btn danger" aria-label="Aramayı sonlandır" data-action="call-hangup">
       <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
     </button>
@@ -433,6 +514,51 @@
   <div class="lightbox-bar">
     <a id="lightbox-download" class="wp-pill-btn active" download="quantro-media">İndir</a>
     <button type="button" class="wp-pill-btn" data-action="close-overlay" data-arg="lightbox-overlay">Kapat</button>
+  </div>
+</div>
+
+<!-- ======================= FULL-SCREEN WHATSAPP PROFILE PHOTO VIEWER ======================= -->
+<div id="avatar-viewer-overlay" class="avatar-viewer-overlay hidden" role="dialog" aria-modal="true" aria-label="Profil fotoğrafı" data-backdrop="avatar-viewer-overlay">
+  <header class="avv-topbar">
+    <button type="button" class="icon-btn ghost" aria-label="Kapat" data-action="close-overlay" data-arg="avatar-viewer-overlay">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+    </button>
+    <div class="avv-meta">
+      <div id="avv-name" class="avv-name">Profil Fotoğrafı</div>
+      <div id="avv-sub" class="avv-sub"></div>
+    </div>
+    <button type="button" class="icon-btn ghost" id="avv-zoom-btn" aria-label="Yakınlaştır" title="Yakınlaştır" data-action="toggle-avatar-zoom">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+    </button>
+    <a id="avv-download-btn" class="icon-btn ghost hidden" aria-label="Fotoğrafı indir" title="İndir" download="quantro-profil.jpg">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+    </a>
+  </header>
+  <div class="avv-stage" data-action="toggle-avatar-zoom">
+    <img id="avv-img" class="avv-img hidden" src="" alt="Profil fotoğrafı">
+    <div id="avv-monogram" class="avv-monogram hidden"></div>
+  </div>
+</div>
+
+<!-- ======================= SCHEDULED MESSAGE SHEET (BEYOND WHATSAPP) ======================= -->
+<div id="schedule-msg-overlay" class="overlay hidden" data-backdrop="schedule-msg-overlay">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title">Zamanlanmış Mesaj</div>
+    <div class="sheet-sub">Mesajın seçtiğin anda otomatik olarak QRSA1 ile şifrelenip gönderilir.</div>
+    <label class="field-label" for="sched-msg-text">Mesaj İçeriği</label>
+    <textarea id="sched-msg-text" rows="3" maxlength="2000" placeholder="İleri bir tarihte gönderilecek mesaj..."></textarea>
+    <div class="sched-presets">
+      <button type="button" class="wp-pill-btn" data-action="sched-preset" data-arg="15m">+15 dk</button>
+      <button type="button" class="wp-pill-btn" data-action="sched-preset" data-arg="1h">+1 saat</button>
+      <button type="button" class="wp-pill-btn" data-action="sched-preset" data-arg="3h">+3 saat</button>
+      <button type="button" class="wp-pill-btn" data-action="sched-preset" data-arg="tomorrow9">Yarın 09:00</button>
+    </div>
+    <label class="field-label" for="sched-msg-time">Gönderim Zamanı</label>
+    <input type="datetime-local" id="sched-msg-time">
+    <button type="button" class="btn btn-primary" data-action="save-scheduled-msg">Mesajı Zamanla</button>
+    <div id="sched-pending-wrap" style="margin-top:16px;"></div>
+    <button type="button" class="link-btn" data-action="close-overlay" data-arg="schedule-msg-overlay">Kapat</button>
   </div>
 </div>
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quantro-messenger-v21.0.0';
+const CACHE_NAME = 'quantro-messenger-v22.0.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -16,6 +16,8 @@ const SHELL_ASSETS = [
   '/js/wp-extras.js',
   '/js/wp-settings.js',
   '/js/app-updater.js',
+  '/js/sticker-engine.js',
+  '/js/pro-features.js',
   '/js/chat-features.js',
   '/js/emoji-data.js',
   '/js/app.js',
@@ -81,11 +83,21 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = event.notification.data?.url || '/';
+  const action = event.action || '';
+  const data = event.notification.data || {};
+  const targetUrl = data.url || '/';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-      for (const c of clients) {
-        if (c.url.includes(self.location.origin) && 'focus' in c) return c.focus();
+      const sameOrigin = clients.filter((c) => c.url.includes(self.location.origin));
+      if (action === 'mark-read' || action === 'reject-call') {
+        sameOrigin.forEach((c) => c.postMessage({ type: 'NOTIFICATION_ACTION', action, data }));
+        return;
+      }
+      for (const c of sameOrigin) {
+        if ('focus' in c) {
+          c.postMessage({ type: 'NOTIFICATION_ACTION', action, data });
+          return c.focus();
+        }
       }
       return self.clients.openWindow(targetUrl);
     })

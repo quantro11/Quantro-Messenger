@@ -5,30 +5,59 @@ import { checkRateLimitDistributed, getClientIp } from './_security.js';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const MANIFEST_PATH = path.join(ROOT, 'releases', 'latest.json');
 
+const OTA_CORE_ASSETS = [
+  '/',
+  '/index.html',
+  '/css/styles.css',
+  '/js/app.js',
+  '/js/wp-settings.js',
+  '/js/wp-extras.js',
+  '/js/app-updater.js',
+  '/js/sticker-engine.js',
+  '/js/pro-features.js',
+  '/js/webrtc-call.js',
+  '/js/quantum-rsa.js',
+  '/js/chat-features.js',
+  '/js/chat-render.js',
+  '/js/emoji-data.js',
+  '/js/state-factory.js',
+  '/js/realtime-client.js',
+  '/js/i18n.js',
+  '/manifest.webmanifest',
+  '/sw.js',
+];
+
 const FALLBACK_MANIFEST = Object.freeze({
-  latest_version: '21.0.0',
-  version_code: 21000,
+  latest_version: '22.0.0',
+  version_code: 22000,
   release_date: '2026-12-15',
   channel: 'stable',
   min_supported_version: '10.0.0',
   mandatory: false,
-  landing_url: '/tanitim/',
+  origin_base: 'https://quantro-messenger.vercel.app',
+  landing_url: 'https://quantro-messenger-site.vercel.app',
   github_release_url: 'https://github.com/quantro11/Quantro-Messenger/releases',
+  ota: {
+    version: '22.0.0',
+    build_id: 'v22.0.0',
+    requires_apk_update: false,
+    assets: OTA_CORE_ASSETS,
+  },
   apk: {
-    filename: 'quantro-messenger-v21.0.0.apk',
-    url: '/downloads/quantro-messenger-v21.0.0.apk',
+    filename: 'quantro-messenger-v22.0.0.apk',
+    url: '/downloads/quantro-messenger-v22.0.0.apk',
     latest_url: '/downloads/quantro-messenger-latest.apk',
     package_id: 'com.quantro.messenger',
     size_bytes: 54081,
     size_label: '52.8 KB',
-    sha256: 'd020f76182d69bd0a09a382924d83dc0410f6a01c31bbc7c3320617f6e005831',
+    sha256: 'e8609b57d4939e301d513ea9fafe7ad9870fc24e4a5fedfbfff836f1c98a30d1',
     min_android: 'Android 8.0+ (API 26)',
     target_android: 'Android 14 (API 34)',
     signed_schemes: ['APK Signature v2', 'APK Signature v3'],
   },
   web: {
-    version: '21.0.0',
-    sw_cache: 'quantro-messenger-v21.0.0',
+    version: '22.0.0',
+    sw_cache: 'quantro-messenger-v22.0.0',
   },
   releases: [],
 });
@@ -78,28 +107,67 @@ function sanitizeVersionQuery(raw) {
   return s;
 }
 
+function sanitizeBuildId(raw) {
+  const s = String(raw || '').trim();
+  if (!/^[a-zA-Z0-9._-]{2,48}$/.test(s)) return null;
+  return s;
+}
+
+function applyPublicCors(res) {
+  // Public read-only release metadata (zero PII, zero auth cookies)
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+}
+
 export default async function handler(req, res) {
+  applyPublicCors(res);
+
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+
   if (req.method !== 'GET') {
-    res.setHeader('Allow', 'GET');
+    res.setHeader('Allow', 'GET, OPTIONS');
     return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
   }
 
   const ip = getClientIp(req);
-  const allowed = await checkRateLimitDistributed(`updates:${ip}`, 60, 60_000);
+  const allowed = await checkRateLimitDistributed(`updates:${ip}`, 90, 60_000);
   if (!allowed) {
     return res.status(429).json({ ok: false, error: 'Too many update checks. Please retry shortly.' });
   }
 
   const channel = normalizeChannel(req.query?.channel);
   const currentVersion = sanitizeVersionQuery(req.query?.current);
-  const manifest = loadLocalReleaseManifest();
+  const currentOtaBuild = sanitizeBuildId(req.query?.ota);
+  const installedApkCode = Number.parseInt(String(req.query?.apkCode || ''), 10);
 
-  const updateAvailable = currentVersion
+  const manifest = loadLocalReleaseManifest();
+  const commitShort = String(process.env.VERCEL_GIT_COMMIT_SHA || '').trim().slice(0, 8);
+  const liveBuildId = commitShort
+    ? `v${manifest.latest_version}-${commitShort}`
+    : (manifest.ota?.build_id || `v${manifest.latest_version}`);
+
+  const versionNewer = currentVersion
     ? compareSemver(manifest.latest_version, currentVersion) > 0
     : false;
+  const otaUpdateAvailable = Boolean(
+    versionNewer || (currentOtaBuild && currentOtaBuild !== liveBuildId),
+  );
+  const apkUpdateAvailable = Number.isFinite(installedApkCode) && installedApkCode > 0
+    ? Number(manifest.version_code) > installedApkCode
+    : versionNewer;
   const mandatoryUpgrade = currentVersion && manifest.min_supported_version
     ? compareSemver(manifest.min_supported_version, currentVersion) > 0
     : Boolean(manifest.mandatory);
+
+  const originBase = manifest.origin_base || 'https://quantro-messenger.vercel.app';
+  const apkMeta = {
+    ...(manifest.apk || FALLBACK_MANIFEST.apk),
+    absolute_url: `${originBase}${manifest.apk?.url || '/downloads/quantro-messenger-latest.apk'}`,
+    absolute_latest_url: `${originBase}${manifest.apk?.latest_url || '/downloads/quantro-messenger-latest.apk'}`,
+  };
 
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -112,12 +180,23 @@ export default async function handler(req, res) {
     latest_version: manifest.latest_version,
     version_code: manifest.version_code,
     release_date: manifest.release_date,
-    update_available: updateAvailable,
+    update_available: otaUpdateAvailable || apkUpdateAvailable,
+    ota_update_available: otaUpdateAvailable,
+    apk_update_available: apkUpdateAvailable,
     mandatory: mandatoryUpgrade,
+    origin_base: originBase,
     landing_url: manifest.landing_url || '/tanitim/',
     github_release_url: manifest.github_release_url,
-    apk: manifest.apk,
-    web: manifest.web,
+    ota: {
+      version: manifest.latest_version,
+      build_id: liveBuildId,
+      requires_apk_update: false,
+      assets: Array.isArray(manifest.ota?.assets) && manifest.ota.assets.length
+        ? manifest.ota.assets
+        : OTA_CORE_ASSETS,
+    },
+    apk: apkMeta,
+    web: manifest.web || { version: manifest.latest_version, sw_cache: `quantro-messenger-v${manifest.latest_version}` },
     releases: Array.isArray(manifest.releases) ? manifest.releases : [],
     checked_at: new Date().toISOString(),
   });

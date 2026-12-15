@@ -24,6 +24,7 @@ import {
 } from './wp-extras.js';
 import {
   APP_VERSION,
+  applyOtaInAppUpdate,
   applyWaitingPwaUpdate,
   checkForAppUpdates,
   checkPwaServiceWorkerUpdate,
@@ -32,6 +33,7 @@ import {
   getInstalledVersionInfo,
   isAndroidNativeBridge,
 } from './app-updater.js';
+import { mergeQuickTemplates, normalizeTemplateCommand } from './pro-features.js';
 
 /**
  * Quantro Messenger v7.0 — Complete WhatsApp Settings & Sub-Branches Engine
@@ -144,8 +146,10 @@ export const WP_SEARCH_INDEX = [
   { label: 'Bize Ulaşın (Geri Bildirim)', parent: 'Yardım ve geri bildirim', route: 'help:contact', keywords: 'destek iletisim geri bildirim' },
   { label: 'Güvenlik Denetim Günlüğü (Audit Log)', parent: 'Yardım ve geri bildirim', route: 'help:audit', keywords: 'audit denetim kaydi log' },
   { label: 'Gizlilik İlkesi ve Koşullar', parent: 'Yardım ve geri bildirim', route: 'help:terms', keywords: 'gizlilik ilkesi kvkk kosullar' },
-  { label: 'Güncellemeleri Denetle & APK İndir', parent: 'Uygulama güncellemeleri', route: 'updates', keywords: 'guncelleme apk indir surum kontrol sha256 pwa changelog' },
-  { label: 'Sürüm Notları (Changelog)', parent: 'Uygulama güncellemeleri', route: 'updates', keywords: 'surum notlari yenilikler changelog v21' },
+  { label: 'Güncellemeleri Denetle & APK İndir', parent: 'Uygulama güncellemeleri', route: 'updates', keywords: 'guncelleme ota apk indir surum kontrol sha256 pwa changelog' },
+  { label: 'Sürüm Notları (Changelog)', parent: 'Uygulama güncellemeleri', route: 'updates', keywords: 'surum notlari yenilikler changelog v22' },
+  { label: 'Hızlı Mesaj Şablonları (/komut)', parent: 'Sohbetler', route: 'chats:templates', keywords: 'sablon hizli yanit slash komut template' },
+  { label: 'Odak Modu / Sessiz Saatler', parent: 'Bildirimler', route: 'notifications', keywords: 'odak modu sessiz saatler rahatsiz etme dnd quiet' },
 ];
 
 export function createWhatsAppSettingsController(ctx) {
@@ -245,9 +249,9 @@ export function createWhatsAppSettingsController(ctx) {
 
     menuEl.innerHTML = `
       <div class="wp-profile-card">
-        <div class="wp-profile-left" role="button" tabindex="0" data-wp-action="nav" data-arg="profile_edit">
-          ${renderProfileAvatarHtml(58)}
-          <div class="wp-profile-meta">
+        <div class="wp-profile-left">
+          <div class="clickable-avatar" role="button" tabindex="0" title="Profil fotoğrafını tam ekran görüntüle" data-wp-action="view-my-avatar">${renderProfileAvatarHtml(58)}</div>
+          <div class="wp-profile-meta" role="button" tabindex="0" data-wp-action="nav" data-arg="profile_edit">
             <div class="wp-profile-name">${esc(u.display_name || 'Quantro')} ${planBadge}</div>
             <div class="wp-profile-handle">${handle}</div>
             <div class="wp-profile-about">${esc(u.about || 'Müsait')}</div>
@@ -943,10 +947,36 @@ export function createWhatsAppSettingsController(ctx) {
           <button type="button" class="${u.font_scale === 'large' ? 'active' : ''}" data-wp-action="set-font-db" data-arg="large">Büyük</button>
           <button type="button" class="${u.font_scale === 'xlarge' ? 'active' : ''}" data-wp-action="set-font-db" data-arg="xlarge">Çok Büyük</button>
         </div>
-        <div class="wp-section-cap">Yedekleme ve Geçmiş</div>
+        <div class="wp-section-cap">Üretkenlik &amp; Geçmiş</div>
+        ${subRowHtml('Hızlı mesaj şablonları (/komut)', 'Tek tıkla genişleyen /selam, /mesgul, /iban kısayolları', 'chats:templates')}
         ${subRowHtml('Sohbet yedeği', prefs.last_backup_at ? `Son yedek: ${fmtDate(prefs.last_backup_at)}` : 'AES-256-GCM parola korumalı .qbackup', 'chats:backup')}
         ${subRowHtml('Sohbetleri aktar', 'Şifreli transfer paketiyle başka cihaza taşı', 'chats:transfer')}
         ${subRowHtml('Sohbet geçmişi', 'Dışa aktar, tümünü arşivle, temizle veya sil', 'chats:history')}`;
+      return;
+    }
+
+    if (route === 'chats:templates') {
+      setDetailTitle('Hızlı mesaj şablonları');
+      const allTpls = mergeQuickTemplates(prefs.quick_templates);
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>⚡ /komut Hızlı Şablonlar</strong>
+          <div class="wp-t-sub">Sohbette <code>/</code> yazdığında şablonların anında önerilir. <code>Tab</code> veya <code>Enter</code> ile saniyeler içinde tam metne dönüştür.</div>
+        </div>
+        <h3>Yeni Şablon Ekle</h3>
+        <input type="text" id="wp-tpl-cmd" placeholder="Kısayol (örn: /iban veya /adres)" maxlength="20">
+        <input type="text" id="wp-tpl-title" placeholder="Başlık (örn: IBAN Bilgim)" maxlength="32" style="margin-top:8px;">
+        <textarea id="wp-tpl-text" rows="3" maxlength="500" placeholder="Otomatik yazılacak tam metin..." style="margin-top:8px;"></textarea>
+        <button type="button" class="btn btn-primary" data-wp-action="save-quick-template">Şablonu Kaydet</button>
+        <h3>Aktif Şablonlar (${allTpls.length})</h3>
+        ${allTpls.map((t) => `
+          <div class="wp-device-row">
+            <div style="min-width:0;">
+              <div class="wp-t-title"><span class="mono" style="color:var(--cyan);">${esc(t.cmd)}</span> · ${esc(t.title)}</div>
+              <div class="wp-t-sub">${esc(t.text)}</div>
+            </div>
+            ${t.custom ? `<button type="button" class="wp-pill-btn danger" data-wp-action="delete-quick-template" data-arg="${esc(t.cmd)}">Sil</button>` : '<span class="wp-badge">Varsayılan</span>'}
+          </div>`).join('')}`;
       return;
     }
 
@@ -1123,8 +1153,22 @@ export function createWhatsAppSettingsController(ctx) {
           ${[['off', 'Kapalı'], ['short', 'Kısa'], ['default', 'Varsayılan'], ['long', 'Uzun']].map(([v, l]) =>
             `<option value="${v}" ${prefs.msg_vibrate === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select>
-        ${toggleHtml('Yüksek öncelikli bildirimler', 'Ekranın üst kısmında bildirim önizlemesi göster.', 'msg_high_priority', prefs.msg_high_priority)}
+        ${toggleHtml('Yüksek öncelikli bildirimler', 'Ekranın üst kısmında hızlı yanıtlı WhatsApp tarzı bildirim kartı göster.', 'msg_high_priority', prefs.msg_high_priority)}
+        ${toggleHtml('Bildirimde mesaj önizlemesi göster', 'Gelen şifreli mesajları cihazda çözerek bildirimde okunabilir olarak göster.', 'notification_show_preview', prefs.notification_show_preview !== false)}
         ${toggleHtml('Tepki bildirimleri', 'Mesajlarınıza gelen emoji tepkilerinde bildir.', 'reaction_notifications', prefs.reaction_notifications)}
+        <div class="wp-section-cap">Odak Modu · Sessiz Saatler</div>
+        ${toggleHtml('Sessiz saatleri etkinleştir', 'Belirlediğiniz saat aralığında mesaj seslerini ve üst bildirim kartlarını susturur.', 'quiet_hours_enabled', Boolean(prefs.quiet_hours_enabled))}
+        <div style="display:flex; gap:10px; margin-top:8px;">
+          <div style="flex:1;">
+            <label class="field-label" for="wp-quiet-start" style="margin-top:0;">Başlangıç</label>
+            <input type="time" id="wp-quiet-start" value="${esc(prefs.quiet_hours_start || '23:00')}" data-wp-change="set-pref" data-arg="quiet_hours_start">
+          </div>
+          <div style="flex:1;">
+            <label class="field-label" for="wp-quiet-end" style="margin-top:0;">Bitiş</label>
+            <input type="time" id="wp-quiet-end" value="${esc(prefs.quiet_hours_end || '08:00')}" data-wp-change="set-pref" data-arg="quiet_hours_end">
+          </div>
+        </div>
+        ${toggleHtml('Sessiz saatlerde acil aramalara izin ver', 'Odak modundayken gelen sesli/görüntülü aramalar çalmaya devam eder.', 'quiet_hours_allow_calls', prefs.quiet_hours_allow_calls !== false)}
         <div class="wp-section-cap">Gruplar</div>
         <div class="wp-tone-row">
           <div style="flex:1;">
@@ -1298,7 +1342,10 @@ export function createWhatsAppSettingsController(ctx) {
 
       const upd = cachedUpdateState;
       const apk = upd.apk || {};
-      const hasNew = Boolean(upd.update_available || swUpdateWaiting);
+      const ota = upd.ota || {};
+      const hasOta = Boolean(upd.ota_update_available || swUpdateWaiting);
+      const hasApk = Boolean(upd.apk_update_available);
+      const hasNew = hasOta || hasApk;
       const isNative = isAndroidNativeBridge();
       const prog = updateProgress;
       const isDownloading = prog && (prog.status === 'downloading' || prog.status === 'verifying');
@@ -1311,16 +1358,16 @@ export function createWhatsAppSettingsController(ctx) {
             <div class="upd-hero-meta">
               <div class="upd-hero-title">
                 <span>Quantro Messenger</span>
-                <span class="upd-status-pill ${hasNew ? 'new' : 'ok'}">${hasNew ? 'Yeni Sürüm Hazır' : 'Güncel'}</span>
+                <span class="upd-status-pill ${hasNew ? 'new' : 'ok'}">${hasNew ? 'Yeni Güncelleme Hazır' : 'Güncel'}</span>
               </div>
               <div class="upd-hero-sub mono">Kurulu: v${esc(installed.version)} · En Son: v${esc(upd.latest_version || APP_VERSION)}</div>
-              <div class="upd-platform-tag">${esc(installed.platformLabel)}</div>
+              <div class="upd-platform-tag">${esc(installed.platformLabel)} · Yapı: ${esc(ota.build_id || `v${APP_VERSION}`)}</div>
             </div>
           </div>
           <div class="q-stat-grid" style="margin-top:14px;">
-            <div class="q-stat"><div class="q-stat-label">Android APK</div><div class="q-stat-val mono">${esc(apk.size_label || '52.8 KB')}</div></div>
-            <div class="q-stat"><div class="q-stat-label">Uyumluluk</div><div class="q-stat-val">${esc(apk.min_android || 'Android 8.0+')}</div></div>
-            <div class="q-stat"><div class="q-stat-label">İmza</div><div class="q-stat-val">APK v2 / v3</div></div>
+            <div class="q-stat"><div class="q-stat-label">Güncelleme Türü</div><div class="q-stat-val">Anlık OTA</div></div>
+            <div class="q-stat"><div class="q-stat-label">Yeni APK Gerekir mi?</div><div class="q-stat-val">${hasApk && isNative ? 'İsteğe Bağlı' : 'Hayır ✓'}</div></div>
+            <div class="q-stat"><div class="q-stat-label">Android Kabuk</div><div class="q-stat-val mono">${esc(apk.size_label || '52.8 KB')}</div></div>
             <div class="q-stat"><div class="q-stat-label">Son Kontrol</div><div class="q-stat-val">${upd.checked_at ? fmtDate(upd.checked_at) : 'Şimdi'}</div></div>
           </div>
           ${apk.sha256 ? `
@@ -1345,22 +1392,17 @@ export function createWhatsAppSettingsController(ctx) {
         <div class="upd-actions-stack">
           ${isDownloading
             ? '<button type="button" class="btn btn-secondary" data-wp-action="cancel-apk-download">İndirmeyi İptal Et</button>'
-            : `<button type="button" class="btn btn-primary" data-wp-action="download-apk-update">${isNative ? `v${esc(upd.latest_version || APP_VERSION)} Güncellemesini İndir ve Kur` : `Android APK İndir (v${esc(upd.latest_version || APP_VERSION)} · ${esc(apk.size_label || '52.8 KB')})`}</button>`}
+            : `<button type="button" class="btn btn-primary" data-wp-action="apply-ota-update">Uygulama İçi Güncelle (OTA · APK Gerektirmez)</button>`}
           <div style="display:flex; gap:8px;">
             <button type="button" class="btn btn-secondary" style="margin-top:0; flex:1;" data-wp-action="check-updates-now">Güncellemeleri Denetle</button>
-            ${swUpdateWaiting
-              ? '<button type="button" class="btn btn-primary" style="margin-top:0; flex:1;" data-wp-action="apply-pwa-update">Web Sürümünü Yenile</button>'
-              : '<button type="button" class="btn btn-secondary" style="margin-top:0; flex:1;" data-wp-action="check-pwa-update">PWA Önbellek Yenile</button>'}
+            <button type="button" class="btn btn-secondary" style="margin-top:0; flex:1;" data-wp-action="download-apk-update">${isNative ? 'Android Kabuk APK İndir' : `Android APK İndir (${esc(apk.size_label || '52.8 KB')})`}</button>
           </div>
         </div>
 
-        ${!isNative ? `
-          <div class="wp-info-banner" style="margin-top:12px;">
-            <strong>Android APK Nasıl Kurulur?</strong>
-            <div class="wp-t-sub">1) Yukarıdaki butonla SHA-256 doğrulamalı <b>${esc(apk.filename || 'quantro-messenger-v21.0.0.apk')}</b> paketini indirin.<br>
-            2) İndirilen dosyaya dokunup gerekirse <i>Bilinmeyen kaynaklardan yükleme</i> iznini onaylayın.<br>
-            3) Yerel Android uygulamasından sonraki tüm güncellemeler tek dokunuşla uygulama içi paket yükleyiciyle kurulur.</div>
-          </div>` : ''}
+        <div class="wp-info-banner" style="margin-top:12px;">
+          <strong>⚡ Yeni APK İndirmeden Otomatik Güncelleme (OTA)</strong>
+          <div class="wp-t-sub">Quantro Messenger'daki yeni özellikler, güvenlik yamaları ve arayüz iyileştirmeleri doğrudan uygulama içinden (OTA) indirilir ve saniyeler içinde etkinleşir. Yalnızca ilk Android kurulumunda veya yerel izin değişikliklerinde yeni APK gerekir.</div>
+        </div>
 
         <div class="wp-section-cap">Güncelleme Tercihleri</div>
         ${toggleHtml('Otomatik güncelleme kontrolü', 'Uygulama açılışında yeni sürüm olup olmadığını arka planda denetler.', 'auto_check_updates', prefs.auto_check_updates !== false)}
@@ -1397,7 +1439,7 @@ export function createWhatsAppSettingsController(ctx) {
         ${subRowHtml('Kötüye Kullanım / İhlal Bildir', 'Spam, taciz veya güvenlik ihlali raporla', 'help:report')}
         ${subRowHtml('Koşullar ve KVKK Gizlilik İlkesi', '6698 sayılı KVKK Aydınlatma Metni & Kullanım Koşulları', 'help:terms')}
         ${subRowHtml('Güvenlik Denetim Günlüğü', 'Hesabınızdaki giriş, cihaz ve kilit olayları (Audit Log)', 'help:audit', 'Canlı')}
-        ${subRowHtml('Uygulama güncellemeleri', 'Yeni sürüm denetle ve Android APK indir', 'updates', 'v21.0')}
+        ${subRowHtml('Uygulama güncellemeleri', 'Yeni sürüm denetle ve uygulama içi OTA güncelle', 'updates', 'v22.0')}
         ${subRowHtml('Uygulama bilgisi', 'Quantro Messenger v21.0.0 · Sistem durumu', 'help:info')}`;
       return;
     }
@@ -2075,6 +2117,77 @@ export function createWhatsAppSettingsController(ctx) {
           toast('İhlal bildiriminiz güvenlik ekibine iletildi ✓');
           goBack();
         } catch (err) { toast(err.message, true); }
+        return;
+      }
+      case 'view-my-avatar': {
+        const curUser = getUser() || {};
+        ctx.openAvatarViewer?.({
+          name: curUser.display_name || 'Profilim',
+          sub: curUser.username ? `@${curUser.username}` : (curUser.identifier || ''),
+          avatarData: curUser.avatar_data || null,
+        });
+        return;
+      }
+      case 'save-quick-template': {
+        const cmd = normalizeTemplateCommand(document.getElementById('wp-tpl-cmd')?.value || '');
+        const title = (document.getElementById('wp-tpl-title')?.value || '').trim();
+        const text = (document.getElementById('wp-tpl-text')?.value || '').trim();
+        if (!cmd || text.length < 2) {
+          toast('Geçerli bir /kısayol ve mesaj metni girin.', true);
+          return;
+        }
+        const existing = (prefs.quick_templates || []).filter((t) => t.cmd !== cmd);
+        await ctx.patchPrefs({
+          quick_templates: [{ cmd, title: title || cmd.slice(1), text }, ...existing].slice(0, 30),
+        });
+        toast(`${cmd} şablonu kaydedildi ✓`);
+        return renderRoute('chats:templates');
+      }
+      case 'delete-quick-template': {
+        const nextList = (prefs.quick_templates || []).filter((t) => t.cmd !== arg);
+        await ctx.patchPrefs({ quick_templates: nextList });
+        toast('Şablon silindi.');
+        return renderRoute('chats:templates');
+      }
+      case 'apply-ota-update': {
+        updateDownloadCtrl = new AbortController();
+        updateProgress = { status: 'downloading', percent: 4, downloaded: 0, total: 0, message: 'Uygulama içi güncelleme başlatılıyor...' };
+        await renderRoute('updates');
+
+        const syncOtaProgress = (p) => {
+          updateProgress = p;
+          const pBox = document.getElementById('wp-update-progress-box');
+          const pMsg = document.getElementById('wp-update-progress-msg');
+          const pPct = document.getElementById('wp-update-progress-pct');
+          const pFill = document.getElementById('wp-update-progress-fill');
+          const pSub = document.getElementById('wp-update-progress-sub');
+          if (pBox) pBox.classList.remove('hidden');
+          if (pMsg && p.message) pMsg.textContent = p.message;
+          if (pPct) pPct.textContent = `${Number(p.percent || 0)}%`;
+          if (pFill) pFill.style.width = `${Math.max(0, Math.min(100, Number(p.percent || 0)))}%`;
+          if (pSub && p.downloaded) pSub.textContent = `${fmtUpdateBytes(p.downloaded)} indirildi`;
+        };
+
+        try {
+          const res = await applyOtaInAppUpdate({
+            manifest: cachedUpdateState,
+            onProgress: syncOtaProgress,
+            signal: updateDownloadCtrl.signal,
+          });
+          updateDownloadCtrl = null;
+          toast(`v${res.version} uygulama içinden güncellendi ✓`);
+          setTimeout(() => res.reloadNow(), 900);
+        } catch (err) {
+          updateDownloadCtrl = null;
+          if (err?.name === 'AbortError') {
+            updateProgress = null;
+            toast('Güncelleme iptal edildi.');
+          } else {
+            updateProgress = { status: 'error', percent: 0, message: err?.message || 'Güncelleme indirilemedi.' };
+            toast(err?.message || 'OTA güncellemesi başarısız.', true);
+          }
+          await renderRoute('updates');
+        }
         return;
       }
       case 'check-updates-now': {

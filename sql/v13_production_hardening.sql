@@ -20,6 +20,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_room_created_desc
   ON public.chat_messages (room_id, created_at DESC);
 
 -- RPC: Set or update caller's own scrypt password hash (auth.uid() bound)
+DROP FUNCTION IF EXISTS public.set_my_account_password(TEXT);
 CREATE OR REPLACE FUNCTION public.set_my_account_password(p_password_hash TEXT)
 RETURNS BOOLEAN
 LANGUAGE plpgsql

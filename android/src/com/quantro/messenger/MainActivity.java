@@ -54,6 +54,7 @@ public final class MainActivity extends Activity {
     private static final int REQ_INSTALL_UNKNOWN = 4103;
     private static final Set<String> ALLOWED_APK_HOSTS = new HashSet<>(Arrays.asList(
             "quantro-messenger.vercel.app",
+            "quantro-messenger-site.vercel.app",
             "github.com",
             "objects.githubusercontent.com",
             "release-assets.githubusercontent.com"
@@ -326,6 +327,16 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void cancelDownload() {
             cancelRequested.set(true);
+        }
+
+        @JavascriptInterface
+        public void clearWebCacheAndReload() {
+            mainHandler.post(() -> {
+                if (webView != null) {
+                    webView.clearCache(true);
+                    webView.reload();
+                }
+            });
         }
 
         @JavascriptInterface

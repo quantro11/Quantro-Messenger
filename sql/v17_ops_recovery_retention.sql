@@ -10,6 +10,7 @@ ALTER TABLE public.chat_users FORCE ROW LEVEL SECURITY;
 
 -- Atomically reset password (only called by BFF AFTER HMAC-verified 6-digit OTP passes!)
 -- Also bumps session_version to immediately revoke all previously issued cookies.
+DROP FUNCTION IF EXISTS public.reset_account_password_by_identifier(TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.reset_account_password_by_identifier(
   p_identifier TEXT,
   p_new_password_hash TEXT
@@ -62,7 +63,7 @@ BEGIN
   DELETE FROM public.call_signals WHERE created_at < NOW() - INTERVAL '1 hour';
   GET DIAGNOSTICS v_signals = ROW_COUNT;
 
-  DELETE FROM public.typing_indicators WHERE updated_at < NOW() - INTERVAL '5 minutes';
+  DELETE FROM public.room_typing WHERE expires_at < NOW();
   GET DIAGNOSTICS v_typing = ROW_COUNT;
 
   DELETE FROM public.user_statuses WHERE expires_at < NOW();

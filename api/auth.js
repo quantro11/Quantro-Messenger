@@ -433,10 +433,19 @@ export default async function handler(req, res) {
 
     try {
       const sbAuth = await createAnonymousSupabaseSession();
-      const nextSv = Number(await callSupabaseRpc('reset_account_password_by_identifier', {
-        p_identifier: phone,
-        p_new_password_hash: newHash,
-      }, sbAuth.accessToken)) || 2;
+      const rpcParams = { p_identifier: phone, p_new_password_hash: newHash };
+      let nextSvRaw;
+      try {
+        nextSvRaw = await callSupabaseRpc('reset_account_password_by_identifier', rpcParams, sbAuth.accessToken);
+      } catch (firstErr) {
+        if (String(firstErr?.message || '').toLowerCase().includes('schema cache')) {
+          await new Promise((r) => setTimeout(r, 450));
+          nextSvRaw = await callSupabaseRpc('reset_account_password_by_identifier', rpcParams, sbAuth.accessToken);
+        } else {
+          throw firstErr;
+        }
+      }
+      const nextSv = Number(nextSvRaw) || 2;
       await clearAccountFailuresDistributed(phone);
       logSecurityEvent('password_reset_verified', { phone, sv: nextSv, ip: getClientIp(req) });
       return res.status(200).json({ ok: true, reset: true, session_version: nextSv });

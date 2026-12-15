@@ -52,7 +52,13 @@ export const DEFAULT_WP_PREFS = Object.freeze({
   msg_tone: 'quantro_pulse',
   msg_vibrate: 'default',             // off | short | default | long
   msg_high_priority: true,
+  notification_show_preview: true,
+  quiet_hours_enabled: false,
+  quiet_hours_start: '23:00',
+  quiet_hours_end: '08:00',
+  quiet_hours_allow_calls: true,
   reaction_notifications: true,
+  quick_templates: [],
   group_tone: 'crystal',
   group_vibrate: 'default',
   group_high_priority: true,

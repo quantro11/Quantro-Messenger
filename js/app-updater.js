@@ -1,14 +1,14 @@
 /**
- * Quantro Messenger v21.0 — Zero-Trust In-App Update Engine
- * - Same-origin update check via /api/updates (100% CSP connect-src 'self' compliant)
- * - Dual-mode APK updater:
- *   1. Native Android APK bridge (window.QuantroAndroid) -> streams, verifies SHA-256, opens PackageInstaller
- *   2. Mobile Web / PWA -> streams APK with live progress, verifies SHA-256 via Web Crypto, triggers file download
- * - Instant PWA Service Worker update check & SKIP_WAITING activation
+ * Quantro Messenger v22.0 — Two-Layer OTA + Native In-App Update Engine
+ * Layer 1 (Primary): Instant Over-The-Air (OTA) In-App Update — refreshes the app shell,
+ *   features, security patches & UI right inside the app WITHOUT downloading a new APK!
+ * Layer 2 (Optional): Native Android APK Update — only needed for initial Android installation
+ *   or native Android container/permission upgrades (with strict SHA-256 verification).
  */
 
-export const APP_VERSION = '21.0.0';
-export const APP_VERSION_CODE = 21000;
+export const APP_VERSION = '22.0.0';
+export const APP_VERSION_CODE = 22000;
+const OTA_BUILD_STORAGE_KEY = 'quantro_ota_build_id_v1';
 
 export function compareSemver(a, b) {
   const parse = (v) => String(v || '0.0.0')
@@ -48,19 +48,38 @@ export function isAndroidNativeBridge() {
   }
 }
 
+export function getInstalledOtaBuildId() {
+  if (typeof localStorage === 'undefined') return `v${APP_VERSION}`;
+  try {
+    return localStorage.getItem(OTA_BUILD_STORAGE_KEY) || `v${APP_VERSION}`;
+  } catch {
+    return `v${APP_VERSION}`;
+  }
+}
+
+export function setInstalledOtaBuildId(buildId) {
+  if (typeof localStorage === 'undefined' || !buildId) return;
+  try {
+    localStorage.setItem(OTA_BUILD_STORAGE_KEY, String(buildId));
+  } catch { /* ignore storage restrictions */ }
+}
+
 export function getInstalledVersionInfo() {
+  const otaBuildId = getInstalledOtaBuildId();
   if (isAndroidNativeBridge()) {
     try {
-      const version = String(window.QuantroAndroid.getVersionName() || APP_VERSION);
+      const apkVersion = String(window.QuantroAndroid.getVersionName() || APP_VERSION);
       const versionCode = Number(window.QuantroAndroid.getVersionCode() || APP_VERSION_CODE);
       const packageName = typeof window.QuantroAndroid.getPackageName === 'function'
         ? String(window.QuantroAndroid.getPackageName())
         : 'com.quantro.messenger';
       return {
-        version,
+        version: APP_VERSION,
+        apkVersion,
         versionCode,
+        otaBuildId,
         platform: 'android-apk',
-        platformLabel: 'Android APK (Yerel Uygulama)',
+        platformLabel: 'Android Uygulaması (OTA Destekli)',
         packageName,
       };
     } catch { /* fallback below */ }
@@ -71,10 +90,12 @@ export function getInstalledVersionInfo() {
   const isAndroidBrowser = /Android/i.test(ua);
   return {
     version: APP_VERSION,
+    apkVersion: APP_VERSION,
     versionCode: APP_VERSION_CODE,
+    otaBuildId,
     platform: standalone ? 'pwa-standalone' : (isAndroidBrowser ? 'android-web' : 'web'),
     platformLabel: standalone
-      ? 'PWA (Kurulu Uygulama)'
+      ? 'PWA (Kurulu Uygulama · OTA)'
       : (isAndroidBrowser ? 'Android Web / PWA' : 'Web / Masaüstü PWA'),
     packageName: 'com.quantro.messenger',
   };
@@ -94,8 +115,13 @@ export async function sha256Hex(buffer) {
 export async function checkForAppUpdates({ channel = 'stable' } = {}) {
   const installed = getInstalledVersionInfo();
   const safeChannel = channel === 'beta' ? 'beta' : 'stable';
-  const url = `/api/updates?current=${encodeURIComponent(installed.version)}&channel=${encodeURIComponent(safeChannel)}`;
-  const resp = await fetch(url, { cache: 'no-store', credentials: 'same-origin' });
+  const qs = new URLSearchParams({
+    current: installed.version,
+    channel: safeChannel,
+    ota: installed.otaBuildId,
+    apkCode: String(installed.versionCode),
+  });
+  const resp = await fetch(`/api/updates?${qs.toString()}`, { cache: 'no-store', credentials: 'same-origin' });
   if (!resp.ok) {
     throw new Error(`Güncelleme sunucusu yanıt vermedi (${resp.status})`);
   }
@@ -103,12 +129,21 @@ export async function checkForAppUpdates({ channel = 'stable' } = {}) {
   if (!data || data.ok !== true) {
     throw new Error(data?.error || 'Geçersiz güncelleme yanıtı.');
   }
-  const updateAvailable = compareSemver(data.latest_version, installed.version) > 0
-    || (Number(data.version_code) > Number(installed.versionCode));
+  const remoteOtaId = data.ota?.build_id || `v${data.latest_version}`;
+  const otaAvailable = Boolean(
+    compareSemver(data.latest_version, installed.version) > 0
+    || (installed.otaBuildId && installed.otaBuildId !== remoteOtaId),
+  );
+  const apkAvailable = isAndroidNativeBridge()
+    ? Number(data.version_code) > Number(installed.versionCode)
+    : compareSemver(data.latest_version, installed.version) > 0;
+
   return {
     ...data,
     installed,
-    update_available: updateAvailable,
+    ota_update_available: otaAvailable,
+    apk_update_available: apkAvailable,
+    update_available: otaAvailable || apkAvailable,
   };
 }
 
@@ -150,6 +185,106 @@ export async function applyWaitingPwaUpdate() {
     return true;
   }
   return false;
+}
+
+/**
+ * Layer 1 — True Over-The-Air (OTA) In-App Update (NO APK download required!).
+ * Downloads fresh app assets directly into CacheStorage, activates the newest Service Worker,
+ * clears stale Android WebView cache if running in native APK, and hot-reloads in place.
+ */
+export async function applyOtaInAppUpdate({
+  manifest = null,
+  onProgress = () => {},
+  signal,
+} = {}) {
+  onProgress({ status: 'downloading', percent: 5, message: 'Güncelleme paketi hazırlanıyor (APK gerekmez)...' });
+  const latest = manifest || await checkForAppUpdates();
+  const assets = Array.isArray(latest?.ota?.assets) && latest.ota.assets.length
+    ? latest.ota.assets
+    : ['/index.html', '/css/styles.css', '/js/app.js', '/js/wp-settings.js', '/js/app-updater.js', '/sw.js'];
+
+  const cacheName = latest?.web?.sw_cache || `quantro-messenger-v${latest?.latest_version || APP_VERSION}`;
+  const cache = typeof caches !== 'undefined' ? await caches.open(cacheName) : null;
+  const bust = encodeURIComponent(latest?.ota?.build_id || String(Date.now()));
+
+  let fetchedCount = 0;
+  let totalBytes = 0;
+  for (let i = 0; i < assets.length; i++) {
+    if (signal?.aborted) {
+      const abortErr = new Error('İndirme iptal edildi.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+    const assetPath = String(assets[i]);
+    if (!assetPath.startsWith('/')) continue;
+    try {
+      const resp = await fetch(`${assetPath}${assetPath.includes('?') ? '&' : '?'}ota=${bust}`, {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        signal,
+      });
+      if (resp.ok) {
+        const cloned = resp.clone();
+        const buf = await resp.arrayBuffer();
+        totalBytes += buf.byteLength;
+        if (cache) await cache.put(assetPath, cloned);
+        fetchedCount++;
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+    }
+    const pct = Math.min(88, 8 + Math.round(((i + 1) / assets.length) * 80));
+    onProgress({
+      status: 'downloading',
+      percent: pct,
+      downloaded: totalBytes,
+      total: 0,
+      message: `Uygulama modülleri indiriliyor (${i + 1}/${assets.length})...`,
+    });
+  }
+
+  onProgress({
+    status: 'verifying',
+    percent: 94,
+    downloaded: totalBytes,
+    total: totalBytes,
+    message: 'Service Worker ve önbellek güncelleniyor...',
+  });
+
+  if (typeof caches !== 'undefined') {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => k !== cacheName).map((k) => caches.delete(k)));
+  }
+
+  await checkPwaServiceWorkerUpdate();
+  await applyWaitingPwaUpdate();
+
+  if (latest?.ota?.build_id) {
+    setInstalledOtaBuildId(latest.ota.build_id);
+  }
+
+  onProgress({
+    status: 'done',
+    percent: 100,
+    downloaded: totalBytes,
+    total: totalBytes,
+    message: `v${latest?.latest_version || APP_VERSION} uygulandı (${fetchedCount} modül). Yeniden başlatılıyor...`,
+  });
+
+  return {
+    mode: 'ota',
+    buildId: latest?.ota?.build_id || `v${APP_VERSION}`,
+    version: latest?.latest_version || APP_VERSION,
+    fetchedCount,
+    totalBytes,
+    reloadNow: () => {
+      if (isAndroidNativeBridge() && typeof window.QuantroAndroid.clearWebCacheAndReload === 'function') {
+        window.QuantroAndroid.clearWebCacheAndReload();
+      } else if (typeof window !== 'undefined') {
+        window.location.reload();
+      }
+    },
+  };
 }
 
 export async function downloadAndVerifyApk({

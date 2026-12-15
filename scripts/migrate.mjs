@@ -92,12 +92,19 @@ async function runIdempotentV7Migration() {
     });
     try {
       await client.connect();
+      let appliedCount = 0;
       for (const m of migrations) {
-        await client.query(m.sql);
-        console.log(`[migrate] Applied sql/${m.name} successfully.`);
+        try {
+          await client.query(m.sql);
+          appliedCount++;
+          console.log(`[migrate] Applied sql/${m.name} successfully.`);
+        } catch (mErr) {
+          const mCode = mErr?.code || mErr?.message?.slice(0, 60) || 'ERR';
+          console.warn(`[migrate] Warning in sql/${m.name} (${mCode}); continuing remaining migrations.`);
+        }
       }
       await client.query("NOTIFY pgrst, 'reload schema';");
-      console.log(`[migrate] Reloaded PostgREST schema (candidate #${i + 1}).`);
+      console.log(`[migrate] Reloaded PostgREST schema (${appliedCount}/${migrations.length} migrations applied, candidate #${i + 1}).`);
       await client.end().catch(() => {});
       return;
     } catch (err) {

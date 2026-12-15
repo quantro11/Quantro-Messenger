@@ -6,9 +6,9 @@
 -- 1. Abuse & Content Moderation Reports (KVKK / App Store / Trust & Safety)
 CREATE TABLE IF NOT EXISTS public.abuse_reports (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  reporter_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-  target_user_id UUID NULL REFERENCES public.users(id) ON DELETE SET NULL,
-  room_id UUID NULL REFERENCES public.rooms(id) ON DELETE SET NULL,
+  reporter_id UUID NOT NULL REFERENCES public.chat_users(id) ON DELETE CASCADE,
+  target_user_id UUID NULL REFERENCES public.chat_users(id) ON DELETE SET NULL,
+  room_id UUID NULL REFERENCES public.chat_rooms(id) ON DELETE SET NULL,
   message_id UUID NULL,
   reason TEXT NOT NULL CHECK (reason IN ('spam', 'harassment', 'impersonation', 'malware', 'illegal', 'other')),
   details TEXT NOT NULL CHECK (char_length(details) BETWEEN 5 AND 1000),
@@ -41,7 +41,7 @@ GRANT SELECT, INSERT ON TABLE public.abuse_reports TO authenticated;
 -- 2. Append-Only Security Audit Log (v20)
 CREATE TABLE IF NOT EXISTS public.security_audit_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.chat_users(id) ON DELETE CASCADE,
   event_type TEXT NOT NULL CHECK (char_length(event_type) BETWEEN 2 AND 64),
   metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()

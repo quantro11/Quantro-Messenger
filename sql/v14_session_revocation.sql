@@ -13,6 +13,7 @@ ALTER TABLE public.chat_users
   ADD COLUMN IF NOT EXISTS session_version INT NOT NULL DEFAULT 1;
 
 -- Atomically update password hash AND bump session_version (invalidates all other devices)
+DROP FUNCTION IF EXISTS public.set_my_account_password(TEXT);
 CREATE OR REPLACE FUNCTION public.set_my_account_password(p_password_hash TEXT)
 RETURNS INT
 LANGUAGE plpgsql

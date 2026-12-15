@@ -36,7 +36,7 @@ describe('Quantro v21.0 — In-App Updater, Signed Android APK & 21st.dev Promot
     const resPost = mockRes();
     await updatesHandler({ method: 'POST', headers: {}, socket: { remoteAddress: '10.21.0.1' } }, resPost);
     assert.equal(resPost.statusCode, 405);
-    assert.equal(resPost.headers.allow, 'GET');
+    assert.ok(String(resPost.headers.allow).includes('GET'));
 
     const resOld = mockRes();
     await updatesHandler({

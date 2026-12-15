@@ -72,6 +72,18 @@ import {
 } from './emoji-data.js';
 import { createWhatsAppSettingsController } from './wp-settings.js';
 import { checkForAppUpdates, checkPwaServiceWorkerUpdate } from './app-updater.js';
+import {
+  BUILTIN_STICKER_PACKS,
+  buildStickerPayload,
+  importWhatsAppStickerFiles,
+  parseStickerPayload,
+} from './sticker-engine.js';
+import {
+  createScheduledMessageItem,
+  getDueScheduledMessages,
+  isWithinQuietHours,
+  matchQuickTemplates,
+} from './pro-features.js';
 
 /**
  * Quantro Messenger v6.0 — Zero-Trust BFF Frontend
@@ -674,29 +686,77 @@ function initCallManager() {
     },
     onStateChange: (callState, meta) => {
       const overlay = document.getElementById('call-overlay');
+      const banner = document.getElementById('incoming-call-banner');
       const statusEl = document.getElementById('call-status-text');
       const peerEl = document.getElementById('call-peer-name');
       const avatarEl = document.getElementById('call-avatar');
+      const switchCamBtn = document.getElementById('call-switch-cam-btn');
       if (callState === CALL_STATES.IDLE) {
-        overlay.classList.add('hidden');
+        overlay?.classList.add('hidden');
+        banner?.classList.add('hidden');
+        document.getElementById('icb-quick-replies')?.classList.add('hidden');
+        state.incomingCallExpanded = false;
+        state.incomingCallMeta = null;
         stopRingtone();
         if (callTimerInterval) { clearInterval(callTimerInterval); callTimerInterval = null; }
         return;
       }
-      overlay.classList.remove('hidden');
-      peerEl.textContent = meta.peerName || 'Quantro Arama';
-      avatarEl.textContent = initialOf(meta.peerName);
+
+      state.incomingCallMeta = meta;
+      const peerName = meta.peerName || 'Quantro Arama';
+      const roomMatch = (state.rooms || []).find((r) => r.room_id === meta.roomId);
+      const peerAvatar = roomMatch?.other_avatar || null;
+      peerEl.textContent = peerName;
+      avatarEl.innerHTML = peerAvatar ? `<img src="${escapeHtml(peerAvatar)}" alt="${escapeHtml(peerName)}">` : escapeHtml(initialOf(peerName));
       document.getElementById('call-accept-btn').classList.toggle('hidden', callState !== CALL_STATES.RINGING);
       document.getElementById('call-mute-btn').classList.toggle('active', !!meta.micMuted);
       document.getElementById('call-cam-btn').classList.toggle('active', !meta.camOff && meta.mode === 'video');
+      switchCamBtn?.classList.toggle('hidden', meta.mode !== 'video');
 
       if (callState === CALL_STATES.RINGING) {
-        statusEl.textContent = meta.mode === 'video' ? 'Gelen görüntülü arama...' : 'Gelen sesli arama...';
+        const callSub = meta.mode === 'video' ? 'Gelen görüntülü arama · Uçtan uca şifreli' : 'Gelen sesli arama · Uçtan uca şifreli';
+        statusEl.textContent = callSub;
+        const icbName = document.getElementById('icb-name');
+        const icbSub = document.getElementById('icb-sub');
+        const icbAv = document.getElementById('icb-avatar');
+        if (icbName) icbName.textContent = peerName;
+        if (icbSub) icbSub.textContent = callSub;
+        if (icbAv) {
+          icbAv.className = `icb-avatar av-${avatarToneIndex(peerName)}`;
+          icbAv.innerHTML = peerAvatar ? `<img src="${escapeHtml(peerAvatar)}" alt="${escapeHtml(peerName)}">` : escapeHtml(initialOf(peerName));
+        }
+
+        if (state.incomingCallExpanded) {
+          banner?.classList.add('hidden');
+          overlay?.classList.remove('hidden');
+        } else {
+          overlay?.classList.add('hidden');
+          banner?.classList.remove('hidden');
+        }
+
+        const quietBlocked = isWithinQuietHours(state.wpPrefs) && state.wpPrefs?.quiet_hours_allow_calls === false;
         stopRingtone();
-        const ringId = state.wpPrefs?.call_ringtone || 'ring_quantro';
-        playSynthTone(ringId);
-        ringtoneInterval = setInterval(() => playSynthTone(ringId), 2400);
+        if (!quietBlocked) {
+          const ringId = state.wpPrefs?.call_ringtone || 'ring_quantro';
+          playSynthTone(ringId);
+          ringtoneInterval = setInterval(() => playSynthTone(ringId), 2400);
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            try { navigator.vibrate([240, 140, 240]); } catch { /* noop */ }
+          }
+        }
+        if (document.visibilityState !== 'visible' && !quietBlocked) {
+          showOsNotification({
+            title: `${peerName} arıyor`,
+            body: callSub,
+            tag: `quantro-call-${meta.callId || 'ring'}`,
+            roomId: meta.roomId,
+            isCall: true,
+          });
+        }
       } else {
+        banner?.classList.add('hidden');
+        document.getElementById('icb-quick-replies')?.classList.add('hidden');
+        overlay?.classList.remove('hidden');
         stopRingtone();
         if (callState === CALL_STATES.CALLING) statusEl.textContent = 'Aranıyor...';
         else if (callState === CALL_STATES.CONNECTED && !callTimerInterval) {
@@ -842,19 +902,26 @@ async function patchWpPrefs(patch) {
 
 async function enterMainScreen() {
   try {
-    const [localPrefs, savedDrafts, savedRecents, savedSkin] = await Promise.all([
+    const [localPrefs, savedDrafts, savedRecents, savedSkin, savedPacks, savedFavStickers, savedScheduled] = await Promise.all([
       vaultGet('wp_prefs_v7'),
       vaultGet('drafts_by_room'),
       vaultGet('recent_emojis_v10'),
       vaultGet('emoji_skin_tone_v10'),
+      vaultGet('quantro_sticker_packs_v1'),
+      vaultGet('quantro_fav_stickers_v1'),
+      vaultGet('scheduled_messages_v1'),
     ]);
     state.wpPrefs = mergeWpPrefs({ ...(localPrefs || {}), ...(state.user?.preferences || {}) });
     if (savedDrafts && typeof savedDrafts === 'object') state.draftsByRoom = savedDrafts;
     if (Array.isArray(savedRecents)) state.recentEmojis = savedRecents.slice(0, 32);
     if (typeof savedSkin === 'string') state.skinTone = savedSkin;
+    if (Array.isArray(savedPacks)) state.customStickerPacks = savedPacks;
+    if (Array.isArray(savedFavStickers)) state.favoriteStickers = savedFavStickers;
+    if (Array.isArray(savedScheduled)) state.scheduledMessages = savedScheduled;
   } catch {
     state.wpPrefs = mergeWpPrefs(state.user?.preferences || null);
   }
+  startScheduledMessageWatcher();
   if (!state.disappearingTtlSec && state.wpPrefs.default_timer_sec) {
     state.disappearingTtlSec = Number(state.wpPrefs.default_timer_sec);
   }
@@ -874,10 +941,21 @@ async function enterMainScreen() {
     document.getElementById('app-lock-overlay')?.classList.remove('hidden');
   }
 
+  const deepRoomId = new URLSearchParams(window.location.search).get('room');
   if (!state.demoMode) {
-    if (!state.roomsLoadedOnce) loadRooms();
+    const roomsPromise = !state.roomsLoadedOnce ? loadRooms() : Promise.resolve();
+    if (deepRoomId) {
+      roomsPromise.then(() => {
+        const match = state.rooms.find((r) => r.room_id === deepRoomId);
+        if (match) openRoom(match);
+        try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+      }).catch(() => {});
+    }
     apiFetch('/api/rooms?resource=lists').then((r) => { state.contactLists = r.lists || []; renderListFilterRow(); }).catch(() => {});
     startBffSyncPolling();
+  } else if (deepRoomId) {
+    const match = state.rooms.find((r) => r.room_id === deepRoomId);
+    if (match) openRoom(match);
   }
 }
 
@@ -946,13 +1024,35 @@ function buildAvatarHtml(label, avatarData, small = false) {
   return `<div class="${cls}">${escapeHtml(initialOf(label))}</div>`;
 }
 
+function summarizeDecryptedPlaintext(rawText) {
+  if (!rawText) return '';
+  if (rawText.startsWith('{"__qrsa_type"')) {
+    try {
+      const obj = JSON.parse(rawText);
+      if (obj.__qrsa_type === 'sticker') return `🎨 Çıkartma${obj.name ? ` · ${obj.name}` : ''}`;
+      if (obj.__qrsa_type === 'poll') return `📊 Anket: ${obj.question || ''}`;
+      if (obj.__qrsa_type === 'contact') return `👤 Kişi: ${obj.name || ''}`;
+      if (obj.__qrsa_type === 'location') return `📍 Konum: ${obj.label || 'Paylaşıldı'}`;
+      if (obj.__qrsa_type === 'view_once') return '🔒 Tek seferlik mesaj';
+      if (obj.__qrsa_type === 'attachment' || obj.__qrsa_type === 'attachment_chunked') {
+        return obj.caption ? `📎 ${obj.caption}` : '📎 Şifreli medya';
+      }
+      if (obj.__qrsa_type === 'timed' || obj.__qrsa_type === 'reply') return String(obj.text || '');
+    } catch { /* fallback below */ }
+  }
+  return rawText;
+}
+
 function getRoomPreviewText(r) {
-  const ATT_LABEL = { image: 'Fotoğraf', video: 'Video', audio: 'Sesli mesaj', file: 'Dosya' };
-  if (r.last_attachment_type) return ATT_LABEL[r.last_attachment_type] || 'Dosya eki';
+  const ATT_LABEL = { image: '📷 Fotoğraf', video: '🎬 Video', audio: '🎤 Sesli mesaj', file: '📎 Dosya' };
+  if (r.last_attachment_type) return ATT_LABEL[r.last_attachment_type] || '📎 Dosya eki';
   if (!r.last_message) return 'Henüz mesaj yok';
-  if (isEncryptedWire(r.last_message)) return 'Şifreli mesaj';
+  const cacheKey = `${r.last_at || ''}|${String(r.last_message).slice(0, 48)}`;
+  const cached = state.decryptedRoomPreviews?.[r.room_id];
+  if (cached && cached.key === cacheKey && cached.text) return cached.text;
+  if (isEncryptedWire(r.last_message)) return '🔒 Yeni mesaj';
   if (isKeyExchangeWire(r.last_message)) return 'Güvenlik anahtarı doğrulandı';
-  return r.last_message;
+  return summarizeDecryptedPlaintext(r.last_message);
 }
 
 function getEffectiveUnread(r) {
@@ -971,11 +1071,77 @@ function updateUnreadTabIndicators() {
   applyDynamicAppIcon(state.wpPrefs?.app_icon || 'classic', totalUnread > 0);
 }
 
-function showIncomingBanner(room) {
+async function resolveReadableRoomPreview(r) {
+  const fallback = getRoomPreviewText(r);
+  if (!r?.last_message || !isEncryptedWire(r.last_message)) return fallback;
+  const cacheKey = `${r.last_at || ''}|${String(r.last_message).slice(0, 48)}`;
+  const cached = state.decryptedRoomPreviews?.[r.room_id];
+  if (cached && cached.key === cacheKey && cached.text) return cached.text;
+  try {
+    const dec = await decryptIncomingMessage({
+      id: `preview-${r.room_id}`,
+      room_id: r.room_id,
+      sender_id: r.last_sender_id || r.other_id || '',
+      content: r.last_message,
+    });
+    if (dec?.plaintext && dec.mode !== 'locked') {
+      const readable = summarizeDecryptedPlaintext(dec.plaintext);
+      if (readable) {
+        state.decryptedRoomPreviews[r.room_id] = { key: cacheKey, text: readable };
+        return readable;
+      }
+    }
+  } catch { /* keep fallback */ }
+  return fallback;
+}
+
+async function showOsNotification({ title, body, tag, roomId = null, isCall = false }) {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  if (state.user?.notifications_enabled === false) return;
+  const safeBody = state.wpPrefs?.notification_show_preview === false && !isCall
+    ? 'Yeni şifreli mesaj'
+    : String(body || '');
+  const opts = {
+    body: safeBody,
+    tag: tag || 'quantro-msg',
+    renotify: true,
+    icon: '/assets/icon.svg',
+    badge: '/assets/icon.svg',
+    requireInteraction: Boolean(isCall),
+    vibrate: isCall ? [240, 140, 240, 140, 240] : [120, 60, 120],
+    data: { url: roomId ? `/?room=${encodeURIComponent(roomId)}` : '/', roomId, isCall },
+  };
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, {
+          ...opts,
+          actions: isCall
+            ? [{ action: 'answer-call', title: 'Yanıtla' }, { action: 'reject-call', title: 'Reddet' }]
+            : [{ action: 'open-chat', title: 'Oku & Yanıtla' }, { action: 'mark-read', title: 'Okundu' }],
+        });
+        return;
+      }
+    }
+  } catch { /* fallback to window Notification */ }
+  try {
+    const n = new Notification(title, opts);
+    n.addEventListener('click', () => {
+      window.focus();
+      const target = roomId ? state.rooms.find((x) => x.room_id === roomId) : null;
+      if (target) openRoom(target);
+      n.close();
+    });
+  } catch { /* ignore */ }
+}
+
+function showIncomingBanner(room, readablePreview = null) {
   const toast = document.getElementById('incoming-msg-toast');
   if (!toast || !room) return;
   const label = room.is_direct ? (room.other_name || room.room_name) : room.room_name;
-  const preview = getRoomPreviewText(room);
+  const showPreview = state.wpPrefs?.notification_show_preview !== false;
+  const preview = showPreview ? (readablePreview || getRoomPreviewText(room)) : 'Yeni uçtan uca şifreli mesaj';
   state.incomingToastRoomId = room.room_id;
 
   const av = document.getElementById('incoming-toast-avatar');
@@ -985,15 +1151,22 @@ function showIncomingBanner(room) {
   }
   const nameEl = document.getElementById('incoming-toast-name');
   const prevEl = document.getElementById('incoming-toast-preview');
+  const timeEl = document.getElementById('incoming-toast-time');
+  const quickInput = document.getElementById('incoming-quick-reply-input');
   if (nameEl) nameEl.textContent = label;
   if (prevEl) prevEl.textContent = preview;
+  if (timeEl) timeEl.textContent = new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  if (quickInput) quickInput.value = '';
 
   toast.classList.remove('hidden');
   clearTimeout(toast._hideTimer);
-  toast._hideTimer = setTimeout(() => { toast.classList.add('hidden'); }, 5200);
+  toast._hideTimer = setTimeout(() => {
+    const focused = document.activeElement === quickInput;
+    if (!focused) toast.classList.add('hidden');
+  }, 7500);
 }
 
-function triggerIncomingRoomEffect(room) {
+async function triggerIncomingRoomEffect(room) {
   if (!room) return;
   state.justArrivedRooms.add(room.room_id);
   setTimeout(() => {
@@ -1002,25 +1175,34 @@ function triggerIncomingRoomEffect(room) {
     el?.classList.remove('just-arrived');
   }, 2600);
 
-  if (!room.muted) {
+  const label = room.is_direct ? (room.other_name || room.room_name) : room.room_name;
+  const readable = await resolveReadableRoomPreview(room);
+  const quiet = isWithinQuietHours(state.wpPrefs);
+
+  if (!room.muted && !quiet) {
     const tone = room.is_direct ? (state.wpPrefs?.msg_tone || 'quantro_pulse') : (state.wpPrefs?.group_tone || 'crystal');
     playSynthTone(tone);
+    const vib = state.wpPrefs?.msg_vibrate || 'default';
+    if (vib !== 'off' && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try { navigator.vibrate(vib === 'short' ? [60] : (vib === 'long' ? [220, 80, 220] : [110, 50, 110])); } catch { /* noop */ }
+    }
   }
-
-  const label = room.is_direct ? (room.other_name || room.room_name) : room.room_name;
-  const preview = getRoomPreviewText(room);
 
   if (document.visibilityState === 'visible') {
-    if (state.activeRoom?.room_id !== room.room_id) {
-      showIncomingBanner(room);
+    if (state.activeRoom?.room_id !== room.room_id && !room.muted && !quiet && state.wpPrefs?.msg_high_priority !== false) {
+      showIncomingBanner(room, readable);
     }
-  } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && state.user?.notifications_enabled !== false && !room.muted) {
-    try {
-      const n = new Notification(label, { body: preview, tag: `quantro-${room.room_id}`, icon: '/assets/icon.svg' });
-      n.addEventListener('click', () => { window.focus(); openRoom(room); n.close(); });
-    } catch { /* ignore */ }
+  } else if (!room.muted && !quiet) {
+    showOsNotification({
+      title: label,
+      body: readable,
+      tag: `quantro-${room.room_id}`,
+      roomId: room.room_id,
+      isCall: false,
+    });
   }
   updateUnreadTabIndicators();
+  renderRoomList();
 }
 
 function processRoomsSnapshot(incomingRooms) {
@@ -1535,7 +1717,7 @@ function openChatInfo(roomId) {
 
   body.innerHTML = `
     <div class="chat-info-hero">
-      <div class="room-avatar av-${avatarToneIndex(label)}" style="width:76px;height:76px;font-size:28px;">
+      <div class="room-avatar av-${avatarToneIndex(label)} clickable-avatar" role="button" tabindex="0" title="Profil fotoğrafını tam ekran görüntüle" data-action="view-chat-info-avatar" style="width:76px;height:76px;font-size:28px;">
         ${r.other_avatar ? `<img src="${escapeHtml(r.other_avatar)}" alt="${escapeHtml(label)}">` : escapeHtml(initialOf(label))}
       </div>
       <div style="font-size:19px;font-weight:600;margin-top:10px;">${escapeHtml(label)}</div>
@@ -1643,13 +1825,211 @@ function openEmojiPicker({ mode = 'composer', messageId = null } = {}) {
   state.emojiSearchQuery = '';
   const pop = document.getElementById('emoji-picker-popover');
   const modeBar = document.getElementById('emoji-picker-mode-bar');
+  const mainTabs = document.getElementById('picker-main-tabs');
   const searchInp = document.getElementById('emoji-search-input');
   document.getElementById('quick-react-bar')?.classList.add('hidden');
   if (modeBar) modeBar.classList.toggle('hidden', mode !== 'reaction');
+  if (mainTabs) mainTabs.classList.toggle('hidden', mode === 'reaction');
+  if (mode === 'reaction') state.pickerTab = 'emoji';
   if (searchInp) searchInp.value = '';
+  syncPickerTabVisibility();
   renderEmojiPicker();
+  if (state.pickerTab === 'stickers') renderStickerPicker();
   pop?.classList.remove('hidden');
-  setTimeout(() => searchInp?.focus(), 40);
+  if (state.pickerTab === 'emoji') setTimeout(() => searchInp?.focus(), 40);
+}
+
+function syncPickerTabVisibility() {
+  const tab = state.pickerTab || 'emoji';
+  document.getElementById('picker-tab-emoji')?.classList.toggle('active', tab === 'emoji');
+  document.getElementById('picker-tab-stickers')?.classList.toggle('active', tab === 'stickers');
+  document.getElementById('picker-tab-import')?.classList.toggle('active', tab === 'import');
+  document.getElementById('picker-emoji-view')?.classList.toggle('hidden', tab !== 'emoji');
+  document.getElementById('picker-sticker-view')?.classList.toggle('hidden', tab !== 'stickers');
+  document.getElementById('picker-import-view')?.classList.toggle('hidden', tab !== 'import');
+}
+
+function getAllStickerPacks() {
+  const favPack = state.favoriteStickers?.length
+    ? [{ id: 'favorites', name: 'Favoriler', icon: '⭐', builtin: true, stickers: state.favoriteStickers }]
+    : [];
+  return [...favPack, ...(state.customStickerPacks || []), ...BUILTIN_STICKER_PACKS];
+}
+
+function renderStickerPicker() {
+  const tabsEl = document.getElementById('sticker-pack-tabs');
+  const gridEl = document.getElementById('sticker-grid');
+  if (!tabsEl || !gridEl) return;
+  const packs = getAllStickerPacks();
+  if (!packs.some((p) => p.id === state.stickerPackId)) {
+    state.stickerPackId = packs[0]?.id || 'tr_daily';
+  }
+  const activePack = packs.find((p) => p.id === state.stickerPackId) || packs[0];
+
+  tabsEl.innerHTML = packs.map((p) => `
+    <button type="button" class="sticker-pack-tab ${p.id === activePack?.id ? 'active' : ''}" data-action="select-sticker-pack" data-arg="${escapeHtml(p.id)}" title="${escapeHtml(p.name)}">
+      <span>${escapeHtml(p.icon || '🎨')}</span>
+      <span class="sticker-pack-tab-label">${escapeHtml(p.name)}</span>
+    </button>`).join('');
+
+  if (!activePack || !activePack.stickers?.length) {
+    gridEl.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:26px 8px; font-size:13px; color:var(--muted);">Bu pakette henüz çıkartma yok. ➕ WP / Ekle sekmesinden WhatsApp çıkartmalarını aktarabilirsin.</div>';
+    return;
+  }
+
+  const headerRow = !activePack.builtin
+    ? `<div class="sticker-pack-head">
+        <span>${escapeHtml(activePack.name)} (${activePack.stickers.length})</span>
+        <button type="button" class="wp-pill-btn danger" data-action="delete-sticker-pack" data-arg="${escapeHtml(activePack.id)}">Paketi Sil</button>
+      </div>`
+    : '';
+
+  gridEl.innerHTML = headerRow + activePack.stickers.map((stk) => `
+    <button type="button" class="sticker-cell" data-action="send-sticker" data-pack-id="${escapeHtml(activePack.id)}" data-arg="${escapeHtml(stk.id)}" title="${escapeHtml(stk.name)}">
+      <img src="${escapeHtml(stk.dataUrl)}" alt="${escapeHtml(stk.name)}" loading="lazy">
+    </button>`).join('');
+}
+
+async function sendStickerById(packId, stickerId) {
+  if (!state.activeRoom || !state.user) return;
+  const packs = getAllStickerPacks();
+  const pack = packs.find((p) => p.id === packId) || packs[0];
+  const stk = pack?.stickers?.find((s) => s.id === stickerId);
+  if (!stk) return;
+  closeEmojiPicker();
+  try {
+    const payload = buildStickerPayload({ id: stk.id, name: stk.name, pack: pack.name, dataUrl: stk.dataUrl });
+    await sendTextToRoom(state.activeRoom.room_id, payload, { renderInActive: true });
+  } catch (err) {
+    showAppToast(err?.message || 'Çıkartma gönderilemedi.', true);
+  }
+}
+
+async function saveStickerToFavorites(stk) {
+  if (!stk?.dataUrl) return;
+  const exists = (state.favoriteStickers || []).some((s) => s.dataUrl === stk.dataUrl);
+  if (exists) {
+    showAppToast('Bu çıkartma zaten favorilerinde.');
+    return;
+  }
+  state.favoriteStickers = [{ id: stk.id || `fav-${Date.now()}`, name: stk.name || 'Favori', dataUrl: stk.dataUrl }, ...(state.favoriteStickers || [])].slice(0, 60);
+  await vaultSet('quantro_fav_stickers_v1', state.favoriteStickers).catch(() => {});
+  showAppToast('Çıkartma favorilerine eklendi ⭐');
+}
+
+function openAvatarViewer({ name = 'Profil Fotoğrafı', sub = '', avatarData = null } = {}) {
+  const overlay = document.getElementById('avatar-viewer-overlay');
+  const img = document.getElementById('avv-img');
+  const mono = document.getElementById('avv-monogram');
+  const nameEl = document.getElementById('avv-name');
+  const subEl = document.getElementById('avv-sub');
+  const dlBtn = document.getElementById('avv-download-btn');
+  if (!overlay) return;
+
+  if (nameEl) nameEl.textContent = name || 'Profil Fotoğrafı';
+  if (subEl) subEl.textContent = sub || '';
+  img?.classList.remove('zoomed');
+
+  if (avatarData) {
+    img.src = avatarData;
+    img.classList.remove('hidden');
+    mono.classList.add('hidden');
+    if (dlBtn) {
+      dlBtn.href = avatarData;
+      dlBtn.download = `${String(name || 'quantro-profil').replace(/[^a-z0-9_-]/gi, '_')}.jpg`;
+      dlBtn.classList.remove('hidden');
+    }
+  } else {
+    img.src = '';
+    img.classList.add('hidden');
+    mono.className = `avv-monogram av-${avatarToneIndex(name)}`;
+    mono.textContent = initialOf(name);
+    mono.classList.remove('hidden');
+    dlBtn?.classList.add('hidden');
+  }
+  overlay.classList.remove('hidden');
+  activateFocusTrap(overlay);
+}
+
+let scheduledWatcherInterval = null;
+function startScheduledMessageWatcher() {
+  if (scheduledWatcherInterval) clearInterval(scheduledWatcherInterval);
+  scheduledWatcherInterval = setInterval(async () => {
+    if (!state.user || !state.scheduledMessages?.length) return;
+    const { due, pending } = getDueScheduledMessages(state.scheduledMessages, Date.now());
+    if (!due.length) return;
+    state.scheduledMessages = pending;
+    await vaultSet('scheduled_messages_v1', state.scheduledMessages).catch(() => {});
+    for (const item of due) {
+      try {
+        await sendTextToRoom(item.roomId, item.text, { renderInActive: state.activeRoom?.room_id === item.roomId });
+        showAppToast(`Zamanlanmış mesaj gönderildi (${item.roomName}) ✓`);
+      } catch { /* ignore transient error */ }
+    }
+    if (!document.getElementById('schedule-msg-overlay')?.classList.contains('hidden')) {
+      renderScheduledPendingList();
+    }
+  }, 5000);
+}
+
+function renderScheduledPendingList() {
+  const wrap = document.getElementById('sched-pending-wrap');
+  if (!wrap) return;
+  const list = state.scheduledMessages || [];
+  if (!list.length) {
+    wrap.innerHTML = '<p class="hint">Bekleyen zamanlanmış mesaj yok.</p>';
+    return;
+  }
+  wrap.innerHTML = `<h3 style="margin:0 0 8px; font-size:12.5px; color:var(--muted);">Bekleyen Zamanlanmış Mesajlar (${list.length})</h3>` + list.map((item) => `
+    <div class="wp-device-row">
+      <div style="min-width:0;">
+        <div class="wp-t-title">${escapeHtml(item.roomName)} · <span class="mono" style="font-size:11px; color:var(--cyan);">${new Date(item.sendAt).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' })}</span></div>
+        <div class="wp-t-sub" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(item.text)}</div>
+      </div>
+      <button type="button" class="wp-pill-btn danger" data-action="cancel-scheduled-msg" data-arg="${escapeHtml(item.id)}">İptal</button>
+    </div>`).join('');
+}
+
+function formatDatetimeLocalValue(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function openScheduleModal() {
+  if (!state.activeRoom) return;
+  const txtEl = document.getElementById('sched-msg-text');
+  const timeEl = document.getElementById('sched-msg-time');
+  const currentComposer = document.getElementById('msg-input')?.value?.trim() || '';
+  if (txtEl) txtEl.value = currentComposer;
+  const defTime = new Date(Date.now() + 15 * 60_000);
+  if (timeEl) timeEl.value = formatDatetimeLocalValue(defTime);
+  renderScheduledPendingList();
+  document.getElementById('schedule-msg-overlay')?.classList.remove('hidden');
+}
+
+async function sendTextToRoom(roomId, rawContent, { renderInActive = true } = {}) {
+  if (!roomId || !rawContent || !state.user) return null;
+  const wireContent = await encryptOutgoingText(rawContent, roomId, null);
+  if (state.demoMode) {
+    const msg = {
+      id: 'demo-msg-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
+      room_id: roomId,
+      sender: state.user.display_name,
+      sender_id: state.user.id,
+      content: wireContent,
+      created_at: new Date().toISOString(),
+    };
+    (state.demoMessages[roomId] = state.demoMessages[roomId] || []).push(msg);
+    if (renderInActive && state.activeRoom?.room_id === roomId) await renderMessage(msg);
+    return msg;
+  }
+  const body = { action: 'send', room_id: roomId, content: wireContent };
+  const res = await apiFetch('/api/messages', { method: 'POST', body });
+  if (res.message && renderInActive && state.activeRoom?.room_id === roomId) {
+    await renderMessage(res.message);
+  }
+  if (state.wpPrefs?.conversation_tones) playSynthTone('send_pop');
+  return res.message || null;
 }
 
 function closeEmojiPicker() {
@@ -1790,6 +2170,20 @@ function updateEmojiAutocomplete() {
   if (!inp || !bar) return;
   const cursor = inp.selectionStart ?? inp.value.length;
   const before = inp.value.slice(0, cursor);
+
+  // 1. Check /command Quick Templates first
+  const tplMatch = matchQuickTemplates(before, state.wpPrefs?.quick_templates);
+  if (tplMatch) {
+    state.emojiAcState = null;
+    state.templateAcState = tplMatch;
+    bar.innerHTML = tplMatch.hits.map((tpl, idx) =>
+      `<button type="button" class="emoji-ac-item ${idx === 0 ? 'active' : ''}" data-action="accept-template-ac" data-arg="${escapeHtml(tpl.cmd)}"><span class="mono" style="color:var(--cyan);font-weight:600;">${escapeHtml(tpl.cmd)}</span><span style="opacity:.82;">${escapeHtml(tpl.title)}</span></button>`
+    ).join('');
+    bar.classList.remove('hidden');
+    return;
+  }
+  state.templateAcState = null;
+
   const found = matchEmojiShortcode(before);
   if (!found) {
     state.emojiAcState = null;
@@ -1802,6 +2196,22 @@ function updateEmojiAutocomplete() {
     `<button type="button" class="emoji-ac-item ${idx === 0 ? 'active' : ''}" data-action="accept-emoji-ac" data-arg="${escapeHtml(m.emoji)}"><span>${m.emoji}</span><span class="mono" style="opacity:.75;">:${escapeHtml(m.hint)}</span></button>`
   ).join('');
   bar.classList.remove('hidden');
+}
+
+function acceptTemplateAutocomplete(cmd) {
+  const inp = document.getElementById('msg-input');
+  const ac = state.templateAcState;
+  if (!inp || !ac) return;
+  const hit = ac.hits.find((h) => h.cmd === cmd) || ac.hits[0];
+  if (!hit) return;
+  const cursor = inp.selectionStart ?? inp.value.length;
+  inp.value = inp.value.slice(0, ac.matchStart) + hit.text + inp.value.slice(cursor);
+  const nextPos = ac.matchStart + hit.text.length;
+  inp.setSelectionRange?.(nextPos, nextPos);
+  state.templateAcState = null;
+  document.getElementById('emoji-autocomplete-bar')?.classList.add('hidden');
+  autoResizeComposer();
+  inp.focus();
 }
 
 function acceptEmojiAutocomplete(emoji) {
@@ -2525,10 +2935,11 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
     attachment_type: m.attachment_type,
     attachment_name: m.attachment_name,
     plaintext: (structured?.__qrsa_type === 'timed' || structured?.__qrsa_type === 'reply') ? structured.text
+      : (structured?.__qrsa_type === 'sticker' ? `🎨 Çıkartma (${structured.name || 'Sticker'})`
       : (structured?.__qrsa_type === 'contact' ? `Kişi: ${structured.name} (${structured.phone})`
       : (structured?.__qrsa_type === 'location' ? `Konum: ${structured.label} (${structured.lat}, ${structured.lng})`
       : (structured?.__qrsa_type === 'poll' ? `Anket: ${structured.question}`
-      : (structured?.__qrsa_type === 'view_once' ? '[Tek seferlik mesaj]' : dec.plaintext)))),
+      : (structured?.__qrsa_type === 'view_once' ? '[Tek seferlik mesaj]' : dec.plaintext))))),
   };
   const existingIdx = state.activeMessagesCache.findIndex((x) => x.id === m.id);
   if (existingIdx >= 0) state.activeMessagesCache[existingIdx] = cacheEntry;
@@ -2544,8 +2955,15 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
 
   const encAttachmentDesc = (structured?.__qrsa_type === 'attachment' || structured?.__qrsa_type === 'attachment_chunked') ? structured : null;
   const isViewOnceMedia = Boolean(encAttachmentDesc?.viewOnce);
+  const stickerObj = parseStickerPayload(structured);
   let bodyHtml = '';
-  if (isViewOnceMedia) {
+  if (stickerObj) {
+    state.viewOnceRegistry[`stk-${m.id}`] = stickerObj;
+    bodyHtml = `<div class="sticker-msg-wrap">
+      <img class="msg-sticker-img" src="${escapeHtml(stickerObj.dataUrl)}" alt="${escapeHtml(stickerObj.name)}" loading="lazy">
+      <button type="button" class="sticker-fav-pill" title="Çıkartmalarıma ekle" data-action="save-received-sticker" data-arg="${escapeHtml(m.id)}">★ Kaydet</button>
+    </div>`;
+  } else if (isViewOnceMedia) {
     const opened = state.viewedOnceIds.has(m.id);
     if (!opened) {
       state.viewOnceRegistry[m.id] = {
@@ -2627,7 +3045,7 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
   row.innerHTML = `
     ${mine || state.activeRoom.is_direct ? '' : `<div class="msg-sender">${escapeHtml(m.sender)}</div>`}
     <div class="msg-bubble-wrap">
-      <div class="bubble" data-action="open-msg-actions" data-arg="${escapeHtml(m.id)}">
+      <div class="bubble${stickerObj ? ' bubble-sticker' : ''}" data-action="open-msg-actions" data-arg="${escapeHtml(m.id)}">
         ${replyBlock}${isViewOnceMedia ? '' : attachmentHtml(m, encAttachmentDesc)}${bodyHtml}
         <div class="bubble-meta">${starHtml}${pendingHtml}${m.edited_at ? '<span class="edited-tag">düzenlendi</span>' : ''}<span>${time}</span>${mine ? `<span class="msg-tick" data-tick-for="${escapeHtml(m.id || '')}">${state.demoMode ? TICK_SVG.read : TICK_SVG.sent}</span>` : ''}</div>
       </div>
@@ -2887,6 +3305,7 @@ function initWhatsAppSettings() {
       refreshRoomList: () => { renderListFilterRow(); renderRoomList(); },
       setDefaultTtl: (sec) => { state.disappearingTtlSec = sec; updateQuantumStatusPill(); },
       openInspector: () => openQuantumInspector(),
+      openAvatarViewer: (opts) => openAvatarViewer(opts),
       logout: () => logout(),
       lockAppNow: () => {
         state.lockedUnlocked = false;
@@ -3274,6 +3693,13 @@ function setupEventDelegation() {
     }
   });
   document.getElementById('msg-input')?.addEventListener('keydown', (e) => {
+    // 0. /command Quick Template autocomplete acceptance
+    if (state.templateAcState && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey))) {
+      e.preventDefault();
+      const firstTpl = state.templateAcState.hits[0];
+      if (firstTpl) acceptTemplateAutocomplete(firstTpl.cmd);
+      return;
+    }
     // 1. :shortcode Emoji Autocomplete acceptance with Tab or Enter
     if (state.emojiAcState && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey))) {
       e.preventDefault();
@@ -3322,6 +3748,37 @@ function setupEventDelegation() {
           return;
         }
       }
+    }
+  });
+  document.getElementById('incoming-quick-reply-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      document.querySelector('[data-action="send-incoming-quick-reply"]')?.click();
+    }
+  });
+  document.getElementById('sticker-import-input')?.addEventListener('change', async (ev) => {
+    const files = ev.target.files;
+    const statusEl = document.getElementById('sticker-import-status');
+    if (!files?.length) return;
+    const packName = document.getElementById('sticker-pack-name-input')?.value.trim() || 'WhatsApp Çıkartmalarım';
+    const caption = document.getElementById('sticker-caption-input')?.value.trim() || '';
+    const shape = document.getElementById('sticker-shape-select')?.value || 'original';
+    if (statusEl) statusEl.textContent = `${files.length} dosya dönüştürülüyor...`;
+    try {
+      const pack = await importWhatsAppStickerFiles(files, { packName, caption, shape });
+      state.customStickerPacks = [pack, ...(state.customStickerPacks || [])].slice(0, 20);
+      await vaultSet('quantro_sticker_packs_v1', state.customStickerPacks).catch(() => {});
+      state.stickerPackId = pack.id;
+      state.pickerTab = 'stickers';
+      syncPickerTabVisibility();
+      renderStickerPicker();
+      if (statusEl) statusEl.textContent = '';
+      showAppToast(`${pack.stickers.length} çıkartma "${pack.name}" paketine eklendi ✓`);
+    } catch (err) {
+      if (statusEl) statusEl.textContent = err?.message || 'İçe aktarılamadı.';
+      showAppToast(err?.message || 'Çıkartma aktarılamadı.', true);
+    } finally {
+      ev.target.value = '';
     }
   });
   document.getElementById('emoji-search-input')?.addEventListener('input', (ev) => {
@@ -3496,6 +3953,164 @@ function setupEventDelegation() {
         ev.stopPropagation();
         document.getElementById('incoming-msg-toast')?.classList.add('hidden');
         return;
+      case 'send-incoming-quick-reply': {
+        ev.stopPropagation();
+        const inputEl = document.getElementById('incoming-quick-reply-input');
+        const replyText = (inputEl?.value || '').trim();
+        const targetRoomId = state.incomingToastRoomId;
+        if (!replyText || !targetRoomId) return;
+        if (inputEl) inputEl.value = '';
+        document.getElementById('incoming-msg-toast')?.classList.add('hidden');
+        try {
+          await sendTextToRoom(targetRoomId, replyText, { renderInActive: state.activeRoom?.room_id === targetRoomId });
+          state.localReadAt[targetRoomId] = Date.now() + 2000;
+          const rObj = state.rooms.find((x) => x.room_id === targetRoomId);
+          if (rObj) rObj.unread_count = 0;
+          updateUnreadTabIndicators();
+          renderRoomList();
+          showAppToast('Hızlı yanıt gönderildi ✓');
+        } catch (err) {
+          showAppToast(err?.message || 'Yanıt gönderilemedi.', true);
+        }
+        return;
+      }
+      case 'mark-incoming-read': {
+        ev.stopPropagation();
+        const targetRoomId = state.incomingToastRoomId;
+        document.getElementById('incoming-msg-toast')?.classList.add('hidden');
+        if (targetRoomId) {
+          state.localReadAt[targetRoomId] = Date.now() + 2000;
+          const rObj = state.rooms.find((x) => x.room_id === targetRoomId);
+          if (rObj) { rObj.unread_count = 0; rObj.marked_unread = false; }
+          if (!state.demoMode) {
+            apiFetch(`/api/messages?room_id=${encodeURIComponent(targetRoomId)}&limit=1`).catch(() => {});
+          }
+          updateUnreadTabIndicators();
+          renderRoomList();
+          showAppToast('Okundu olarak işaretlendi ✓');
+        }
+        return;
+      }
+      case 'expand-call-overlay':
+        state.incomingCallExpanded = true;
+        document.getElementById('incoming-call-banner')?.classList.add('hidden');
+        document.getElementById('call-overlay')?.classList.remove('hidden');
+        return;
+      case 'toggle-call-quick-replies':
+        document.getElementById('icb-quick-replies')?.classList.toggle('hidden');
+        return;
+      case 'call-decline-reply': {
+        const roomId = state.incomingCallMeta?.roomId || state.activeRoom?.room_id;
+        callManager?.hangup(state.user?.id, state.user?.display_name, true);
+        if (roomId && arg) {
+          await sendTextToRoom(roomId, arg, { renderInActive: state.activeRoom?.room_id === roomId }).catch(() => {});
+          showAppToast('Arama reddedildi ve mesaj gönderildi ✓');
+        }
+        return;
+      }
+      case 'call-switch-cam': {
+        const mode = await callManager?.switchCamera();
+        showAppToast(mode === 'environment' ? 'Arka kameraya geçildi' : 'Ön kameraya geçildi');
+        return;
+      }
+      case 'view-room-avatar': {
+        ev.stopPropagation();
+        if (!state.activeRoom) return;
+        const r = state.activeRoom;
+        const label = getRoomDisplayName(r);
+        const sub = r.is_direct ? `${r.other_username ? '@' + r.other_username + ' · ' : ''}${r.other_phone || ''}` : 'Grup Sohbeti';
+        openAvatarViewer({ name: label, sub, avatarData: r.other_avatar || null });
+        return;
+      }
+      case 'view-chat-info-avatar': {
+        ev.stopPropagation();
+        const r = state.rooms.find((x) => x.room_id === state.quickActionRoomId) || state.activeRoom;
+        if (!r) return;
+        const label = getRoomDisplayName(r);
+        const sub = r.is_direct ? `${r.other_username ? '@' + r.other_username + ' · ' : ''}${r.other_phone || ''}` : 'Grup Sohbeti';
+        openAvatarViewer({ name: label, sub, avatarData: r.other_avatar || null });
+        return;
+      }
+      case 'toggle-avatar-zoom': {
+        const img = document.getElementById('avv-img');
+        if (img && !img.classList.contains('hidden')) img.classList.toggle('zoomed');
+        return;
+      }
+      case 'switch-picker-tab': {
+        state.pickerTab = arg || 'emoji';
+        syncPickerTabVisibility();
+        if (state.pickerTab === 'stickers') renderStickerPicker();
+        return;
+      }
+      case 'select-sticker-pack': {
+        state.stickerPackId = arg;
+        renderStickerPicker();
+        return;
+      }
+      case 'delete-sticker-pack': {
+        state.customStickerPacks = (state.customStickerPacks || []).filter((p) => p.id !== arg);
+        await vaultSet('quantro_sticker_packs_v1', state.customStickerPacks).catch(() => {});
+        state.stickerPackId = 'tr_daily';
+        renderStickerPicker();
+        showAppToast('Özel çıkartma paketi silindi.');
+        return;
+      }
+      case 'send-sticker': {
+        return sendStickerById(el.dataset.packId, arg);
+      }
+      case 'save-received-sticker': {
+        ev.stopPropagation();
+        const stk = state.viewOnceRegistry[`stk-${arg}`];
+        if (stk) await saveStickerToFavorites(stk);
+        return;
+      }
+      case 'accept-template-ac':
+        return acceptTemplateAutocomplete(arg);
+      case 'open-schedule-modal':
+        return openScheduleModal();
+      case 'sched-preset': {
+        const timeEl = document.getElementById('sched-msg-time');
+        if (!timeEl) return;
+        const now = new Date();
+        let target = new Date(now.getTime() + 15 * 60_000);
+        if (arg === '1h') target = new Date(now.getTime() + 60 * 60_000);
+        else if (arg === '3h') target = new Date(now.getTime() + 180 * 60_000);
+        else if (arg === 'tomorrow9') {
+          target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0);
+        }
+        timeEl.value = formatDatetimeLocalValue(target);
+        return;
+      }
+      case 'save-scheduled-msg': {
+        if (!state.activeRoom) return;
+        const text = (document.getElementById('sched-msg-text')?.value || '').trim();
+        const rawTime = document.getElementById('sched-msg-time')?.value || '';
+        const ts = rawTime ? new Date(rawTime).getTime() : 0;
+        try {
+          const item = createScheduledMessageItem({
+            roomId: state.activeRoom.room_id,
+            roomName: getRoomDisplayName(state.activeRoom),
+            text,
+            sendAtMs: ts,
+          });
+          state.scheduledMessages = [...(state.scheduledMessages || []), item].sort((a, b) => a.sendAt - b.sendAt);
+          await vaultSet('scheduled_messages_v1', state.scheduledMessages).catch(() => {});
+          const comp = document.getElementById('msg-input');
+          if (comp && comp.value.trim() === text) { comp.value = ''; autoResizeComposer(); }
+          renderScheduledPendingList();
+          showAppToast('Mesaj zamanlandı ⏱️');
+        } catch (err) {
+          showAppToast(err?.message || 'Zamanlama kaydedilemedi.', true);
+        }
+        return;
+      }
+      case 'cancel-scheduled-msg': {
+        state.scheduledMessages = (state.scheduledMessages || []).filter((x) => x.id !== arg);
+        await vaultSet('scheduled_messages_v1', state.scheduledMessages).catch(() => {});
+        renderScheduledPendingList();
+        showAppToast('Zamanlanmış mesaj iptal edildi.');
+        return;
+      }
       case 'scroll-to-bottom': {
         const box = document.getElementById('messages');
         if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
@@ -4515,6 +5130,34 @@ if (typeof window !== 'undefined') {
   });
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+    navigator.serviceWorker.addEventListener('message', (ev) => {
+      const msg = ev.data;
+      if (!msg || msg.type !== 'NOTIFICATION_ACTION' || !state.user) return;
+      const roomId = msg.data?.roomId;
+      if (msg.action === 'mark-read' && roomId) {
+        state.localReadAt[roomId] = Date.now() + 2000;
+        const rObj = state.rooms.find((x) => x.room_id === roomId);
+        if (rObj) { rObj.unread_count = 0; rObj.marked_unread = false; }
+        if (!state.demoMode) apiFetch(`/api/messages?room_id=${encodeURIComponent(roomId)}&limit=1`).catch(() => {});
+        updateUnreadTabIndicators();
+        renderRoomList();
+        return;
+      }
+      if (msg.action === 'reject-call') {
+        callManager?.hangup(state.user?.id, state.user?.display_name, true);
+        return;
+      }
+      if (msg.action === 'answer-call') {
+        document.getElementById('incoming-call-banner')?.classList.add('hidden');
+        document.getElementById('call-overlay')?.classList.remove('hidden');
+        callManager?.answerCall(state.user?.id, state.user?.display_name)?.catch?.(() => {});
+        return;
+      }
+      if (roomId) {
+        const target = state.rooms.find((x) => x.room_id === roomId);
+        if (target) openRoom(target);
+      }
+    });
   }
   const boot = () => {
     try {
@@ -4564,12 +5207,12 @@ if (typeof window !== 'undefined') {
           checkForAppUpdates({ channel: state.wpPrefs?.update_channel || 'stable' }).catch(() => null),
           checkPwaServiceWorkerUpdate().catch(() => ({ hasWaiting: false })),
         ]);
-        const hasNew = Boolean(res?.update_available || sw?.hasWaiting);
+        const hasNew = Boolean(res?.ota_update_available || res?.update_available || sw?.hasWaiting);
         if (hasNew) {
           const banner = document.getElementById('update-available-banner');
           const txt = document.getElementById('update-banner-text');
           if (txt && res?.latest_version) {
-            txt.textContent = `Quantro Messenger v${res.latest_version} güncellemesi hazır — uygulama içinden indirebilirsiniz.`;
+            txt.textContent = `Quantro Messenger v${res.latest_version} güncellemesi hazır — yeni APK indirmeden uygulama içinden güncelleyebilirsiniz.`;
           }
           banner?.classList.remove('hidden');
         }

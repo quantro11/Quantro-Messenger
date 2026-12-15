@@ -1,6 +1,6 @@
 {
-  "latest_version": "21.0.0",
-  "version_code": 21000,
+  "latest_version": "22.0.0",
+  "version_code": 22000,
   "release_date": "2026-12-15",
   "channel": "stable",
   "min_supported_version": "10.0.0",
@@ -8,22 +8,40 @@
   "landing_url": "/tanitim/",
   "github_release_url": "https://github.com/quantro11/Quantro-Messenger/releases",
   "apk": {
-    "filename": "quantro-messenger-v21.0.0.apk",
-    "url": "/downloads/quantro-messenger-v21.0.0.apk",
+    "filename": "quantro-messenger-v22.0.0.apk",
+    "url": "/downloads/quantro-messenger-v22.0.0.apk",
     "latest_url": "/downloads/quantro-messenger-latest.apk",
     "package_id": "com.quantro.messenger",
     "size_bytes": 54081,
     "size_label": "52.8 KB",
-    "sha256": "d020f76182d69bd0a09a382924d83dc0410f6a01c31bbc7c3320617f6e005831",
+    "sha256": "e8609b57d4939e301d513ea9fafe7ad9870fc24e4a5fedfbfff836f1c98a30d1",
     "min_android": "Android 8.0+ (API 26)",
     "target_android": "Android 14 (API 34)",
-    "signed_schemes": ["APK Signature v2", "APK Signature v3"]
+    "signed_schemes": [
+      "APK Signature v2",
+      "APK Signature v3"
+    ]
   },
   "web": {
-    "version": "21.0.0",
-    "sw_cache": "quantro-messenger-v21.0.0"
+    "version": "22.0.0",
+    "sw_cache": "quantro-messenger-v22.0.0"
   },
   "releases": [
+    {
+      "version": "22.0.0",
+      "version_code": 22000,
+      "date": "2026-12-15",
+      "title": "Uygulama İçi OTA Güncelleme, WhatsApp Tarzı Bildirim/Arama & Sticker Stüdyosu",
+      "highlights": [
+        "Yeni APK indirmeden uygulama içinden tek dokunuşla OTA (Over-The-Air) anında güncelleme & önbellek yenileme",
+        "Şifre sıfırlama veritabanı göç zinciri (v14/v15/v17/v20) kalıcı olarak onarıldı (PostgREST şema önbelleği tam senkron)",
+        "Görüntülü aramalarda aynalama kaldırıldı ve ön/arka canlı kamera değiştirici eklendi",
+        "WhatsApp tarzı okunabilir E2EE mesaj bildirimi (hızlı yanıt & okundu işaretleme) ve kayan arama kartı (hızlı reddetme mesajları)",
+        "Tam Sticker Stüdyosu: 4 dahili paket (26 çıkartma), WhatsApp .webp / .wastickers doğrudan aktarım ve özel çıkartma oluşturma",
+        "Profil fotoğraflarına tıklayınca tam ekran WhatsApp tarzı yakınlaştırılabilir ve indirilebilir profil görüntüleyici",
+        "WhatsApp ötesi üretkenlik: Zamanlanmış E2EE mesajlar, /komut hızlı şablonları ve Odak Modu (Sessiz Saatler)"
+      ]
+    },
     {
       "version": "21.0.0",
       "version_code": 21000,
@@ -70,5 +88,10 @@
         "Zero-Trust BFF, HttpOnly AES-256-GCM oturum çerezi ve 91+ otomatik güvenlik testi"
       ]
     }
-  ]
+  ],
+  "ota": {
+    "version": "22.0.0",
+    "build_id": "v22.0.0-44da8dbe",
+    "requires_apk_update": false
+  }
 }

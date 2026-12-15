@@ -26,7 +26,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_sender_created
   ON public.chat_messages (sender_id, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_message_deletions_user_msg
-  ON public.message_deletions (user_id, message_id);
+  ON public.hidden_messages (user_id, message_id);
 
 CREATE INDEX IF NOT EXISTS idx_message_reactions_msg
   ON public.message_reactions (message_id);
@@ -35,7 +35,7 @@ CREATE INDEX IF NOT EXISTS idx_call_signals_room_created_desc
   ON public.call_signals (room_id, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_typing_indicators_room_updated
-  ON public.typing_indicators (room_id, updated_at DESC);
+  ON public.room_typing (room_id, expires_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_chat_users_id_sv
   ON public.chat_users (id, session_version);
@@ -81,18 +81,17 @@ BEGIN
     SELECT 1 FROM public.room_members rm
      WHERE rm.room_id = p_room_id AND rm.user_id = v_uid
   ) THEN
-    SELECT COALESCE(jsonb_agg(row_to_json(t)), '[]'::JSONB)
-      INTO v_typing
-      FROM (
-        SELECT ti.user_id, cu.display_name
-          FROM public.typing_indicators ti
-          INNER JOIN public.chat_users cu ON cu.id = ti.user_id
-         WHERE ti.room_id = p_room_id
-           AND ti.user_id <> v_uid
-           AND ti.is_typing = TRUE
-           AND ti.updated_at > NOW() - INTERVAL '6 seconds'
-         LIMIT 10
-      ) t;
+      SELECT COALESCE(jsonb_agg(row_to_json(t)), '[]'::JSONB)
+        INTO v_typing
+        FROM (
+          SELECT rt.user_id, COALESCE(rt.display_name, cu.display_name) AS display_name
+            FROM public.room_typing rt
+            LEFT JOIN public.chat_users cu ON cu.id = rt.user_id
+           WHERE rt.room_id = p_room_id
+             AND rt.user_id <> v_uid
+             AND rt.expires_at > NOW()
+           LIMIT 10
+        ) t;
   END IF;
 
   -- 3. O(rooms) LATERAL watermark (touches only 1 latest message per room; detects inserts, edits & soft-deletes)

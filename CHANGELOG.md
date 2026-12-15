@@ -2,6 +2,31 @@
 
 Tüm önemli değişiklikler [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) ve [SemVer](https://semver.org/) standartlarına göre kaydedilir.
 
+## [22.0.0] — 2026-12-15 (True OTA In-App Updates, Password Reset DB Fix, WhatsApp Notifications/Calls, Sticker Studio & Pro Productivity)
+
+### Fixed
+- **Şifre Sıfırlama Veritabanı Göç Zinciri (`sql/v13`–`v20`, `scripts/migrate.mjs`, `api/auth.js`):**
+  - `v14_session_revocation.sql` içindeki `42P13` dönüş tipi çatışması (`DROP FUNCTION IF EXISTS public.set_my_account_password(TEXT)`), `v15`/`v17` içindeki `typing_indicators`→`room_typing` / `message_deletions`→`hidden_messages` tablo adları ve `v20` içindeki `chat_users`/`chat_rooms` FK referansları onarıldı.
+  - `scripts/migrate.mjs` her göç dosyasını bağımsız olarak çalıştırıp sonunda her koşulda `NOTIFY pgrst, 'reload schema'` tetikleyecek şekilde sertleştirildi; `public.reset_account_password_by_identifier` artık PostgREST şema önbelleğinde daima kayıtlı.
+- **Görüntülü Aramada Aynalama Kaldırıldı (`css/styles.css`, `js/webrtc-call.js`, `index.html`):**
+  - Yerel ve uzak video akışlarında aynalama (`scaleX(-1)`) tamamen kaldırıldı (`transform: none !important`) ve canlı ön/arka kamera değiştirici (`#call-switch-cam-btn`) eklendi.
+
+### Added
+- **Gerçek Uygulama İçi OTA Güncelleme — Yeni APK Gerektirmez (`js/app-updater.js`, `api/updates.js`, `android/MainActivity.java`, `sw.js`):**
+  - `applyOtaInAppUpdate()` yeni sürüm varlıklarını doğrudan uygulama içinden canlı ilerleme çubuğuyla indirir, Service Worker + `QuantroAndroid.clearWebCacheAndReload()` ile önbelleği tazeler; kullanıcılar her güncellemede yeni APK kurmak zorunda kalmaz.
+- **Otomatik Uygulama ↔ Tanıtım Sitesi CI/CD Senkronizasyonu (`api/updates.js`, `vercel.json`, `.github/workflows/build-apk.yml`):**
+  - CORS destekli `/api/updates` ve `/downloads/*.apk` başlıklarıyla tanıtım sitesi her dağıtımda en güncel sürümü, OTA build ID'sini, SHA-256 özetini, QR kodunu ve APK dosyasını otomatik olarak canlı çeker.
+  - GitHub Actions CI/CD her güncellemede APK'yı yeniden imzalayıp `latest` GitHub Release'ini otomatik senkronize eder.
+- **WhatsApp Tarzı Okunabilir Bildirim & Kayan Arama Sistemi (`index.html`, `js/app.js`, `sw.js`, `css/styles.css`):**
+  - Gelen E2EE mesajlar cihazda çözülerek okunabilir 2 satırlık premium bildirim kartında (hızlı yanıt & okundu işaretleme) ve OS bildiriminde aksiyon butonlarıyla gösterilir.
+  - Gelen sesli/görüntülü aramalar kayan bildirim kartıyla (`Yanıtla`, `Reddet`, hızlı reddetme mesajları, `Tam Ekran`) gelir.
+- **Tam Sticker Stüdyosu + WhatsApp Sticker Aktarımı (`js/sticker-engine.js`, `index.html`, `js/app.js`):**
+  - 4 dahili sıfır-CDN çıkartma paketi (26 çıkartma), kenarlıksız E2EE çıkartma balonları, gelen çıkartmaları favorilere ekleme, görselden özel çıkartma üretme ve WhatsApp `.webp` / `.wastickers` ZIP paketlerini doğrudan içe aktarma.
+- **Tam Ekran WhatsApp Tarzı Profil Fotoğrafı Görüntüleyici (`#avatar-viewer-overlay`):**
+  - Sohbet başlığı, kişi bilgisi ve profil ayarlarındaki avatarlara tıklayınca yakınlaştırılabilir, indirilebilir tam ekran görüntüleyici açılır.
+- **WhatsApp Ötesi Katma Değerli Üretkenlik Özellikleri (`js/pro-features.js`):**
+  - Zamanlanmış E2EE mesaj gönderimi, `/komut` hızlı metin şablonları (otomatik tamamlama + yönetici) ve Odak Modu (Sessiz Saatler).
+
 ## [21.0.0] — 2026-12-15 (In-App Update Engine, Signed Android APK & 21st.dev Promotional Site)
 
 ### Added

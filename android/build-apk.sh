@@ -17,8 +17,8 @@ elif [ -d "/usr/lib/jvm/java-17-openjdk-amd64" ]; then
   export PATH="${JAVA_HOME}/bin:${PATH}"
 fi
 
-VERSION_NAME="${QUANTRO_APK_VERSION:-21.0.0}"
-VERSION_CODE="${QUANTRO_APK_CODE:-21000}"
+VERSION_NAME="${QUANTRO_APK_VERSION:-22.0.0}"
+VERSION_CODE="${QUANTRO_APK_CODE:-22000}"
 
 BUILD_DIR="${SCRIPT_DIR}/build"
 GEN_DIR="${BUILD_DIR}/gen"
@@ -220,5 +220,41 @@ echo "[apk] Verifying APK signature..."
 SHA_HASH="$(sha256sum "${OUT_VER_APK}" | awk '{print $1}')"
 APK_SIZE="$(stat -c%s "${OUT_VER_APK}")"
 printf "%s  quantro-messenger-v%s.apk\n%s  quantro-messenger-latest.apk\n" "${SHA_HASH}" "${VERSION_NAME}" "${SHA_HASH}" > "${DOWNLOADS_DIR}/SHA256SUMS.txt"
+
+python3 - "${ROOT_DIR}/releases/latest.json" "${VERSION_NAME}" "${VERSION_CODE}" "${APK_SIZE}" "${SHA_HASH}" << 'PYMETA'
+import json, os, subprocess, sys
+manifest_path, ver, code, size_str, sha = sys.argv[1:6]
+size_bytes = int(size_str)
+size_label = f"{size_bytes / 1024:.1f} KB" if size_bytes < 1024 * 1024 else f"{size_bytes / (1024 * 1024):.2f} MB"
+try:
+    git_short = subprocess.check_output(["git", "rev-parse", "--short=8", "HEAD"], cwd=os.path.dirname(os.path.dirname(manifest_path)), text=True).strip()
+except Exception:
+    git_short = ""
+if os.path.exists(manifest_path):
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+else:
+    data = {}
+data["latest_version"] = ver
+data["version_code"] = int(code)
+data.setdefault("ota", {})
+data["ota"]["version"] = ver
+data["ota"]["build_id"] = f"v{ver}-{git_short}" if git_short else f"v{ver}"
+data["ota"]["requires_apk_update"] = False
+data.setdefault("web", {})
+data["web"]["version"] = ver
+data["web"]["sw_cache"] = f"quantro-messenger-v{ver}"
+data.setdefault("apk", {})
+data["apk"]["filename"] = f"quantro-messenger-v{ver}.apk"
+data["apk"]["url"] = f"/downloads/quantro-messenger-v{ver}.apk"
+data["apk"]["latest_url"] = "/downloads/quantro-messenger-latest.apk"
+data["apk"]["size_bytes"] = size_bytes
+data["apk"]["size_label"] = size_label
+data["apk"]["sha256"] = sha
+with open(manifest_path, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+print(f"[apk] Synced releases/latest.json -> v{ver} ({size_label}, build={data['ota']['build_id']})")
+PYMETA
 
 echo "[apk] SUCCESS: ${OUT_VER_APK} (${APK_SIZE} bytes, sha256=${SHA_HASH})"

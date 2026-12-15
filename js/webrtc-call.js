@@ -57,6 +57,8 @@ export class WebRtcCallManager {
     this.remoteDescSet = false;
     this.micMuted = false;
     this.camOff = false;
+    this.facingMode = 'user';
+    this.mirrorLocalVideo = false;
     this.startedAt = null;
   }
 
@@ -86,8 +88,8 @@ export class WebRtcCallManager {
       return null;
     }
     const videoConstraints = this.lowData
-      ? { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 20 } }
-      : { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } };
+      ? { facingMode: this.facingMode || 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 20 } }
+      : { facingMode: this.facingMode || 'user', width: { ideal: 1280 }, height: { ideal: 720 } };
     try {
       return await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -273,6 +275,44 @@ export class WebRtcCallManager {
     }
     this._setState(this.state);
     return this.camOff;
+  }
+
+  async switchCamera() {
+    if (this.mode !== 'video' || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      return this.facingMode;
+    }
+    const nextFacing = this.facingMode === 'user' ? 'environment' : 'user';
+    try {
+      const nextStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: this.lowData
+          ? { facingMode: { ideal: nextFacing }, width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 20 } }
+          : { facingMode: { ideal: nextFacing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      });
+      const newVideoTrack = nextStream.getVideoTracks()[0];
+      if (!newVideoTrack) return this.facingMode;
+      newVideoTrack.enabled = !this.camOff;
+      if (this.localStream) {
+        const oldTracks = this.localStream.getVideoTracks();
+        oldTracks.forEach((tr) => {
+          this.localStream.removeTrack(tr);
+          tr.stop();
+        });
+        this.localStream.addTrack(newVideoTrack);
+      } else {
+        this.localStream = nextStream;
+      }
+      if (this.pc) {
+        const sender = this.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+        if (sender) await sender.replaceTrack(newVideoTrack);
+      }
+      this.facingMode = nextFacing;
+      this.onStreamsChange({ localStream: this.localStream, remoteStream: this.remoteStream });
+      this._setState(this.state, { facingMode: this.facingMode });
+      return this.facingMode;
+    } catch {
+      return this.facingMode;
+    }
   }
 
   hangup(myId, myName, notifyPeer = true) {
