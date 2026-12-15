@@ -14,7 +14,7 @@
     "package_id": "com.quantro.messenger",
     "size_bytes": 54081,
     "size_label": "52.8 KB",
-    "sha256": "e8609b57d4939e301d513ea9fafe7ad9870fc24e4a5fedfbfff836f1c98a30d1",
+    "sha256": "92f867f0c6ab8fd245808562a5ea4b5b3ccf61da50098be5c8b34a97e7cc5467",
     "min_android": "Android 8.0+ (API 26)",
     "target_android": "Android 14 (API 34)",
     "signed_schemes": [
@@ -91,7 +91,7 @@
   ],
   "ota": {
     "version": "22.0.0",
-    "build_id": "v22.0.0-44da8dbe",
+    "build_id": "v22.0.0-f4650632",
     "requires_apk_update": false
   }
 }

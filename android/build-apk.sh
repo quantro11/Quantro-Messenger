@@ -181,7 +181,7 @@ echo "[apk] Packaging classes.dex into APK..."
 
 echo "[apk] Aligning APK..."
 ZIPALIGN_BIN="${BUILD_TOOLS}/zipalign"
-if ! "${ZIPALIGN_BIN}" -h >/dev/null 2>&1; then
+if ! ("${ZIPALIGN_BIN}" 2>&1 || true) | grep -qi "Zip alignment"; then
   ZIPALIGN_BIN="$(command -v zipalign)"
 fi
 "${ZIPALIGN_BIN}" -f -p 4 "${BUILD_DIR}/unaligned.apk" "${BUILD_DIR}/aligned.apk"
