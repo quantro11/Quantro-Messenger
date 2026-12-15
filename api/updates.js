@@ -59,7 +59,32 @@ const FALLBACK_MANIFEST = Object.freeze({
     version: '22.0.0',
     sw_cache: 'quantro-messenger-v22.0.0',
   },
-  releases: [],
+  releases: [
+    {
+      version: '22.0.0',
+      version_code: 22000,
+      date: '2026-12-15',
+      title: 'Uygulama İçi OTA Güncelleme, WhatsApp Tarzı Bildirim/Arama & Sticker Stüdyosu',
+      highlights: [
+        'Yeni APK indirmeden uygulama içinden tek dokunuşla OTA (Over-The-Air) anında güncelleme & önbellek yenileme',
+        'Şifre sıfırlama veritabanı göç zinciri (v14/v15/v17/v20) kalıcı olarak onarıldı',
+        'Görüntülü aramalarda aynalama kaldırıldı ve ön/arka canlı kamera değiştirici eklendi',
+        'WhatsApp tarzı okunabilir E2EE mesaj bildirimi (hızlı yanıt & okundu işaretleme) ve kayan arama kartı',
+        'Tam Sticker Stüdyosu: 4 dahili paket (26 çıkartma) ve WhatsApp .webp / .wastickers doğrudan aktarım',
+        'Tam ekran profil fotoğrafı görüntüleyici, zamanlanmış E2EE mesajlar, /komut şablonları ve Odak Modu',
+      ],
+    },
+    {
+      version: '21.0.0',
+      version_code: 21000,
+      date: '2026-12-15',
+      title: 'Uygulama İçi Otonom Güncelleme & Yerel Android APK',
+      highlights: [
+        'Ayarlar → Uygulama Güncellemeleri ile uygulama içinden sürüm kontrolü ve SHA-256 doğrulamalı APK indirme',
+        'Yeni 21st.dev premium tanıtım sitesi ve QR kodlu APK indirme merkezi',
+      ],
+    },
+  ],
 });
 
 export function compareSemver(a, b) {
