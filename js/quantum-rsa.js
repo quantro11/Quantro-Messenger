@@ -1031,3 +1031,50 @@ export async function decryptDeviceTransferBundle({ bundle, receiverPrivateKey, 
   );
   return JSON.parse(textDecoder.decode(ptBuf));
 }
+
+// ---------------- Hybrid Post-Quantum-Ready Key Combiner (v20.0) ----------------
+// NIST SP 800-227 / IETF Hybrid KEM combiner pattern:
+// Length-prefixed domain-separated concatenation of classical (RSA-OAEP + ECDH P-256)
+// and optional post-quantum (ML-KEM-768) shared secrets passed through HKDF-SHA-512.
+export async function combineHybridSecrets({
+  rsaSecret,
+  dhSecret,
+  pqSecret = null,
+  salt = null,
+  context = 'QRSA2-HYBRID-KDF',
+  length = 32,
+}) {
+  const toBytes = (v, label) => {
+    if (!(v instanceof Uint8Array) || v.length < 16) {
+      throw new Error(`${label} must be a Uint8Array of at least 16 bytes`);
+    }
+    return v;
+  };
+  const parts = [
+    toBytes(rsaSecret, 'rsaSecret'),
+    toBytes(dhSecret, 'dhSecret'),
+  ];
+  if (pqSecret !== null && pqSecret !== undefined) {
+    parts.push(toBytes(pqSecret, 'pqSecret'));
+  }
+
+  // Length-prefixed concatenation prevents canonicalization / boundary ambiguity attacks
+  const totalLen = parts.reduce((acc, p) => acc + 2 + p.length, 0);
+  const ikm = new Uint8Array(totalLen);
+  let offset = 0;
+  for (const p of parts) {
+    ikm[offset++] = (p.length >> 8) & 0xff;
+    ikm[offset++] = p.length & 0xff;
+    ikm.set(p, offset);
+    offset += p.length;
+  }
+
+  const saltBytes = salt instanceof Uint8Array && salt.length > 0
+    ? salt
+    : new Uint8Array(32);
+  try {
+    return await hkdfDeriveBytes(ikm, saltBytes, `${context}|n=${parts.length}`, length);
+  } finally {
+    ikm.fill(0);
+  }
+}

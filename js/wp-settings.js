@@ -1257,9 +1257,10 @@ export function createWhatsAppSettingsController(ctx) {
       box.innerHTML = `
         ${subRowHtml('Yardım Merkezi', 'Sık sorulan sorular ve Quantum RSA rehberi', 'help:faq')}
         ${subRowHtml('Bize ulaşın', 'Hata bildir, öneri veya güvenlik geri bildirimi gönder', 'help:contact')}
-        ${subRowHtml('Koşullar ve Gizlilik İlkesi', 'Zero-Trust veri işleme ve KVKK/GDPR ilkesi', 'help:terms')}
+        ${subRowHtml('Kötüye Kullanım / İhlal Bildir', 'Spam, taciz veya güvenlik ihlali raporla', 'help:report')}
+        ${subRowHtml('Koşullar ve KVKK Gizlilik İlkesi', '6698 sayılı KVKK Aydınlatma Metni & Kullanım Koşulları', 'help:terms')}
         ${subRowHtml('Güvenlik Denetim Günlüğü', 'Hesabınızdaki giriş, cihaz ve kilit olayları (Audit Log)', 'help:audit', 'Canlı')}
-        ${subRowHtml('Uygulama bilgisi', 'Quantro Messenger v7.0.0 · Sistem durumu', 'help:info')}`;
+        ${subRowHtml('Uygulama bilgisi', 'Quantro Messenger v20.0.0 · Sistem durumu', 'help:info')}`;
       return;
     }
 
@@ -1300,14 +1301,38 @@ export function createWhatsAppSettingsController(ctx) {
       return;
     }
 
+    if (route === 'help:report') {
+      setDetailTitle('Kötüye Kullanım Bildir');
+      box.innerHTML = `
+        <p class="hint">Uçtan uca şifreli içerikler sunucu tarafından okunamaz; bildiriminizle birlikte ilettiğiniz açıklama güvenlik ekibi incelemesine alınır ve denetim günlüğüne işlenir.</p>
+        <label class="field-label" for="wp-abuse-reason">İhlal Kategorisi</label>
+        <select id="wp-abuse-reason" class="wp-select">
+          <option value="spam">Spam veya İstenmeyen Mesaj</option>
+          <option value="harassment">Taciz veya Tehdit</option>
+          <option value="impersonation">Kimlik Taklidi</option>
+          <option value="malware">Zararlı Bağlantı / Dosya</option>
+          <option value="illegal">Yasadışı İçerik</option>
+          <option value="other">Diğer</option>
+        </select>
+        <label class="field-label" for="wp-abuse-details">Olay Açıklaması</label>
+        <textarea id="wp-abuse-details" rows="5" maxlength="1000" placeholder="Kullanıcı adı, tarih ve kısa detay belirtin (en az 5 karakter)"></textarea>
+        <button type="button" class="btn btn-primary" data-wp-action="submit-abuse-report">İhlal Bildirimini Gönder</button>`;
+      return;
+    }
+
     if (route === 'help:terms') {
-      setDetailTitle('Koşullar ve Gizlilik İlkesi');
+      setDetailTitle('Koşullar ve KVKK İlkesi');
       box.innerHTML = `
         <div class="q-card">
-          <div class="q-card-title"><span>Zero-Trust Gizlilik Taahhüdü</span></div>
-          <p class="hint">1. Mesaj ve medya anahtarları yalnızca kullanıcı cihazlarında üretilir ve saklanır.<br><br>
-          2. Veritabanı anahtarları ve bağlantıları tarayıcı koduna gömülmez.<br><br>
-          3. İstediğiniz an Hesap → Hesap bilgilerini talep et ile tüm verilerinizi indirebilir veya Hesabımı sil ile kalıcı olarak silebilirsiniz.</p>
+          <div class="q-card-title"><span>6698 Sayılı KVKK & GDPR Aydınlatma Metni</span></div>
+          <p class="hint"><strong>1. Sıfır Bilgi (Zero-Knowledge) E2EE:</strong> Mesaj metinleri, yanıtlar ve medya dosyaları yalnızca kullanıcı cihazlarında üretilen RSA-OAEP-4096 + ECDH P-256 + AES-256-GCM anahtarları ile şifrelenir. Sunucu düz metin içeriğe erişemez.<br><br>
+          <strong>2. İşlenen Asgari Meta Veriler:</strong> Hesap oluşturma ve teslimat için yalnızca telefon/kullanıcı adı, genel şifreleme anahtarı (public key), oda üyelikleri ve şifreli oturum tanımlayıcıları işlenir.<br><br>
+          <strong>3. Veri Saklama ve Otomatik İmha:</strong> Süreli mesajlar, süresi dolmuş hikayeler (24 saat) ve çağrı sinyalleri zamanlanmış sunucu temizliği ile otomatik silinir.<br><br>
+          <strong>4. KVKK Madde 11 Haklarınız:</strong> İstediğiniz an <em>Hesap → Hesap bilgilerini talep et</em> ile verilerinizi JSON olarak dışa aktarabilir, <em>Diğer Tüm Oturumları Sonlandır</em> ile erişimi iptal edebilir veya <em>Hesabımı sil</em> ile tüm kayıtlarınızı kalıcı olarak silebilirsiniz.</p>
+        </div>
+        <div class="q-card" style="margin-top:10px;">
+          <div class="q-card-title"><span>Kullanım Koşulları & Topluluk Kuralları</span></div>
+          <p class="hint">Spam, otomatik kötüye kullanım, kimlik taklidi ve yasa dışı içerik paylaşımı yasaktır. İhlalleri <em>Yardım → Kötüye Kullanım Bildir</em> üzerinden raporlayabilirsiniz.</p>
         </div>`;
       return;
     }
@@ -1898,6 +1923,21 @@ export function createWhatsAppSettingsController(ctx) {
       case 'logout':
         closeAll();
         return ctx.logout();
+      case 'submit-abuse-report': {
+        const reason = document.getElementById('wp-abuse-reason')?.value || 'other';
+        const details = (document.getElementById('wp-abuse-details')?.value || '').trim();
+        if (details.length < 5) { toast('Açıklama en az 5 karakter olmalıdır', true); return; }
+        if (ctx.isDemoMode()) { toast('Demo modunda ihlal bildirimi kaydedildi ✓'); return goBack(); }
+        try {
+          await ctx.apiFetch('/api/settings', {
+            method: 'POST',
+            body: JSON.stringify({ action: 'report_abuse', reason, details }),
+          });
+          toast('İhlal bildiriminiz güvenlik ekibine iletildi ✓');
+          goBack();
+        } catch (err) { toast(err.message, true); }
+        return;
+      }
       default: break;
     }
   }

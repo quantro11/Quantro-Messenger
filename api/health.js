@@ -79,6 +79,9 @@ export default function handler(req, res) {
       otp_password_reset: true,
       session_revocation: true,
       single_query_realtime_delta: true,
+      abuse_reporting: true,
+      hybrid_pqc_combiner: true,
+      kvkk_legal_notices: true,
       billing_configured: Boolean(process.env.STRIPE_SECRET_KEY || process.env.IYZICO_API_KEY),
     },
     security: {

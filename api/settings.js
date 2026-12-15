@@ -20,6 +20,7 @@ import { ensureFreshDbSession } from './auth.js';
 const VALID_PLANS = new Set(['free', 'pro', 'ultra']);
 const VALID_SCOPES = new Set(['everyone', 'contacts', 'private']);
 const VALID_FEEDBACK_CATS = new Set(['bug', 'security', 'feature', 'account', 'other']);
+const VALID_ABUSE_REASONS = new Set(['spam', 'harassment', 'impersonation', 'malware', 'illegal', 'other']);
 
 function isHttpsRequest(req) {
   return req.headers?.['x-forwarded-proto'] === 'https' || process.env.VERCEL === '1';
@@ -301,30 +302,29 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, feedback_id: id });
     }
 
-    if (action === 'client_telemetry') {
-      const kind = String(body.kind || 'client_error').replace(/[^a-z0-9_-]/gi, '').slice(0, 32) || 'client_error';
-      const msg = validateSafeText(String(body.message || '').slice(0, 240), 240);
-      if (!msg) return res.status(400).json({ ok: false, error: 'Geçersiz telemetri mesajı' });
-      const record = {
-        ts: new Date().toISOString(),
-        type: 'client_telemetry',
-        kind,
-        uid: String(session.uid || '').slice(0, 12),
-        message: msg,
-        route: String(body.route || '/').slice(0, 64),
-      };
-      if (process.env.NODE_ENV !== 'test') {
-        try { console.warn(JSON.stringify(record)); } catch { /* ignore */ }
+    if (action === 'report_abuse') {
+      const reason = String(body.reason || '').trim();
+      if (!VALID_ABUSE_REASONS.has(reason)) {
+        return res.status(400).json({ ok: false, error: 'Geçersiz bildirim nedeni' });
       }
-      const webhookUrl = String(process.env.ERROR_WEBHOOK_URL || '').trim();
-      if (webhookUrl && /^https:\/\//i.test(webhookUrl)) {
-        fetch(webhookUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: `[Quantro ${kind}] ${msg}`, ...record }),
-        }).catch(() => {});
+      const details = validateSafeText(String(body.details || '').trim(), 1000);
+      if (!details || details.length < 5) {
+        return res.status(400).json({ ok: false, error: 'Açıklama en az 5 karakter olmalıdır' });
       }
-      return res.status(200).json({ ok: true, recorded: true });
+      const targetUserId = body.target_user_id ? validateUuid(body.target_user_id) : null;
+      const roomId = body.room_id ? validateUuid(body.room_id) : null;
+      const messageId = body.message_id ? validateUuid(body.message_id) : null;
+      if ((body.target_user_id && !targetUserId) || (body.room_id && !roomId) || (body.message_id && !messageId)) {
+        return res.status(400).json({ ok: false, error: 'Geçersiz kimlik bilgisi' });
+      }
+      const reportId = await callSupabaseRpc('submit_abuse_report', {
+        p_reason: reason,
+        p_details: details,
+        p_target_user_id: targetUserId,
+        p_room_id: roomId,
+        p_message_id: messageId,
+      }, token);
+      return res.status(200).json({ ok: true, report_id: reportId });
     }
 
     return res.status(400).json({ ok: false, error: 'Geçersiz action' });

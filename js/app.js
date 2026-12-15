@@ -37,6 +37,7 @@ import { apiFetch } from './api-client.js';
 import { applyMessageClustering, pruneOffscreenMessages, rebuildDateDividers as rebuildDomDateDividers, renderChatSkeleton } from './chat-render.js';
 import { avatarToneIndex, escapeHtml, initialOf, isLightHex, normalizeTrPhone } from './format-utils.js';
 import { HighScaleRealtimeClient } from './realtime-client.js';
+import { createInitialState } from './state-factory.js';
 import { activateFocusTrap, attachUniversalModalFocusTraps, releaseFocusTrap } from './ui-a11y.js';
 
 export { normalizeTrPhone };
@@ -107,99 +108,7 @@ let typingClearTimer = null;
 let identityReadyPromise = null;
 let wpSettings = null;
 
-function createInitialState() {
-  return {
-    demoMode: false,
-    demoPeerIdentity: null,
-    demoMessages: {},
-    demoStatuses: [],
-    user: null,
-    wpPrefs: mergeWpPrefs(null),
-    rooms: [],
-    activeRoom: null,
-    contactLists: [],
-    activeListFilter: null,
-    decryptedBlobUrls: {},
-    actionMessageId: null,
-    forwardMessageId: null,
-    quickActionRoomId: null,
-    replyingTo: null,
-    editingMessageId: null,
-    mediaRecorder: null,
-    showArchived: false,
-    showLocked: false,
-    lockedFolderUnlocked: false,
-    chatLockModalMode: 'unlock',
-    chatLockPendingRoomId: null,
-    muteTargetRoomId: null,
-    listsTargetRoomId: null,
-    draftsByRoom: {},
-    multiSelectMode: false,
-    selectedMessageIds: new Set(),
-    deleteModalMessageIds: [],
-    deleteModalCanEveryone: false,
-    activeMessagesCache: [],
-    activeTicksMap: {},
-    emojiCategory: 'smileys',
-    recentEmojis: [],
-    skinTone: '',
-    emojiPickerMode: 'composer',
-    emojiPickerTargetMsgId: null,
-    emojiSearchQuery: '',
-    emojiAcState: null,
-    pendingMediaFile: null,
-    pendingMediaType: null,
-    pendingMediaPreviewUrl: null,
-    searchMatchIds: [],
-    searchMatchIndex: -1,
-    voiceRecTimerInterval: null,
-    voiceRecStartedAt: 0,
-    voiceRecCancelled: false,
-    demoReactions: {},
-    lastRenderedDateKey: '',
-    searchOpen: false,
-    otpToken: null,
-    otpVerified: false,
-    starredIds: new Set(),
-    starredFilterOn: false,
-    disappearingTtlSec: 0,
-    viewOnceNext: false,
-    viewedOnceIds: new Set(),
-    viewOnceRegistry: {},
-    activeViewOnceId: null,
-    activeViewOnceBlobUrl: null,
-    viewOnceCountdownInterval: null,
-    mediaViewOnceNext: false,
-    pinnedByRoom: {},
-    statusBgColor: '#134e4a',
-    lockedUnlocked: false,
-    pendingAvatarData: null,
-    prevRoomSnap: {},
-    roomsLoadedOnce: false,
-    justArrivedRooms: new Set(),
-    incomingToastRoomId: null,
-    inRoomUnread: 0,
-    sidebarSearch: '',
-    localReadAt: {},
-    wallpaper: 'default',
-    pollVotes: {},
-    renderedMsgSig: '',
-    qrsa: {
-      enabled: true,
-      modulusLength: 4096,
-      identity: null,
-      peerBundles: {},
-      ratchets: {},
-      quantumEntropy: null,
-      qrngSource: 'initializing',
-      shannonEntropy: 0,
-      bb84Session: null,
-      lastWireSample: null,
-      messageMeta: {},
-    },
-  };
-}
-
+// Initial state factory is imported from ./state-factory.js
 // Same-Origin Zero-Trust BFF API client is imported from ./api-client.js
 
 export async function loadPersistedSession() {
