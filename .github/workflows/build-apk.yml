@@ -34,7 +34,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Ensure Android 34 build-tools & platform (pre-installed runner SDK)
+      - name: Ensure Android 34 build-tools & platform (runner SDK)
         run: |
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_SDK_ROOT=${SDK}" >> "$GITHUB_ENV"
@@ -47,11 +47,15 @@ jobs:
           ls -la "${SDK}/platforms/android-34/android.jar" "${SDK}/build-tools/34.0.0/d8"
 
       - name: Restore optional release keystore from secrets
-        if: ${{ secrets.QUANTRO_KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.QUANTRO_KEYSTORE_BASE64 }}
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > android/quantro-release.keystore
+          if [ -n "${KEYSTORE_B64}" ]; then
+            echo "${KEYSTORE_B64}" | base64 -d > android/quantro-release.keystore
+            echo "Restored signing keystore from repository secret."
+          else
+            echo "No QUANTRO_KEYSTORE_BASE64 secret set; build script will use deterministic release keystore."
+          fi
 
       - name: Read release version from releases/latest.json
         id: meta
@@ -65,9 +69,11 @@ jobs:
         env:
           QUANTRO_APK_VERSION: ${{ steps.meta.outputs.version }}
           QUANTRO_APK_CODE: ${{ steps.meta.outputs.code }}
-          QUANTRO_KEY_ALIAS: ${{ secrets.QUANTRO_KEY_ALIAS || 'quantro_release' }}
-          QUANTRO_KEY_PASS: ${{ secrets.QUANTRO_KEY_PASS || 'QuantroQuantum2026!' }}
+          SECRET_KEY_ALIAS: ${{ secrets.QUANTRO_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.QUANTRO_KEY_PASS }}
         run: |
+          export QUANTRO_KEY_ALIAS="${SECRET_KEY_ALIAS:-quantro_release}"
+          export QUANTRO_KEY_PASS="${SECRET_KEY_PASS:-QuantroQuantum2026!}"
           chmod +x android/build-apk.sh
           ./android/build-apk.sh
 
@@ -130,8 +136,11 @@ jobs:
           fi
 
       - name: Trigger Promo Site Vercel Deploy Hook (optional)
-        if: ${{ secrets.SITE_VERCEL_DEPLOY_HOOK != '' }}
         env:
           HOOK_URL: ${{ secrets.SITE_VERCEL_DEPLOY_HOOK }}
         run: |
-          curl -fsSL -X POST "$HOOK_URL" || true
+          if [ -n "${HOOK_URL}" ]; then
+            curl -fsSL -X POST "${HOOK_URL}" || true
+          else
+            echo "No SITE_VERCEL_DEPLOY_HOOK configured (live runtime API sync already handles automatic site updates)."
+          fi

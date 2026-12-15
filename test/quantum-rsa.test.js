@@ -64,7 +64,7 @@ test('BB84 QKD simulation: clean channel has 0 QBER, Eve intercept-resend is det
   assert.ok(clean.siftedLength > 60);
 
   // Run with high qubit count so Eve intercept-resend (~25% QBER) is reliably > 11%
-  const attacked = await simulateBB84Session({ numQubits: 512, evePresent: true });
+  const attacked = await simulateBB84Session({ numQubits: 1024, evePresent: true });
   assert.ok(attacked.qber > 0.11, `Expected QBER > 0.11 with Eve, got ${attacked.qber}`);
   assert.equal(attacked.eveDetected, true);
 });
