@@ -203,9 +203,9 @@
       </div>
 
       <div id="guest-invite-banner" class="invite-info-box hidden" style="margin-top:14px; border-color:var(--accent-border);">
-        <div style="font-weight:600; color:var(--text); margin-bottom:4px;">🔗 Numarasız Şifreli Davet Linki Algılandı</div>
+        <div style="font-weight:600; color:var(--text); margin-bottom:4px;">Numarasız Şifreli Davet Linki Algılandı</div>
         <div style="margin-bottom:8px;">Uygulama kurmadan veya numara paylaşmadan tek tıkla misafir olarak şifreli odaya katılabilirsiniz.</div>
-        <button type="button" class="btn btn-primary" style="margin-top:0;" data-action="guest-join-invite">🔒 Kurulumsuz Misafir Olarak Odaya Gir</button>
+        <button type="button" class="btn btn-primary" style="margin-top:0;" data-action="guest-join-invite">Kurulumsuz Misafir Olarak Odaya Gir</button>
       </div>
       <button type="button" class="link-btn subtle-demo-link" id="demo-submit" data-action="demo-login" data-i18n="demoBtn">Çevrimdışı demo modunu dene</button>
       <div id="auth-error" class="hidden" role="alert"></div>
@@ -231,8 +231,9 @@
       <button type="button" class="icon-btn ghost desktop-only" id="new-chat-btn" aria-label="Yeni sohbet" data-action="open-new-chat" title="Yeni sohbet">
         <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </button>
-      <button type="button" class="icon-btn ghost desktop-only" aria-label="Ayarlar" data-action="open-settings" title="Ayarlar">
+      <button type="button" class="icon-btn ghost desktop-only settings-trigger-btn" id="btn-open-settings" aria-label="Ayarlar" data-action="open-settings" title="Ayarlar">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span class="settings-update-dot hidden" id="settings-update-dot" aria-label="Yeni güncelleme hazır"></span>
       </button>
     </div>
 
@@ -268,8 +269,9 @@
         <svg class="icon" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
         <span>Rehber</span>
       </button>
-      <button type="button" class="bn-item" id="bn-settings" data-action="bottom-tab" data-arg="settings">
+      <button type="button" class="bn-item settings-trigger-btn" id="bn-settings" data-action="bottom-tab" data-arg="settings">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span class="settings-update-dot mobile hidden" id="bn-settings-update-dot" aria-label="Yeni güncelleme hazır"></span>
         <span>Ayarlar</span>
       </button>
     </nav>
@@ -300,7 +302,7 @@
           <div class="room-meta">
             <div class="rname-row">
               <div class="rname" id="room-name-label"></div>
-              <span id="room-shield-badge" class="room-shield-badge hidden" title="Kalkanlı Gizli Oda aktif: Ekran görüntüsü ve pano koruması açık">🛡️ Kalkanlı</span>
+              <span id="room-shield-badge" class="room-shield-badge hidden" title="Kalkanlı Gizli Oda aktif: Ekran görüntüsü ve pano koruması açık">Kalkanlı</span>
               <button type="button" class="header-e2ee-dot" id="room-quantum-pill" aria-label="Uçtan uca şifreleme doğrulaması" title="Uçtan uca şifreli" data-action="open-inspector">
                 <svg class="icon" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
               </button>
@@ -328,7 +330,7 @@
       <div id="shield-watermark" class="shield-watermark hidden" aria-hidden="true"></div>
       <div id="shield-privacy-curtain" class="shield-privacy-curtain hidden" aria-live="polite">
         <div class="shield-curtain-card">
-          <div style="font-size:28px;">🛡️</div>
+          <svg class="icon" viewBox="0 0 24 24" style="width:28px;height:28px;color:var(--cyan);margin:0 auto;"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           <div class="shield-curtain-title">Kalkanlı Gizli Oda Koruması</div>
           <div class="shield-curtain-sub">Pencere arka plana alındı veya ekran görüntüsü denemesi algılandı. İçerik gizlendi.</div>
           <button type="button" class="wp-pill-btn active" data-action="dismiss-shield-curtain">Devam Et</button>
@@ -617,9 +619,9 @@
     <input type="search" id="global-search-input" placeholder="Kelime, görev veya sesli mesaj içeriği ara...">
     <div class="gs-filter-row" role="tablist" aria-label="Arama türü filtresi">
       <button type="button" class="wp-pill-btn active" data-action="set-global-search-kind" data-arg="all">Tümü</button>
-      <button type="button" class="wp-pill-btn" data-action="set-global-search-kind" data-arg="text">💬 Metin</button>
-      <button type="button" class="wp-pill-btn" data-action="set-global-search-kind" data-arg="voice">🎙️ Sesli Döküm</button>
-      <button type="button" class="wp-pill-btn" data-action="set-global-search-kind" data-arg="task">📋 Görevler</button>
+      <button type="button" class="wp-pill-btn" data-action="set-global-search-kind" data-arg="text">Metin</button>
+      <button type="button" class="wp-pill-btn" data-action="set-global-search-kind" data-arg="voice">Sesli Döküm</button>
+      <button type="button" class="wp-pill-btn" data-action="set-global-search-kind" data-arg="task">Görevler</button>
     </div>
     <div id="global-search-results" class="gs-results-list"></div>
     <button type="button" class="link-btn" data-action="close-overlay" data-arg="global-search-overlay">Kapat</button>
@@ -665,7 +667,7 @@
     <div class="seg" role="tablist" aria-label="Sohbet türü">
       <button type="button" id="nc-tab-direct" class="active" role="tab" aria-selected="true" data-action="nc-mode" data-arg="direct" data-i18n="tabPerson">Kişi</button>
       <button type="button" id="nc-tab-group" role="tab" aria-selected="false" data-action="nc-mode" data-arg="group" data-i18n="tabGroup">Grup</button>
-      <button type="button" id="nc-tab-invite" role="tab" aria-selected="false" data-action="nc-mode" data-arg="invite">🔗 Davet Linki</button>
+      <button type="button" id="nc-tab-invite" role="tab" aria-selected="false" data-action="nc-mode" data-arg="invite">Davet Linki</button>
     </div>
     <div id="nc-pane-direct">
       <label class="field-label" for="nc-phone" data-i18n="fieldPhone">Telefon numarası</label>
@@ -1058,7 +1060,7 @@
       <button type="button" class="ma-action" data-action="msg-copy">Kopyala</button>
       <button type="button" class="ma-action" data-action="msg-pin">Sohbette sabitle</button>
       <button type="button" class="ma-action" data-action="msg-star">Yıldızla / Kaldır</button>
-      <button type="button" class="ma-action" data-action="msg-to-task">📋 Göreve Dönüştür</button>
+      <button type="button" class="ma-action" data-action="msg-to-task">Göreve Dönüştür</button>
       <button type="button" class="ma-action" data-action="msg-forward">İlet</button>
       <button type="button" class="ma-action" data-action="msg-info">Mesaj bilgisi</button>
       <button type="button" class="ma-action" data-action="msg-select-start">Çoklu seç</button>

@@ -106,7 +106,7 @@ export const WP_SETTINGS_CATEGORIES = [
   { id: 'storage', title: 'Depolama ve veriler', sub: 'Ağ kullanımı, otomatik indirme', keywords: 'depolama onbellek kuyruk ag kullanimi daha az veri proxy kalite hd standart otomatik indirme mobil wifi dolasim', icon: 'storage' },
   { id: 'accessibility', title: 'Erişilebilirlik', sub: 'Kontrastı artır, animasyon', keywords: 'kontrast yuksek animasyon azalt buyuk yazi ekran okuyucu aria', icon: 'accessibility' },
   { id: 'language', title: 'Uygulama dili', sub: 'Türkçe (cihaz dili)', keywords: 'dil turkce english arapca almanca fransizca cihaz dili', icon: 'language' },
-  { id: 'updates', title: 'Uygulama güncellemeleri', sub: 'Sürüm denetimi, Android APK ve sürüm notları', keywords: 'guncelleme update apk indir surum yeni surum changelog sha256 pwa', icon: 'updates', hasDot: true },
+  { id: 'updates', title: 'Uygulama güncellemeleri', sub: 'Sürüm denetimi, OTA güncelleme ve sürüm notları', keywords: 'guncelleme update apk indir surum yeni surum changelog sha256 pwa ota', icon: 'updates' },
   { id: 'help', title: 'Yardım ve geri bildirim', sub: 'Yardım Merkezi, bize ulaşın, gizlilik ilkesi', keywords: 'yardim sss destek bize ulasin geri bildirim gizlilik ilkesi kosullar denetim gunlugu audit surum bilgi', icon: 'help' },
   { id: 'invite', title: 'Kişi davet et', sub: 'Arkadaşlarını Quantro\'ya davet et', keywords: 'davet paylas link qr rehber', icon: 'invite' },
   { id: 'quantum', title: 'Kuantum RSA Güvenlik', sub: 'RSA-4096, Double Ratchet PFS, BB84 QKD', keywords: 'rsa 4096 2048 kuantum bb84 anahtar yedek pem', icon: 'quantum' },
@@ -175,6 +175,18 @@ export function createWhatsAppSettingsController(ctx) {
   let updateDownloadCtrl = null;
   let updateProgress = null;
   let swUpdateWaiting = false;
+  let hasPendingUpdate = false;
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('quantro-update-status', (ev) => {
+      const next = Boolean(ev?.detail?.hasUpdate);
+      if (ev?.detail?.manifest) cachedUpdateState = ev.detail.manifest;
+      if (next !== hasPendingUpdate) {
+        hasPendingUpdate = next;
+        if (!navStack.length) renderRootList();
+      }
+    });
+  }
 
   function getPrefs() { return ctx.getPrefs(); }
   function getUser() { return ctx.getUser(); }
@@ -282,15 +294,21 @@ export function createWhatsAppSettingsController(ctx) {
         </div>
       </div>
       <div class="wp-set-list">
-        ${WP_SETTINGS_CATEGORIES.map((c) => `
+        ${WP_SETTINGS_CATEGORIES.map((c) => {
+          const showUpdateBadge = c.id === 'updates' && hasPendingUpdate;
+          const rowSub = c.id === 'language'
+            ? langLabel()
+            : (showUpdateBadge ? 'Yeni güncelleme hazır — dokunup güncelleyin' : c.sub);
+          return `
           <div class="wp-set-row" tabindex="0" role="button" data-wp-action="nav" data-arg="${c.id}">
             <div class="wp-set-ico">${ICONS[c.icon] || ''}</div>
             <div class="wp-set-body">
               <div class="wp-set-title">${esc(c.title)}</div>
-              <div class="wp-set-sub">${esc(c.id === 'language' ? langLabel() : c.sub)}</div>
+              <div class="wp-set-sub">${esc(rowSub)}</div>
             </div>
-            ${c.hasDot ? '<span class="wp-green-dot" aria-label="Güncel"></span>' : ''}
-          </div>`).join('')}
+            ${showUpdateBadge ? '<span class="wp-update-badge-row"><span class="wp-update-pill-tag">Yeni</span><span class="wp-green-dot" aria-label="Yeni güncelleme var"></span></span>' : ''}
+          </div>`;
+        }).join('')}
       </div>
       <div class="wp-footer-brand">
         <strong>Quantro Messenger</strong>
@@ -518,10 +536,10 @@ export function createWhatsAppSettingsController(ctx) {
           </div>
         ` : `
           <div class="q-card">
-            <div class="q-card-title"><span>🏢 ${esc(org.name)}</span><span class="wp-badge ok">${esc(String(org.plan_tier || 'teams').toUpperCase())} · ${members.filter((m) => m.status === 'active').length}/${org.seat_limit} Koltuk</span></div>
+            <div class="q-card-title"><span>${esc(org.name)}</span><span class="wp-badge ok">${esc(String(org.plan_tier || 'teams').toUpperCase())} · ${members.filter((m) => m.status === 'active').length}/${org.seat_limit} Koltuk</span></div>
             <label class="wp-toggle-row" style="margin-top:8px;">
               <div class="wp-toggle-text">
-                <div class="wp-t-title">🛡️ Zorunlu Kalkanlı Oda (FLAG_SECURE)</div>
+                <div class="wp-t-title">Zorunlu Kalkanlı Oda (FLAG_SECURE)</div>
                 <div class="wp-t-sub">Tüm ekip üyelerinde ekran görüntüsü engeli ve kurumsal filigranı zorunlu kılar.</div>
               </div>
               <input type="checkbox" id="wp-org-shield-chk" class="wp-switch" ${org.enforce_shield_mode ? 'checked' : ''}>
@@ -680,7 +698,7 @@ export function createWhatsAppSettingsController(ctx) {
         ${list.length ? list.map((pk, idx) => `
           <div class="wp-device-row">
             <div>
-              <div class="wp-t-title">🔑 ${esc(pk.label)}</div>
+              <div class="wp-t-title">${esc(pk.label)}</div>
               <div class="wp-t-sub">Eklendi: ${fmtDate(pk.created_at)}</div>
             </div>
             <button type="button" class="wp-pill-btn danger" data-wp-action="remove-passkey" data-arg="${idx}">Kaldır</button>
@@ -703,7 +721,7 @@ export function createWhatsAppSettingsController(ctx) {
       const active = Boolean(prefs.two_step_enabled || u.two_step_pin_hash);
       box.innerHTML = `
         <div class="wp-info-banner">
-          <strong>Durum: ${active ? '✅ Açık (PBKDF2-SHA256 100K Korumalı)' : '⚠ Kapalı'}</strong>
+          <strong>Durum: ${active ? 'Açık (PBKDF2-SHA256 100K Korumalı)' : 'Kapalı'}</strong>
           <div class="wp-t-sub">PIN kodunuz cihazınızda 100.000 turlu PBKDF2-SHA256 ile özetlenir; sunucuya asla düz metin PIN gönderilmez.</div>
         </div>
         <label class="field-label" for="wp-2fa-pin">6 Haneli Yeni PIN</label>
@@ -772,7 +790,7 @@ export function createWhatsAppSettingsController(ctx) {
       setDetailTitle('Hesabımı sil');
       box.innerHTML = `
         <div class="wp-danger-banner">
-          <strong>⚠ Bu işlem geri alınamaz!</strong>
+          <strong>Bu işlem geri alınamaz.</strong>
           <div class="wp-t-sub">Hesabınız, gruplarınız, mesaj geçmişiniz, bağlı cihazlarınız ve tüm ayarlarınız kalıcı olarak silinir.</div>
         </div>
         <label class="field-label" for="wp-del-phone">Onaylamak için telefon numaranızı yazın (${esc(u.identifier || '')})</label>
@@ -936,7 +954,7 @@ export function createWhatsAppSettingsController(ctx) {
       setDetailTitle('Uygulama kilidi');
       box.innerHTML = `
         <div class="wp-info-banner">
-          <strong>Uygulama Kilidi: ${prefs.app_lock_enabled ? '🔒 Aktif' : '🔓 Kapalı'}</strong>
+          <strong>Uygulama Kilidi: ${prefs.app_lock_enabled ? 'Aktif' : 'Kapalı'}</strong>
           <div class="wp-t-sub">Quantro Messenger açılırken 6 haneli PIN kodu ister.</div>
         </div>
         <label class="field-label" for="wp-lock-pin">6 Haneli Kilit PIN'i</label>
@@ -949,7 +967,7 @@ export function createWhatsAppSettingsController(ctx) {
             { val: 1, label: '1 dakika sonra' },
             { val: 30, label: '30 dakika sonra' },
           ])}
-          <button type="button" class="btn btn-secondary" data-wp-action="lock-now">🔒 Şimdi Kilitle</button>
+          <button type="button" class="btn btn-secondary" data-wp-action="lock-now">Şimdi Kilitle</button>
           <button type="button" class="btn btn-danger-soft" data-wp-action="disable-app-lock">Uygulama Kilidini Kapat</button>` : ''}`;
       return;
     }
@@ -963,7 +981,7 @@ export function createWhatsAppSettingsController(ctx) {
         ${rooms.length ? rooms.map((r) => `
           <label class="wp-toggle-row">
             <div class="wp-toggle-text">
-              <div class="wp-t-title">${lockedSet.has(r.room_id) ? '🔒 ' : ''}${esc(r.other_name || r.room_name)}</div>
+              <div class="wp-t-title">${esc(r.other_name || r.room_name)}${lockedSet.has(r.room_id) ? ' (Kilitli)' : ''}</div>
               <div class="wp-t-sub">${r.is_direct ? 'Birebir sohbet' : 'Grup sohbeti'}</div>
             </div>
             <input type="checkbox" class="wp-switch" data-wp-change="toggle-room-lock" data-arg="${esc(r.room_id)}" ${lockedSet.has(r.room_id) ? 'checked' : ''}>
@@ -974,8 +992,8 @@ export function createWhatsAppSettingsController(ctx) {
     if (route === 'privacy:advanced') {
       setDetailTitle('Gelişmiş gizlilik');
       box.innerHTML = `
-        ${toggleHtml('🛡️ Tüm uygulamada ekran görüntüsü koruması', 'Android cihazlarda işletim sistemi düzeyinde (FLAG_SECURE) ekran görüntüsü ve ekran kaydını engeller; masaüstünde pencere bulanıklaştırma korumasını açar.', 'global_screen_shield', Boolean(prefs.global_screen_shield))}
-        ${toggleHtml('🧹 Kalkanlı odalarda otomatik pano temizleme (30 sn)', 'Kalkanlı gizli bir sohbetten kopyalanan metinler 30 saniye sonra panodan otomatik temizlenir.', 'clipboard_auto_wipe', prefs.clipboard_auto_wipe !== false)}
+        ${toggleHtml('Tüm uygulamada ekran görüntüsü koruması', 'Android cihazlarda işletim sistemi düzeyinde (FLAG_SECURE) ekran görüntüsü ve ekran kaydını engeller; masaüstünde pencere bulanıklaştırma korumasını açar.', 'global_screen_shield', Boolean(prefs.global_screen_shield))}
+        ${toggleHtml('Kalkanlı odalarda otomatik pano temizleme (30 sn)', 'Kalkanlı gizli bir sohbetten kopyalanan metinler 30 saniye sonra panodan otomatik temizlenir.', 'clipboard_auto_wipe', prefs.clipboard_auto_wipe !== false)}
         ${toggleHtml('Aramalarda IP adresini koru', 'WebRTC aramalarında doğrudan P2P yerine aktarım (relay) tercih ederek IP adresinizin karşı tarafa görünmesini zorlaştırır.', 'protect_ip_calls', prefs.protect_ip_calls)}
         ${toggleHtml('Bağlantı önizlemelerini devre dışı bırak', 'Sohbetlerde gönderilen linkler için harici sunuculara önizleme isteği yapılmaz (IP sızıntısı önlenir).', 'disable_link_previews', prefs.disable_link_previews)}
         ${toggleHtml('Bilinmeyen hesap mesajlarını engelle', 'Rehberinizde olmayan hesaplardan yüksek hacimli mesaj gelirse otomatik engeller.', 'block_unknown_messages', prefs.block_unknown_messages)}`;
@@ -1011,7 +1029,7 @@ export function createWhatsAppSettingsController(ctx) {
         ${lists.length ? lists.map((l) => `
           <div class="wp-plan-card" style="padding:12px 14px;">
             <div class="wp-plan-head" style="margin-bottom:6px;">
-              <div class="wp-t-title">📁 ${esc(l.name)} <span class="wp-t-sub">(${(l.room_ids || []).length} sohbet)</span></div>
+              <div class="wp-t-title">${esc(l.name)} <span class="wp-t-sub">(${(l.room_ids || []).length} sohbet)</span></div>
               <div style="display:flex; gap:6px;">
                 <button type="button" class="wp-pill-btn" data-wp-action="edit-list-members" data-arg="${esc(l.id)}">Sohbetleri Yönet</button>
                 <button type="button" class="wp-pill-btn danger" data-wp-action="delete-list-wp" data-arg="${esc(l.id)}">Sil</button>
@@ -1062,7 +1080,7 @@ export function createWhatsAppSettingsController(ctx) {
       const allTpls = mergeQuickTemplates(prefs.quick_templates);
       box.innerHTML = `
         <div class="wp-info-banner">
-          <strong>⚡ /komut Hızlı Şablonlar</strong>
+          <strong>/komut Hızlı Şablonlar</strong>
           <div class="wp-t-sub">Sohbette <code>/</code> yazdığında şablonların anında önerilir. <code>Tab</code> veya <code>Enter</code> ile saniyeler içinde tam metne dönüştür.</div>
         </div>
         <h3>Yeni Şablon Ekle</h3>
@@ -1112,7 +1130,7 @@ export function createWhatsAppSettingsController(ctx) {
       setDetailTitle('Sohbet yedeği');
       box.innerHTML = `
         <div class="wp-info-banner">
-          <strong>🔒 Uçtan Uca Şifreli Yedekleme (.qbackup)</strong>
+          <strong>Uçtan Uca Şifreli Yedekleme (.qbackup)</strong>
           <div class="wp-t-sub">Yedeğiniz PBKDF2-SHA256 (100.000 tur) + AES-256-GCM ile yalnızca sizin bildiğiniz parolayla şifrelenir.<br>Son yedek: <b>${fmtDate(prefs.last_backup_at)}</b></div>
         </div>
         <h3>Otomatik yedekleme sıklığı</h3>
@@ -1421,7 +1439,7 @@ export function createWhatsAppSettingsController(ctx) {
       const installed = getInstalledVersionInfo();
       if (!cachedUpdateState) {
         try {
-          cachedUpdateState = await checkForAppUpdates({ channel: prefs.update_channel || 'stable' });
+          cachedUpdateState = await checkForAppUpdates({ channel: prefs.update_channel || 'stable', seedBaseline: true });
         } catch (err) {
           cachedUpdateState = {
             error: err?.message || 'Sunucu erişilemedi',
@@ -1448,6 +1466,11 @@ export function createWhatsAppSettingsController(ctx) {
       const hasOta = Boolean(upd.ota_update_available || swUpdateWaiting);
       const hasApk = Boolean(upd.apk_update_available);
       const hasNew = hasOta || hasApk;
+      hasPendingUpdate = hasNew;
+      if (typeof window !== 'undefined') {
+        document.getElementById('settings-update-dot')?.classList.toggle('hidden', !hasNew);
+        document.getElementById('bn-settings-update-dot')?.classList.toggle('hidden', !hasNew);
+      }
       const isNative = isAndroidNativeBridge();
       const prog = updateProgress;
       const isDownloading = prog && (prog.status === 'downloading' || prog.status === 'verifying');
@@ -1502,7 +1525,7 @@ export function createWhatsAppSettingsController(ctx) {
         </div>
 
         <div class="wp-info-banner" style="margin-top:12px;">
-          <strong>⚡ Yeni APK İndirmeden Otomatik Güncelleme (OTA)</strong>
+          <strong>Yeni APK İndirmeden Otomatik Güncelleme (OTA)</strong>
           <div class="wp-t-sub">Quantro Messenger'daki yeni özellikler, güvenlik yamaları ve arayüz iyileştirmeleri doğrudan uygulama içinden (OTA) indirilir ve saniyeler içinde etkinleşir. Yalnızca ilk Android kurulumunda veya yerel izin değişikliklerinde yeni APK gerekir.</div>
         </div>
 
@@ -1541,7 +1564,7 @@ export function createWhatsAppSettingsController(ctx) {
         ${subRowHtml('Kötüye Kullanım / İhlal Bildir', 'Spam, taciz veya güvenlik ihlali raporla', 'help:report')}
         ${subRowHtml('Koşullar ve KVKK Gizlilik İlkesi', '6698 sayılı KVKK Aydınlatma Metni & Kullanım Koşulları', 'help:terms')}
         ${subRowHtml('Güvenlik Denetim Günlüğü', 'Hesabınızdaki giriş, cihaz ve kilit olayları (Audit Log)', 'help:audit', 'Canlı')}
-        ${subRowHtml('📊 Sistem Sağlığı, ML-KEM-768 & SLA Metrikleri', 'Canlı şifreleme gecikmesi, WebSocket/SSE hattı ve hata oranı', 'help:sla', 'SLA')}
+        ${subRowHtml('Sistem Sağlığı, ML-KEM-768 & SLA Metrikleri', 'Canlı şifreleme gecikmesi, WebSocket/SSE hattı ve hata oranı', 'help:sla', 'SLA')}
         ${subRowHtml('Uygulama güncellemeleri', 'Yeni sürüm denetle ve uygulama içi OTA güncelle', 'updates', 'v24.0')}
         ${subRowHtml('Uygulama bilgisi', 'Quantro Messenger v24.0.0 · Sovereign Post-Kuantum', 'help:info')}`;
       return;
@@ -1679,7 +1702,7 @@ export function createWhatsAppSettingsController(ctx) {
           <div class="wp-qr-name">Quantro Messenger</div>
           <div class="wp-qr-sub mono">Sürüm ${esc(health?.version || '7.0.0')} · Zero-Trust Quantum RSA</div>
           <div class="q-stat-grid" style="width:100%; margin-top:12px;">
-            <div class="q-stat"><div class="q-stat-label">Veritabanı</div><div class="q-stat-val">${health?.database_configured ? '✅ Bağlı' : 'Demo'}</div></div>
+            <div class="q-stat"><div class="q-stat-label">Veritabanı</div><div class="q-stat-val">${health?.database_configured ? 'Bağlı' : 'Demo'}</div></div>
             <div class="q-stat"><div class="q-stat-label">CSP Politikası</div><div class="q-stat-val">script-src 'self'</div></div>
             <div class="q-stat"><div class="q-stat-label">Şifreleme</div><div class="q-stat-val">RSA-4096 + PFS</div></div>
             <div class="q-stat"><div class="q-stat-label">Oturum</div><div class="q-stat-val">HttpOnly AES-GCM</div></div>
@@ -2301,7 +2324,19 @@ export function createWhatsAppSettingsController(ctx) {
             signal: updateDownloadCtrl.signal,
           });
           updateDownloadCtrl = null;
-          toast(`v${res.version} uygulama içinden güncellendi ✓`);
+          hasPendingUpdate = false;
+          if (cachedUpdateState) {
+            cachedUpdateState = {
+              ...cachedUpdateState,
+              update_available: false,
+              ota_update_available: false,
+              apk_update_available: false,
+            };
+          }
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('quantro-update-cleared'));
+          }
+          toast(`v${res.version} uygulama içinden güncellendi`);
           setTimeout(() => res.reloadNow(), 900);
         } catch (err) {
           updateDownloadCtrl = null;
@@ -2319,13 +2354,20 @@ export function createWhatsAppSettingsController(ctx) {
       case 'check-updates-now': {
         toast('Güncellemeler denetleniyor...');
         try {
-          cachedUpdateState = await checkForAppUpdates({ channel: prefs.update_channel || 'stable' });
+          cachedUpdateState = await checkForAppUpdates({ channel: prefs.update_channel || 'stable', seedBaseline: false });
           const swRes = await checkPwaServiceWorkerUpdate();
           swUpdateWaiting = Boolean(swRes.hasWaiting);
-          if (cachedUpdateState.update_available || swUpdateWaiting) {
-            toast(`Yeni sürüm hazır: v${cachedUpdateState.latest_version} ✓`);
+          const foundNew = Boolean(cachedUpdateState.update_available || swUpdateWaiting);
+          hasPendingUpdate = foundNew;
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('quantro-update-status', {
+              detail: { hasUpdate: foundNew, manifest: cachedUpdateState },
+            }));
+          }
+          if (foundNew) {
+            toast(`Yeni sürüm hazır: v${cachedUpdateState.latest_version}`);
           } else {
-            toast(`Uygulamanız güncel (v${cachedUpdateState.latest_version}) ✓`);
+            toast(`Uygulamanız güncel (v${cachedUpdateState.latest_version})`);
           }
         } catch (err) {
           toast(err?.message || 'Güncelleme kontrolü başarısız oldu.', true);

@@ -48,13 +48,18 @@ export function isAndroidNativeBridge() {
   }
 }
 
-export function getInstalledOtaBuildId() {
-  if (typeof localStorage === 'undefined') return `v${APP_VERSION}`;
+export function getStoredOtaBuildId() {
+  if (typeof localStorage === 'undefined') return null;
   try {
-    return localStorage.getItem(OTA_BUILD_STORAGE_KEY) || `v${APP_VERSION}`;
+    const val = localStorage.getItem(OTA_BUILD_STORAGE_KEY);
+    return val && val.trim() ? val.trim() : null;
   } catch {
-    return `v${APP_VERSION}`;
+    return null;
   }
+}
+
+export function getInstalledOtaBuildId() {
+  return getStoredOtaBuildId() || `v${APP_VERSION}`;
 }
 
 export function setInstalledOtaBuildId(buildId) {
@@ -112,15 +117,18 @@ export async function sha256Hex(buffer) {
     .join('');
 }
 
-export async function checkForAppUpdates({ channel = 'stable' } = {}) {
+export async function checkForAppUpdates({ channel = 'stable', seedBaseline = false } = {}) {
   const installed = getInstalledVersionInfo();
+  const storedOtaId = getStoredOtaBuildId();
   const safeChannel = channel === 'beta' ? 'beta' : 'stable';
   const qs = new URLSearchParams({
     current: installed.version,
     channel: safeChannel,
-    ota: installed.otaBuildId,
     apkCode: String(installed.versionCode),
   });
+  if (storedOtaId) {
+    qs.set('ota', storedOtaId);
+  }
   const resp = await fetch(`/api/updates?${qs.toString()}`, { cache: 'no-store', credentials: 'same-origin' });
   if (!resp.ok) {
     throw new Error(`Güncelleme sunucusu yanıt vermedi (${resp.status})`);
@@ -130,19 +138,28 @@ export async function checkForAppUpdates({ channel = 'stable' } = {}) {
     throw new Error(data?.error || 'Geçersiz güncelleme yanıtı.');
   }
   const remoteOtaId = data.ota?.build_id || `v${data.latest_version}`;
+  const semverNewer = compareSemver(data.latest_version, installed.version) > 0;
+  // On a fresh load running the current release version with no stored baseline yet,
+  // record the currently served build_id so identical deployments do not loop false positives.
+  if (seedBaseline && !storedOtaId && !semverNewer && remoteOtaId) {
+    setInstalledOtaBuildId(remoteOtaId);
+  }
+  const effectiveOtaId = getStoredOtaBuildId() || remoteOtaId;
   const otaAvailable = Boolean(
-    compareSemver(data.latest_version, installed.version) > 0
-    || (installed.otaBuildId && installed.otaBuildId !== remoteOtaId),
+    semverNewer || (effectiveOtaId && effectiveOtaId !== remoteOtaId),
   );
-  const apkAvailable = isAndroidNativeBridge()
+  const requiresApk = Boolean(data.ota?.requires_apk_update || data.mandatory);
+  const apkShellNewer = isAndroidNativeBridge()
     ? Number(data.version_code) > Number(installed.versionCode)
-    : compareSemver(data.latest_version, installed.version) > 0;
+    : semverNewer;
+  const apkAvailable = Boolean(semverNewer || (requiresApk && apkShellNewer));
 
   return {
     ...data,
-    installed,
+    installed: { ...installed, otaBuildId: effectiveOtaId },
     ota_update_available: otaAvailable,
     apk_update_available: apkAvailable,
+    apk_shell_newer: apkShellNewer,
     update_available: otaAvailable || apkAvailable,
   };
 }

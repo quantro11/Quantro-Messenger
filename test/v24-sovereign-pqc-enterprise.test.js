@@ -28,6 +28,8 @@ import {
   resetSlaMetricsForTest,
 } from '../js/observability.js';
 import { SESSION_COOKIE_NAME, signSessionToken } from '../api/_security.js';
+import updatesHandler from '../api/updates.js';
+import { WORKSPACE_PROFILES } from '../js/pro-features.js';
 import { createQuantroWsGateway } from '../server/ws-gateway.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -203,5 +205,34 @@ describe('Quantro v24.0 — Real NIST FIPS 203 ML-KEM-768, PreKeys, Push Dispatc
       assert.equal(/\b(eval|Function|alert|confirm|prompt)\s*\(/.test(src), false, `Forbidden API in ${rel}`);
       assert.equal(/supabase\.co/i.test(src), false, `Supabase leak in ${rel}`);
     }
+  });
+
+  it('5. Zero AI-slop workspace emojis & non-looping real-time OTA update badge on Settings', async () => {
+    for (const ws of WORKSPACE_PROFILES) {
+      assert.equal(ws.icon, '', `Workspace "${ws.label}" must not have decorative emoji icon`);
+    }
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    assert.ok(html.includes('id="settings-update-dot"'));
+    assert.ok(html.includes('id="bn-settings-update-dot"'));
+
+    // Older Android APK shell (apkCode=22000) already running current OTA (24.0.0) must NOT loop update_available=true
+    const mockRes = () => {
+      const r = { statusCode: 200, headers: {}, body: null };
+      r.setHeader = (k, v) => { r.headers[k.toLowerCase()] = v; };
+      r.status = (c) => { r.statusCode = c; return r; };
+      r.json = (obj) => { r.body = obj; return r; };
+      r.end = () => r;
+      return r;
+    };
+    const res = mockRes();
+    await updatesHandler({
+      method: 'GET',
+      headers: {},
+      socket: { remoteAddress: '10.24.0.99' },
+      query: { current: '24.0.0', apkCode: '22000' },
+    }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.update_available, false, 'OTA-updated older APK shell must not loop update_available=true');
+    assert.equal(res.body.apk_shell_newer, true);
   });
 });

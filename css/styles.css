@@ -1833,8 +1833,28 @@ body.theme-light .incoming-call-banner {
 .ws-pill.active {
   background: var(--accent-soft-strong); border-color: var(--accent-border); color: var(--text);
 }
-.ws-pill.muted { opacity: 0.78; }
-.ws-mute-dot { font-size: 10.5px; }
+.ws-pill.muted { opacity: 0.72; }
+.ws-mute-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--muted); display: inline-block; flex-shrink: 0;
+}
+.settings-trigger-btn { position: relative; }
+.settings-update-dot {
+  position: absolute; top: 5px; right: 5px;
+  width: 9px; height: 9px; border-radius: 50%;
+  background: var(--cyan); border: 2px solid var(--panel);
+  pointer-events: none;
+  animation: badgePop .18s cubic-bezier(.2, 0, 0, 1);
+}
+.settings-update-dot.mobile {
+  top: 4px; right: calc(50% - 14px);
+}
+.wp-update-badge-row {
+  display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+}
+.wp-update-pill-tag {
+  font-size: 11px; font-weight: 600; color: var(--cyan);
+}
 .ws-mute-toggle {
   margin-left: auto; flex-shrink: 0; border: 1px solid var(--line-strong);
   background: transparent; color: var(--muted); border-radius: 999px;

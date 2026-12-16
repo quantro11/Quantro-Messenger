@@ -1541,10 +1541,10 @@ function renderWorkspaceBar() {
     const isAct = active === ws.id;
     const isMuted = ws.id !== 'all' && Boolean(mutedMap[ws.id]);
     return `<button type="button" class="ws-pill ${isAct ? 'active' : ''}${isMuted ? ' muted' : ''}" role="tab" aria-selected="${isAct ? 'true' : 'false'}" data-action="select-workspace" data-arg="${escapeHtml(ws.id)}" title="${escapeHtml(ws.label)} çalışma alanı${isMuted ? ' (Sessiz)' : ''}">
-      <span>${ws.icon}</span><span>${escapeHtml(ws.label)}</span>${isMuted ? '<span class="ws-mute-dot" aria-label="Sessiz">🔇</span>' : ''}
+      <span>${escapeHtml(ws.label)}</span>${isMuted ? '<span class="ws-mute-dot" aria-label="Sessiz"></span>' : ''}
     </button>`;
   }).join('') + (active !== 'all'
-    ? `<button type="button" class="ws-mute-toggle" data-action="toggle-workspace-mute" data-arg="${escapeHtml(active)}" title="${mutedMap[active] ? 'Alan bildirimlerini aç' : 'Bu alanın bildirimlerini sustur'}">${mutedMap[active] ? '🔔 Aç' : '🔕 Sustur'}</button>`
+    ? `<button type="button" class="ws-mute-toggle" data-action="toggle-workspace-mute" data-arg="${escapeHtml(active)}" title="${mutedMap[active] ? 'Alan bildirimlerini aç' : 'Bu alanın bildirimlerini sustur'}">${mutedMap[active] ? 'Sesi Aç' : 'Sustur'}</button>`
     : '');
 }
 
@@ -1595,7 +1595,7 @@ function toggleRoomShield(roomId) {
   persistWpPrefsPatch({ shielded_rooms: nextMap });
   if (state.activeRoom?.room_id === roomId) syncShieldedRoomUi(state.activeRoom);
   renderRoomList();
-  showAppToast(nextVal ? '🛡️ Kalkanlı Gizli Oda açıldı (ekran görüntüsü & pano korumalı).' : 'Kalkanlı Gizli Oda kapatıldı.');
+  showAppToast(nextVal ? 'Kalkanlı Gizli Oda açıldı (ekran görüntüsü ve pano korumalı).' : 'Kalkanlı Gizli Oda kapatıldı.');
 }
 
 function scheduleClipboardAutoWipe(copiedText) {
@@ -1637,7 +1637,7 @@ function renderGlobalSearchResults() {
   if (!listEl) return;
   const query = (inp?.value || '').trim();
   const kind = state.globalSearchKind || 'all';
-  const kindLabels = { text: '💬 Metin', voice: '🎙️ Sesli Döküm', task: '📋 Görev' };
+  const kindLabels = { text: 'Metin', voice: 'Sesli Döküm', task: 'Görev' };
 
   if (!query) {
     const recent = (state.localSearchIndex || [])
@@ -1651,7 +1651,7 @@ function renderGlobalSearchResults() {
       <button type="button" class="gs-hit" data-action="jump-global-hit" data-arg="${escapeHtml(h.roomId)}|${escapeHtml(h.msgId)}">
         <div class="gs-hit-head">
           <span class="gs-hit-room">${escapeHtml(h.roomName)}</span>
-          <span class="gs-hit-kind">${kindLabels[h.kind] || '💬'}</span>
+          <span class="gs-hit-kind">${kindLabels[h.kind] || 'Metin'}</span>
         </div>
         <div class="gs-hit-text">${escapeHtml(h.text.slice(0, 140))}</div>
       </button>`).join('');
@@ -1667,7 +1667,7 @@ function renderGlobalSearchResults() {
     <button type="button" class="gs-hit" data-action="jump-global-hit" data-arg="${escapeHtml(h.roomId)}|${escapeHtml(h.msgId)}">
       <div class="gs-hit-head">
         <span class="gs-hit-room">${escapeHtml(h.roomName)}${h.senderName ? ` · ${escapeHtml(h.senderName)}` : ''}</span>
-        <span class="gs-hit-kind">${kindLabels[h.kind] || '💬'}</span>
+        <span class="gs-hit-kind">${kindLabels[h.kind] || 'Metin'}</span>
       </div>
       <div class="gs-hit-text">${escapeHtml(h.text.slice(0, 160))}</div>
     </button>`).join('');
@@ -1678,13 +1678,13 @@ function buildTaskCardHtml(task) {
   const prog = computeTaskProgress(task.items, overrides);
   return `<div class="task-card" data-task-id="${escapeHtml(task.id)}">
     <div class="task-card-head">
-      <span class="task-card-badge">📋 E2EE GÖREV</span>
+      <span class="task-card-badge">E2EE GÖREV</span>
       <span class="task-card-pct mono">${prog.doneCount}/${prog.total} · %${prog.percent}</span>
     </div>
     <div class="task-card-title">${escapeHtml(task.title)}</div>
     ${(task.assignee || task.dueDate) ? `<div class="task-card-meta">
-      ${task.assignee ? `<span>👤 ${escapeHtml(task.assignee)}</span>` : ''}
-      ${task.dueDate ? `<span>📅 ${escapeHtml(task.dueDate)}</span>` : ''}
+      ${task.assignee ? `<span>Sorumlu: ${escapeHtml(task.assignee)}</span>` : ''}
+      ${task.dueDate ? `<span>Tarih: ${escapeHtml(task.dueDate)}</span>` : ''}
     </div>` : ''}
     <div class="task-progress-track"><div class="task-progress-fill" style="width:${prog.percent}%"></div></div>
     <div class="task-items-list">
@@ -1817,7 +1817,7 @@ async function generateEphemeralInvite() {
         <div class="inv-qr-wrap">${qrSvg}</div>
         <div class="inv-meta-line"><strong>${escapeHtml(data.alias)}</strong> · ${data.one_time ? 'Tek kullanımlık' : 'Çoklu kullanım'} · Bitiş: ${escapeHtml(expStr)}</div>
         <div class="inv-url-code mono">${escapeHtml(data.invite_url)}</div>
-        <button type="button" class="wp-pill-btn active" style="width:100%; margin-top:8px;" data-action="copy-ephemeral-invite">🔗 Şifreli Davet Linkini Kopyala</button>
+        <button type="button" class="wp-pill-btn active" style="width:100%; margin-top:8px;" data-action="copy-ephemeral-invite">Şifreli Davet Linkini Kopyala</button>
       `;
       resBox.classList.remove('hidden');
     }
@@ -1875,7 +1875,7 @@ function openRoomQuickActions(roomId) {
   const shieldLbl = document.getElementById('qa-shield-label');
   if (shieldLbl) {
     const sh = isRoomShielded(roomId, state.wpPrefs);
-    shieldLbl.textContent = sh ? '🛡️ Kalkanlı odayı kapat' : '🛡️ Kalkanlı gizli oda aç';
+    shieldLbl.textContent = sh ? 'Kalkanlı odayı kapat' : 'Kalkanlı gizli oda aç';
   }
   document.getElementById('qa-delete-label').textContent = r.is_direct ? 'Sohbeti sil' : 'Gruptan ayrıl ve sil';
 
@@ -2199,13 +2199,13 @@ function openChatInfo(roomId) {
       <div class="wp-quick-chips">
         ${WORKSPACE_PROFILES.filter((w) => w.id !== 'all').map((w) => {
           const curWs = getRoomWorkspace(roomId, state.wpPrefs);
-          return `<button type="button" class="wp-pill-btn ${curWs === w.id ? 'active' : ''}" data-action="set-room-workspace" data-arg="${escapeHtml(roomId)}|${escapeHtml(w.id)}">${w.icon} ${escapeHtml(w.label)}</button>`;
+          return `<button type="button" class="wp-pill-btn ${curWs === w.id ? 'active' : ''}" data-action="set-room-workspace" data-arg="${escapeHtml(roomId)}|${escapeHtml(w.id)}">${escapeHtml(w.label)}</button>`;
         }).join('')}
       </div>
     </div>
 
     <div class="wp-sub-row" data-action="toggle-room-shield" data-arg="${escapeHtml(roomId)}">
-      <div class="wp-set-body"><div class="wp-set-title">🛡️ Kalkanlı gizli oda</div><div class="wp-set-sub">${isRoomShielded(roomId, state.wpPrefs) ? 'Android FLAG_SECURE, filigran, pano temizleme ve odak bulanıklaştırma AÇIK' : 'Ekran görüntüsü koruması, dinamik filigran ve otomatik pano temizlemeyi aç'}</div></div>
+      <div class="wp-set-body"><div class="wp-set-title">Kalkanlı gizli oda</div><div class="wp-set-sub">${isRoomShielded(roomId, state.wpPrefs) ? 'Android FLAG_SECURE, filigran, pano temizleme ve odak bulanıklaştırma AÇIK' : 'Ekran görüntüsü koruması, dinamik filigran ve otomatik pano temizlemeyi aç'}</div></div>
       <span class="wp-badge ${isRoomShielded(roomId, state.wpPrefs) ? 'ok' : ''}">${isRoomShielded(roomId, state.wpPrefs) ? 'Korumalı' : 'Kapalı'}</span>
     </div>
 
@@ -2352,7 +2352,7 @@ async function saveStickerToFavorites(stk) {
   }
   state.favoriteStickers = [{ id: stk.id || `fav-${Date.now()}`, name: stk.name || 'Favori', dataUrl: stk.dataUrl }, ...(state.favoriteStickers || [])].slice(0, 60);
   await vaultSet('quantro_fav_stickers_v1', state.favoriteStickers).catch(() => {});
-  showAppToast('Çıkartma favorilerine eklendi ⭐');
+  showAppToast('Çıkartma favorilere eklendi');
 }
 
 function openAvatarViewer({ name = 'Profil Fotoğrafı', sub = '', avatarData = null } = {}) {
@@ -4775,7 +4775,7 @@ function setupEventDelegation() {
         persistWpPrefsPatch({ muted_workspaces: nextMuted });
         renderWorkspaceBar();
         const lbl = WORKSPACE_PROFILES.find((w) => w.id === ws)?.label || ws;
-        showAppToast(nextMuted[ws] ? `🔕 "${lbl}" çalışma alanı sessize alındı.` : `🔔 "${lbl}" çalışma alanı bildirimleri açıldı.`);
+        showAppToast(nextMuted[ws] ? `"${lbl}" çalışma alanı sessize alındı.` : `"${lbl}" çalışma alanı bildirimleri açıldı.`);
         return;
       }
       case 'set-room-workspace': {
@@ -5769,7 +5769,7 @@ if (typeof window !== 'undefined') {
       if (state.activeRoom && isRoomShielded(state.activeRoom.room_id, state.wpPrefs) && isScreenshotShortcut(e)) {
         e.preventDefault();
         triggerShieldCurtain('Ekran görüntüsü kısayolu algılandı — kalkanlı gizli oda içeriği anında koruma altına alındı.');
-        showAppToast('🛡️ Kalkanlı gizli odada ekran görüntüsü koruması tetiklendi.', true);
+        showAppToast('Kalkanlı gizli odada ekran görüntüsü koruması tetiklendi.', true);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
@@ -5805,24 +5805,66 @@ if (typeof window !== 'undefined') {
       document.getElementById('guest-invite-banner')?.classList.remove('hidden');
     }
     tryAutoRestoreSession();
-    setTimeout(async () => {
+    let lastUpdatePollAt = 0;
+    const setSettingsUpdateDot = (hasUpdate, manifest = null) => {
+      const desktopDot = document.getElementById('settings-update-dot');
+      const mobileDot = document.getElementById('bn-settings-update-dot');
+      const settingsBtn = document.getElementById('btn-open-settings');
+      desktopDot?.classList.toggle('hidden', !hasUpdate);
+      mobileDot?.classList.toggle('hidden', !hasUpdate);
+      if (settingsBtn) {
+        const verLabel = manifest?.latest_version ? ` (v${manifest.latest_version} güncellemesi hazır)` : ' (Yeni güncelleme hazır)';
+        settingsBtn.title = hasUpdate ? `Ayarlar${verLabel}` : 'Ayarlar';
+      }
+      // Keep top intrusive banner hidden; notify cleanly via blue dot on Settings.
+      document.getElementById('update-available-banner')?.classList.add('hidden');
+      window.dispatchEvent(new CustomEvent('quantro-update-status', {
+        detail: { hasUpdate: Boolean(hasUpdate), manifest },
+      }));
+    };
+
+    const runRealtimeUpdateCheck = async ({ seedBaseline = false } = {}) => {
       try {
         if (state.wpPrefs?.auto_check_updates === false) return;
+        lastUpdatePollAt = Date.now();
         const [res, sw] = await Promise.all([
-          checkForAppUpdates({ channel: state.wpPrefs?.update_channel || 'stable' }).catch(() => null),
+          checkForAppUpdates({ channel: state.wpPrefs?.update_channel || 'stable', seedBaseline }).catch(() => null),
           checkPwaServiceWorkerUpdate().catch(() => ({ hasWaiting: false })),
         ]);
         const hasNew = Boolean(res?.ota_update_available || res?.update_available || sw?.hasWaiting);
-        if (hasNew) {
-          const banner = document.getElementById('update-available-banner');
-          const txt = document.getElementById('update-banner-text');
-          if (txt && res?.latest_version) {
-            txt.textContent = `Quantro Messenger v${res.latest_version} güncellemesi hazır — yeni APK indirmeden uygulama içinden güncelleyebilirsiniz.`;
-          }
-          banner?.classList.remove('hidden');
-        }
+        setSettingsUpdateDot(hasNew, res);
       } catch { /* silent background check */ }
-    }, 3200);
+    };
+
+    window.addEventListener('quantro-update-cleared', () => {
+      setSettingsUpdateDot(false, null);
+    });
+
+    setTimeout(() => runRealtimeUpdateCheck({ seedBaseline: true }), 2500);
+    setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        runRealtimeUpdateCheck({ seedBaseline: false });
+      }
+    }, 180_000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastUpdatePollAt > 30_000) {
+        runRealtimeUpdateCheck({ seedBaseline: false });
+      }
+    });
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistration().then((reg) => {
+        if (!reg) return;
+        reg.addEventListener('updatefound', () => {
+          const sw = reg.installing;
+          if (!sw) return;
+          sw.addEventListener('statechange', () => {
+            if (sw.state === 'installed' && navigator.serviceWorker.controller) {
+              setSettingsUpdateDot(true, null);
+            }
+          });
+        });
+      }).catch(() => {});
+    }
   };
   if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', boot);
   else boot();

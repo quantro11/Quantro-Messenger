@@ -111,10 +111,10 @@ export function getDueScheduledMessages(list = [], nowMs = Date.now()) {
 
 // ---- 4. Multi-Workspace Profiles (Tümü / İş / Aile / Kişisel) ----
 export const WORKSPACE_PROFILES = Object.freeze([
-  { id: 'all', label: 'Tümü', icon: '🌐', accent: '#5b8cff' },
-  { id: 'work', label: 'İş', icon: '💼', accent: '#38bdf8' },
-  { id: 'family', label: 'Aile', icon: '🏡', accent: '#34d399' },
-  { id: 'personal', label: 'Kişisel', icon: '✨', accent: '#a78bfa' },
+  { id: 'all', label: 'Tümü', icon: '', accent: '#5b8cff' },
+  { id: 'work', label: 'İş', icon: '', accent: '#38bdf8' },
+  { id: 'family', label: 'Aile', icon: '', accent: '#34d399' },
+  { id: 'personal', label: 'Kişisel', icon: '', accent: '#a78bfa' },
 ]);
 
 const VALID_WORKSPACE_IDS = new Set(['work', 'family', 'personal']);
@@ -331,5 +331,5 @@ export function formatShieldWatermark(user = {}, nowDate = new Date()) {
   const handle = user?.username ? `@${user.username}` : (user?.display_name || 'Quantro');
   const pad = (n) => String(n).padStart(2, '0');
   const stamp = `${nowDate.getFullYear()}-${pad(nowDate.getMonth() + 1)}-${pad(nowDate.getDate())} ${pad(nowDate.getHours())}:${pad(nowDate.getMinutes())}`;
-  return `🛡️ ${handle} · ${stamp} · GİZLİ ODA`;
+  return `${handle} · ${stamp} · GİZLİ ODA`;
 }

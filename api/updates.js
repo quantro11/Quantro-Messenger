@@ -206,12 +206,14 @@ export default async function handler(req, res) {
   const versionNewer = currentVersion
     ? compareSemver(manifest.latest_version, currentVersion) > 0
     : false;
+  const requiresApkUpdate = Boolean(manifest.ota?.requires_apk_update);
   const otaUpdateAvailable = Boolean(
     versionNewer || (currentOtaBuild && currentOtaBuild !== liveBuildId),
   );
-  const apkUpdateAvailable = Number.isFinite(installedApkCode) && installedApkCode > 0
+  const apkShellNewer = Number.isFinite(installedApkCode) && installedApkCode > 0
     ? Number(manifest.version_code) > installedApkCode
     : versionNewer;
+  const apkUpdateAvailable = Boolean(versionNewer || (requiresApkUpdate && apkShellNewer));
   const mandatoryUpgrade = currentVersion && manifest.min_supported_version
     ? compareSemver(manifest.min_supported_version, currentVersion) > 0
     : Boolean(manifest.mandatory);
@@ -237,6 +239,7 @@ export default async function handler(req, res) {
     update_available: otaUpdateAvailable || apkUpdateAvailable,
     ota_update_available: otaUpdateAvailable,
     apk_update_available: apkUpdateAvailable,
+    apk_shell_newer: apkShellNewer,
     mandatory: mandatoryUpgrade,
     origin_base: originBase,
     landing_url: manifest.landing_url || '/tanitim/',
