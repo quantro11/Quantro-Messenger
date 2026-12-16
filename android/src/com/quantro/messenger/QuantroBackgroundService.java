@@ -159,6 +159,12 @@ public final class QuantroBackgroundService extends Service {
                         : r.optString("room_name", "Quantro Grup");
                 String attType = r.optString("last_attachment_type", "");
                 String lastMsg = r.optString("last_message", "");
+                String lastSenderId = r.optString("last_sender_id", r.optString("other_id", ""));
+
+                // Priority 1: Ask live WebView to decrypt QRSA1 locally on-device so outside-app notification shows the EXACT readable text!
+                if (lastMsg.startsWith("QRSA1:") && MainActivity.decryptAndNotifyViaWebView(roomId, title, lastMsg, lastSenderId, attType)) {
+                    continue;
+                }
 
                 String preview;
                 if ("image".equals(attType)) preview = "Fotoğraf";

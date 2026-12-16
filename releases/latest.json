@@ -1,6 +1,6 @@
 {
-  "latest_version": "25.0.0",
-  "version_code": 25000,
+  "latest_version": "25.1.0",
+  "version_code": 25100,
   "release_date": "2026-12-16",
   "channel": "stable",
   "min_supported_version": "10.0.0",
@@ -8,13 +8,13 @@
   "landing_url": "/tanitim/",
   "github_release_url": "https://github.com/quantro11/Quantro-Messenger/releases",
   "apk": {
-    "filename": "quantro-messenger-v25.0.0.apk",
-    "url": "/downloads/quantro-messenger-v25.0.0.apk",
+    "filename": "quantro-messenger-v25.1.0.apk",
+    "url": "/downloads/quantro-messenger-v25.1.0.apk",
     "latest_url": "/downloads/quantro-messenger-latest.apk",
     "package_id": "com.quantro.messenger",
     "size_bytes": 66369,
     "size_label": "64.8 KB",
-    "sha256": "4dcbdc88e98e6727aad0d2efa81613ec789de30acb045f95db7004b9a054d4d9",
+    "sha256": "5cf777fcd18221d3d02e942563bfbf96326c95e1f50ad779393079161f6f46f3",
     "min_android": "Android 8.0+ (API 26)",
     "target_android": "Android 14 (API 34)",
     "signed_schemes": [
@@ -23,10 +23,22 @@
     ]
   },
   "web": {
-    "version": "25.0.0",
-    "sw_cache": "quantro-messenger-v25.0.0"
+    "version": "25.1.0",
+    "sw_cache": "quantro-messenger-v25.1.0"
   },
   "releases": [
+    {
+      "version": "25.1.0",
+      "version_code": 25100,
+      "date": "2026-12-16",
+      "title": "Donanım H.264 30fps HD Akıcı Görüntülü Arama & Okunabilir Üst/Uygulama Dışı Bildirim Motoru",
+      "highlights": [
+        "Görüntülü aramalarda yazılımsal CPU darboğazı kaldırıldı: donanım hızlandırmalı H.264 önceliği, SDP bant genişliği (3.5 Mbps kamera / 5.5 Mbps ekran, 2.4 Mbps anında HD başlangıç), 50ms düşük gecikme tamponu ve canlı çözünürlük/FPS göstergesi",
+        "16 kat daha hızlı GPU-dostu arka plan bulanıklaştırma ve önbellekli portre maskesi ile mobilde takılmadan 30fps stüdyo efektleri",
+        "Uygulama içi ve uygulama dışı bildirimlerde tam eşitlik: Android arka plan servisi artık gelen şifreli mesajı canlı WebView üzerinde yerel olarak çözüp gerçek gönderici + okunabilir mesaj metnini Android IMPORTANCE_HIGH üst açılır pencere (heads-up) olarak gösterir",
+        "Eski kurulumlardaki eksik ML-KEM-768 gizli anahtarları otomatik onarılır; üst bildirim kartı çentik uyumlu ve 2 satır net okunabilir hale getirildi"
+      ]
+    },
     {
       "version": "25.0.0",
       "version_code": 25000,
@@ -129,8 +141,8 @@
     }
   ],
   "ota": {
-    "version": "25.0.0",
-    "build_id": "v25.0.0-df4615a7",
+    "version": "25.1.0",
+    "build_id": "v25.1.0-ad9a6d40",
     "requires_apk_update": false
   }
 }

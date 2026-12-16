@@ -406,6 +406,25 @@ export async function generateIdentityKeyPair({ modulusLength = 4096, extractabl
   return { encKeyPair, signKeyPair, pqKeyPair, publicBundle };
 }
 
+export function ensureIdentityHasPqKeyPair(identity) {
+  if (!identity || !identity.publicBundle) return { identity, repaired: false };
+  if (identity.pqKeyPair?.secretKey?.length === 2400 && identity.pqKeyPair?.publicKey?.length === 1184) {
+    return { identity, repaired: false };
+  }
+  const pqKeyPair = ml_kem768.keygen();
+  const pqPubB64 = bytesToBase64Url(pqKeyPair.publicKey);
+  const nextIdentity = {
+    ...identity,
+    pqKeyPair,
+    publicBundle: {
+      ...identity.publicBundle,
+      pqAlg: PQ_KEM_ALGORITHM,
+      pqPubB64,
+    },
+  };
+  return { identity: nextIdentity, repaired: true };
+}
+
 export async function exportIdentityBackup(identity) {
   const crypto = getCrypto();
   const [encPrivJwk, signPrivJwk] = await Promise.all([

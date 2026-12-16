@@ -1,2 +1,2 @@
-4dcbdc88e98e6727aad0d2efa81613ec789de30acb045f95db7004b9a054d4d9  quantro-messenger-v25.0.0.apk
-4dcbdc88e98e6727aad0d2efa81613ec789de30acb045f95db7004b9a054d4d9  quantro-messenger-latest.apk
+5cf777fcd18221d3d02e942563bfbf96326c95e1f50ad779393079161f6f46f3  quantro-messenger-v25.1.0.apk
+5cf777fcd18221d3d02e942563bfbf96326c95e1f50ad779393079161f6f46f3  quantro-messenger-latest.apk

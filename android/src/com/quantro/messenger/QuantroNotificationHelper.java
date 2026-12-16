@@ -21,8 +21,8 @@ import android.os.Build;
  * - Sync channel (IMPORTANCE_MIN): silent background connection channel for reliable offline delivery
  */
 public final class QuantroNotificationHelper {
-    public static final String CHANNEL_MESSAGES = "quantro_messages_v2";
-    public static final String CHANNEL_CALLS = "quantro_calls_v2";
+    public static final String CHANNEL_MESSAGES = "quantro_messages_v3";
+    public static final String CHANNEL_CALLS = "quantro_calls_v3";
     public static final String CHANNEL_SYNC = "quantro_sync_v2";
 
     public static final String KEY_TEXT_REPLY = "quantro_key_text_reply";
@@ -172,6 +172,8 @@ public final class QuantroNotificationHelper {
                 .setWhen(System.currentTimeMillis())
                 .setShowWhen(true)
                 .setAutoCancel(true)
+                .setPriority(Notification.PRIORITY_HIGH)
+                .setDefaults(Notification.DEFAULT_ALL)
                 .setCategory(Notification.CATEGORY_MESSAGE)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(contentPi)
@@ -247,6 +249,7 @@ public final class QuantroNotificationHelper {
                 .setShowWhen(true)
                 .setOngoing(true)
                 .setAutoCancel(false)
+                .setPriority(Notification.PRIORITY_MAX)
                 .setCategory(Notification.CATEGORY_CALL)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(fullScreenPi)

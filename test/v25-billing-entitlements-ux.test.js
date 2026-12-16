@@ -13,7 +13,8 @@ import webhookHandler, {
 } from '../api/billing-webhook.js';
 import { createSigV4PresignedPutUrl, getUploadLimitsForPlan } from '../api/attachments.js';
 import { SESSION_COOKIE_NAME, signSessionToken } from '../api/_security.js';
-import { CALL_QUALITY_PROFILES, WebRtcCallManager } from '../js/webrtc-call.js';
+import { CALL_QUALITY_PROFILES, WebRtcCallManager, boostVideoSdpQuality } from '../js/webrtc-call.js';
+import { ensureIdentityHasPqKeyPair } from '../js/quantum-rsa.js';
 import { VIDEO_EFFECTS, VideoEffectsPipeline, normalizeVideoEffectId } from '../js/video-effects.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -200,11 +201,28 @@ describe('Quantro v25.0 — Billing Anti-Fraud Webhook, Server Entitlements & An
     assert.ok(appJs.includes('pro_workspace_mode'));
   });
 
-  it('4. HD 1080p Video Call, 4.5 Mbps Screen Share, Background Effects, Unmirrored Self-View Swap, Voice Fix & Viewport Lock', async () => {
-    assert.equal(CALL_QUALITY_PROFILES.camera_hd.maxBitrate, 2_500_000);
-    assert.equal(CALL_QUALITY_PROFILES.screen_hd.maxBitrate, 4_500_000);
+  it('4. HD 1080p Video Call, 5.5 Mbps Screen Share, Hardware H.264 SDP Boost, Background Effects, Unmirrored Self-View Swap, Voice Fix & Viewport Lock', async () => {
+    assert.ok(CALL_QUALITY_PROFILES.camera_hd.maxBitrate >= 3_500_000);
+    assert.ok(CALL_QUALITY_PROFILES.screen_hd.maxBitrate >= 5_500_000);
     assert.equal(CALL_QUALITY_PROFILES.screen_hd.contentHint, 'detail');
     assert.equal(CALL_QUALITY_PROFILES.screen_hd.degradationPreference, 'maintain-resolution');
+
+    const sampleSdp = [
+      'v=0',
+      'm=video 9 UDP/TLS/RTP/SAVPF 96',
+      'c=IN IP4 0.0.0.0',
+      'a=rtpmap:96 H264/90000',
+      'a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f',
+    ].join('\r\n');
+    const boosted = boostVideoSdpQuality(sampleSdp, 'camera_hd');
+    assert.ok(boosted.includes('b=AS:4500'));
+    assert.ok(boosted.includes('x-google-start-bitrate=2400'));
+    assert.ok(boosted.includes('x-google-min-bitrate=1200'));
+
+    const repaired = ensureIdentityHasPqKeyPair({ publicBundle: { alg: 'RSA-OAEP-4096' }, pqKeyPair: null });
+    assert.equal(repaired.repaired, true);
+    assert.equal(repaired.identity.pqKeyPair.secretKey.length, 2400);
+    assert.ok(repaired.identity.publicBundle.pqPubB64.length > 100);
 
     assert.equal(VIDEO_EFFECTS.length, 6);
     assert.equal(normalizeVideoEffectId('blur_strong'), 'blur_strong');
@@ -309,7 +327,10 @@ describe('Quantro v25.0 — Billing Anti-Fraud Webhook, Server Entitlements & An
     assert.ok(notifHelper.includes('MessagingStyle'));
     assert.ok(notifHelper.includes('RemoteInput'));
     assert.ok(notifHelper.includes('setFullScreenIntent'));
+    assert.ok(notifHelper.includes('PRIORITY_HIGH'));
     assert.ok(bgSvc.includes('FOREGROUND_SERVICE_TYPE_DATA_SYNC'));
+    assert.ok(bgSvc.includes('decryptAndNotifyViaWebView'));
+    assert.ok(appSrc.includes('__quantroDecryptForNativePush'));
     assert.ok(manifest.includes('FOREGROUND_SERVICE_DATA_SYNC'));
     assert.ok(manifest.includes('USE_FULL_SCREEN_INTENT'));
   });

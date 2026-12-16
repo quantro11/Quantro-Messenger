@@ -13,6 +13,7 @@ import {
   encryptAttachment,
   encryptChunkedAttachment,
   encryptMessage,
+  ensureIdentityHasPqKeyPair,
   exportIdentityBackup,
   generateIdentityKeyPair,
   hexToBytes,
@@ -27,6 +28,7 @@ import {
   enqueueOfflineMessage,
   flushOfflineOutbox,
   listOfflineMessages,
+  vaultDelete,
   vaultGet,
   vaultLoadCryptoIdentity,
   vaultSet,
@@ -299,12 +301,16 @@ async function initQuantumIdentity(modulusLength = state.qrsa.modulusLength, for
     try {
       const nativeSaved = await vaultLoadCryptoIdentity();
       if (nativeSaved?.encKeyPair?.privateKey && nativeSaved?.publicBundle?.modulusLength === modulusLength) {
-        state.qrsa.identity = {
+        const { identity: healed, repaired } = ensureIdentityHasPqKeyPair({
           encKeyPair: nativeSaved.encKeyPair,
           signKeyPair: nativeSaved.signKeyPair,
           pqKeyPair: nativeSaved.pqKeyPair || null,
           publicBundle: nativeSaved.publicBundle,
-        };
+        });
+        state.qrsa.identity = healed;
+        if (repaired) {
+          vaultStoreCryptoIdentity(healed).catch(() => {});
+        }
       }
     } catch { /* fall back to legacy backup */ }
 
@@ -908,15 +914,25 @@ function initCallManager() {
       const hasLocalVideo = Boolean(localStream && localStream.getVideoTracks().length);
       const hasRemoteVideo = Boolean(remoteStream && remoteStream.getVideoTracks().length);
       lv.srcObject = hasLocalVideo ? localStream : null;
+      if (hasLocalVideo) lv.play?.().catch?.(() => {});
       lv.classList.toggle('hidden', !hasLocalVideo);
       pip?.classList.toggle('hidden', !hasLocalVideo);
       rv.srcObject = hasRemoteVideo ? remoteStream : null;
+      if (hasRemoteVideo) rv.play?.().catch?.(() => {});
       rv.classList.toggle('hidden', !hasRemoteVideo);
       overlay?.classList.toggle('screen-share-active', Boolean(screenSharing));
       // When local camera is active without remote video yet, enlarge self-view to full screen cleanly
       const showLocalPrimary = Boolean(state.callLocalPrimary || (hasLocalVideo && !hasRemoteVideo));
       overlay?.classList.toggle('local-primary', showLocalPrimary);
       av.classList.toggle('hidden', hasRemoteVideo || (hasLocalVideo && showLocalPrimary));
+    },
+    onStatsUpdate: ({ height, fps, codec, screenSharing }) => {
+      const qualityBadge = document.getElementById('call-quality-badge');
+      if (!qualityBadge || !height) return;
+      const tier = height >= 1000 ? 'FHD 1080p' : (height >= 680 ? 'HD 720p' : `${height}p`);
+      const fpsStr = fps ? ` · ${fps}fps` : '';
+      const codecStr = codec ? ` · ${codec}` : '';
+      qualityBadge.textContent = screenSharing ? `Ekran ${tier}${fpsStr}` : `${tier}${fpsStr}${codecStr}`;
     },
   });
 
@@ -1362,31 +1378,56 @@ async function ensureWebPushSubscription({ promptIfDefault = false, sendTest = f
 
 async function resolveReadableRoomPreview(r) {
   const fallback = getRoomPreviewText(r);
-  if (!r?.last_message || !isEncryptedWire(r.last_message)) return fallback;
-  const cacheKey = `${r.last_at || ''}|${String(r.last_message).slice(0, 48)}`;
+  if (!r?.room_id) return fallback;
+  const cacheKey = `${r.last_at || ''}|${String(r.last_message || '').slice(0, 48)}`;
   const cached = state.decryptedRoomPreviews?.[r.room_id];
   if (cached && cached.key === cacheKey && cached.text) return cached.text;
-  try {
+
+  const tryDecryptCandidate = async (content, senderId, attType, attName) => {
+    if (!content) return '';
+    if (!isEncryptedWire(content)) {
+      return summarizeDecryptedPlaintext(content);
+    }
     if (!state.qrsa.identity && identityReadyPromise) await identityReadyPromise;
-    const dec = await decryptIncomingMessage({
-      id: `preview-${r.room_id}`,
-      room_id: r.room_id,
-      sender_id: r.last_sender_id || r.other_id || '',
-      content: r.last_message,
-    });
-    if (dec?.plaintext && dec.mode !== 'locked') {
-      let readable = summarizeDecryptedPlaintext(dec.plaintext);
-      // Refine attachment preview with caption or exact kind if decrypted metadata was present
-      if (readable === 'Şifreli medya' && r.last_attachment_type) {
-        const ATT_LABEL = { image: 'Fotoğraf', video: 'Video', audio: 'Sesli mesaj', file: 'Belge' };
-        readable = ATT_LABEL[r.last_attachment_type] || 'Belge';
-      }
-      if (readable) {
-        state.decryptedRoomPreviews[r.room_id] = { key: cacheKey, text: readable };
+    try {
+      const dec = await decryptIncomingMessage({
+        id: `preview-${r.room_id}`,
+        room_id: r.room_id,
+        sender_id: senderId || r.last_sender_id || r.other_id || '',
+        content,
+      });
+      if (dec?.plaintext && dec.mode !== 'locked') {
+        let readable = summarizeDecryptedPlaintext(dec.plaintext);
+        if (readable === 'Şifreli medya' && attType) {
+          const ATT_LABEL = { image: 'Fotoğraf', video: 'Video', audio: 'Sesli mesaj', file: 'Belge' };
+          readable = attType === 'file' && attName ? `Belge · ${attName}` : (ATT_LABEL[attType] || 'Belge');
+        }
         return readable;
       }
-    }
-  } catch { /* keep fallback */ }
+    } catch { /* retry with peek below */ }
+    return '';
+  };
+
+  let readable = await tryDecryptCandidate(r.last_message, r.last_sender_id || r.other_id, r.last_attachment_type, null);
+
+  // If room snapshot lacked complete ciphertext or peer bundle wasn't cached yet, fetch latest via peek=1 (no mark_read!)
+  if (!readable && !state.demoMode && state.user) {
+    try {
+      const [peekRes] = await Promise.all([
+        apiFetch(`/api/messages?room_id=${encodeURIComponent(r.room_id)}&limit=1&peek=1`),
+        fetchRoomPrekeyBundles(r.room_id).catch(() => {}),
+      ]);
+      const latest = Array.isArray(peekRes?.messages) ? peekRes.messages[peekRes.messages.length - 1] : null;
+      if (latest) {
+        readable = await tryDecryptCandidate(latest.content, latest.sender_id, latest.attachment_type || r.last_attachment_type, latest.attachment_name);
+      }
+    } catch { /* keep fallback */ }
+  }
+
+  if (readable) {
+    state.decryptedRoomPreviews[r.room_id] = { key: cacheKey, text: readable };
+    return readable;
+  }
   return fallback;
 }
 
@@ -1515,8 +1556,15 @@ async function triggerIncomingRoomEffect(room) {
     }
   }
 
+  const settingsOpen = !document.getElementById('settings-overlay')?.classList.contains('hidden');
+  const mobileChatHidden = Boolean(document.getElementById('chat-pane')?.classList.contains('mobile-hidden'));
+  const isActivelyLookingAtRoom = document.visibilityState === 'visible'
+    && state.activeRoom?.room_id === room.room_id
+    && !settingsOpen
+    && !mobileChatHidden;
+
   if (document.visibilityState === 'visible') {
-    if (state.activeRoom?.room_id !== room.room_id && !room.muted && !quiet && state.wpPrefs?.msg_high_priority !== false) {
+    if (!isActivelyLookingAtRoom && !room.muted && !quiet && state.wpPrefs?.msg_high_priority !== false) {
       showIncomingBanner(room, readable);
     }
   } else if (!room.muted && !quiet) {
@@ -1534,6 +1582,8 @@ async function triggerIncomingRoomEffect(room) {
 
 function processRoomsSnapshot(incomingRooms) {
   const freshlyArrived = [];
+  const settingsOpen = !document.getElementById('settings-overlay')?.classList.contains('hidden');
+  const mobileChatHidden = Boolean(document.getElementById('chat-pane')?.classList.contains('mobile-hidden'));
   if (state.roomsLoadedOnce) {
     for (const r of incomingRooms) {
       const prev = state.prevRoomSnap[r.room_id];
@@ -1541,7 +1591,7 @@ function processRoomsSnapshot(incomingRooms) {
       const prevUnread = prev ? prev.unread_count : 0;
       const isFromOther = !r.last_sender_id || r.last_sender_id !== state.user?.id;
       const hasNewerTs = prev && r.last_at && prev.last_at && new Date(r.last_at).getTime() > new Date(prev.last_at).getTime();
-      const isNotViewing = state.activeRoom?.room_id !== r.room_id || document.visibilityState !== 'visible';
+      const isNotViewing = state.activeRoom?.room_id !== r.room_id || document.visibilityState !== 'visible' || settingsOpen || mobileChatHidden;
       if (isFromOther && isNotViewing && (newUnread > prevUnread || (hasNewerTs && newUnread > 0))) {
         freshlyArrived.push(r);
       }
@@ -6218,6 +6268,33 @@ if (typeof window !== 'undefined') {
     const d = ev?.detail;
     if (d) handleExternalNotificationAction({ action: d.action, data: d }).catch(() => {});
   });
+
+  // Android BackgroundService on-device E2EE decryption bridge: makes outside-app notifications show the EXACT readable message!
+  window.__quantroDecryptForNativePush = async (reqId, roomId, title, rawContent, senderId, attType) => {
+    try {
+      const hidePreview = state.wpPrefs?.notification_show_preview === false;
+      let body = 'Yeni mesaj';
+      if (hidePreview) {
+        body = 'Yeni şifreli mesaj';
+      } else {
+        const fakeRoom = {
+          room_id: roomId,
+          last_message: rawContent || '',
+          last_sender_id: senderId || '',
+          last_attachment_type: attType || null,
+          last_at: String(Date.now()),
+        };
+        body = await resolveReadableRoomPreview(fakeRoom);
+      }
+      if (window.QuantroAndroid && typeof window.QuantroAndroid.onDecryptedNotification === 'function') {
+        window.QuantroAndroid.onDecryptedNotification(String(reqId || ''), String(title || 'Quantro'), String(body || 'Yeni mesaj'), String(roomId || ''));
+      }
+    } catch {
+      if (window.QuantroAndroid && typeof window.QuantroAndroid.onDecryptedNotification === 'function') {
+        window.QuantroAndroid.onDecryptedNotification(String(reqId || ''), String(title || 'Quantro'), '', String(roomId || ''));
+      }
+    }
+  };
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {

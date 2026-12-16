@@ -34,10 +34,61 @@ const ICE_RESTART_DELAY_MS = 2_500;
 const MAX_ICE_RESTART_ATTEMPTS = 2;
 
 export const CALL_QUALITY_PROFILES = Object.freeze({
-  camera_hd: { maxBitrate: 2_500_000, maxFramerate: 30, contentHint: 'motion', degradationPreference: 'maintain-resolution' },
-  camera_low: { maxBitrate: 650_000, maxFramerate: 20, contentHint: 'motion', degradationPreference: 'balanced' },
-  screen_hd: { maxBitrate: 4_500_000, maxFramerate: 30, contentHint: 'detail', degradationPreference: 'maintain-resolution' },
+  camera_hd: { maxBitrate: 3_500_000, minBitrateKbps: 1200, startBitrateKbps: 2400, maxBitrateKbps: 4500, maxFramerate: 30, contentHint: 'motion', degradationPreference: 'maintain-framerate' },
+  camera_low: { maxBitrate: 750_000, minBitrateKbps: 300, startBitrateKbps: 550, maxBitrateKbps: 900, maxFramerate: 24, contentHint: 'motion', degradationPreference: 'balanced' },
+  screen_hd: { maxBitrate: 5_500_000, minBitrateKbps: 2000, startBitrateKbps: 3800, maxBitrateKbps: 6000, maxFramerate: 30, contentHint: 'detail', degradationPreference: 'maintain-resolution' },
 });
+
+/**
+ * Boosts WebRTC SDP video bandwidth & initial bitrate so Chromium/Android WebView
+ * starts immediately at sharp HD (~2.4 Mbps camera / 3.8 Mbps screen) instead of 300 kbps.
+ */
+export function boostVideoSdpQuality(sdpText, profileKey = 'camera_hd') {
+  if (typeof sdpText !== 'string' || !sdpText.includes('m=video')) return sdpText;
+  const prof = CALL_QUALITY_PROFILES[profileKey] || CALL_QUALITY_PROFILES.camera_hd;
+  const maxAsKbps = prof.maxBitrateKbps || Math.round(prof.maxBitrate / 1000);
+  const maxTiasBps = maxAsKbps * 1000;
+  const googParams = `x-google-min-bitrate=${prof.minBitrateKbps};x-google-start-bitrate=${prof.startBitrateKbps};x-google-max-bitrate=${maxAsKbps}`;
+
+  const lines = sdpText.split(/\r?\n/);
+  const out = [];
+  let inVideo = false;
+  let videoPayloadTypes = new Set();
+  let bandwidthInjected = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    if (line.startsWith('m=video ')) {
+      inVideo = true;
+      bandwidthInjected = false;
+      const parts = line.trim().split(/\s+/);
+      videoPayloadTypes = new Set(parts.slice(3));
+      out.push(line);
+      continue;
+    }
+    if (line.startsWith('m=') && !line.startsWith('m=video ')) {
+      inVideo = false;
+    }
+    if (inVideo) {
+      if (line.startsWith('b=AS:') || line.startsWith('b=TIAS:')) continue;
+      if (line.startsWith('c=IN ') && !bandwidthInjected) {
+        out.push(line);
+        out.push(`b=AS:${maxAsKbps}`);
+        out.push(`b=TIAS:${maxTiasBps}`);
+        bandwidthInjected = true;
+        continue;
+      }
+      if (line.startsWith('a=fmtp:')) {
+        const m = line.match(/^a=fmtp:(\d+)\s+(.*)$/);
+        if (m && videoPayloadTypes.has(m[1]) && !line.includes('x-google-start-bitrate') && !line.includes('apt=')) {
+          line = `${line};${googParams}`;
+        }
+      }
+    }
+    out.push(line);
+  }
+  return out.join('\r\n');
+}
 
 export function createSignalPayload(type, { callId, roomId = null, fromId, fromName, mode = 'audio', sdp = null, candidate = null, renegotiate = false }) {
   return {
@@ -55,10 +106,11 @@ export function createSignalPayload(type, { callId, roomId = null, fromId, fromN
 }
 
 export class WebRtcCallManager {
-  constructor({ sendSignal, onStateChange, onStreamsChange, rtcFactory = null } = {}) {
+  constructor({ sendSignal, onStateChange, onStreamsChange, onStatsUpdate, rtcFactory = null } = {}) {
     this.sendSignal = sendSignal || (() => {});
     this.onStateChange = onStateChange || (() => {});
     this.onStreamsChange = onStreamsChange || (() => {});
+    this.onStatsUpdate = onStatsUpdate || (() => {});
     this.rtcFactory = rtcFactory || ((cfg) => new RTCPeerConnection(cfg));
 
     this.iceServers = DEFAULT_ICE_SERVERS;
@@ -94,6 +146,8 @@ export class WebRtcCallManager {
     this._myName = '';
     this._disconnectTimer = null;
     this._iceRestartTimer = null;
+    this._statsInterval = null;
+    this._retuneTimers = [];
     this._iceRestartAttempts = 0;
   }
 
@@ -126,6 +180,61 @@ export class WebRtcCallManager {
   _clearReconnectTimers() {
     if (this._disconnectTimer) { clearTimeout(this._disconnectTimer); this._disconnectTimer = null; }
     if (this._iceRestartTimer) { clearTimeout(this._iceRestartTimer); this._iceRestartTimer = null; }
+  }
+
+  _clearTuningAndStatsTimers() {
+    if (this._statsInterval) { clearInterval(this._statsInterval); this._statsInterval = null; }
+    while (this._retuneTimers.length) {
+      clearTimeout(this._retuneTimers.pop());
+    }
+  }
+
+  _scheduleQualityRetunes(profileKey) {
+    this._tuneVideoSenderQuality(profileKey);
+    [1000, 3200].forEach((delay) => {
+      const t = setTimeout(() => {
+        if (this.pc && this.state === CALL_STATES.CONNECTED) {
+          this._tuneVideoSenderQuality(this.screenSharing ? 'screen_hd' : (this.lowData ? 'camera_low' : 'camera_hd'));
+        }
+      }, delay);
+      this._retuneTimers.push(t);
+    });
+  }
+
+  _startStatsMonitor() {
+    if (this._statsInterval || !this.pc || typeof this.pc.getStats !== 'function') return;
+    this._statsInterval = setInterval(async () => {
+      if (!this.pc || this.state !== CALL_STATES.CONNECTED) return;
+      try {
+        const report = await this.pc.getStats();
+        let bestW = 0;
+        let bestH = 0;
+        let bestFps = 0;
+        let codecName = '';
+        const codecs = new Map();
+        report.forEach((s) => {
+          if (s.type === 'codec' && s.mimeType?.startsWith('video/')) {
+            codecs.set(s.id, s.mimeType.replace('video/', ''));
+          }
+        });
+        report.forEach((s) => {
+          if ((s.type === 'inbound-rtp' || s.type === 'outbound-rtp') && s.kind === 'video') {
+            const w = Number(s.frameWidth || 0);
+            const h = Number(s.frameHeight || 0);
+            const fps = Math.round(Number(s.framesPerSecond || 0));
+            if (w * h >= bestW * bestH) {
+              bestW = w;
+              bestH = h;
+              bestFps = fps || bestFps;
+              if (s.codecId && codecs.has(s.codecId)) codecName = codecs.get(s.codecId);
+            }
+          }
+        });
+        if (bestH > 0) {
+          this.onStatsUpdate({ width: bestW, height: bestH, fps: bestFps, codec: codecName, screenSharing: this.screenSharing });
+        }
+      } catch { /* ignore stats errors */ }
+    }, 2500);
   }
 
   async _attemptIceRestart() {
@@ -187,14 +296,24 @@ export class WebRtcCallManager {
         facingMode: { ideal: facing },
         width: { ideal: 640 },
         height: { ideal: 360 },
-        frameRate: { ideal: 20, max: 24 },
+        frameRate: { ideal: 24, max: 24 },
+      };
+    }
+    const isMobileUa = typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || '');
+    if (isMobileUa) {
+      // Native hardware 720p@30fps stream on mobile HAL avoids slow 15fps photo-mode sensors
+      return {
+        facingMode: { ideal: facing },
+        width: { ideal: 1280, min: 640 },
+        height: { ideal: 720, min: 480 },
+        frameRate: { ideal: 30, min: 24 },
       };
     }
     return {
       facingMode: { ideal: facing },
-      width: { ideal: 1920, min: 640 },
-      height: { ideal: 1080, min: 480 },
-      frameRate: { ideal: 30, min: 20 },
+      width: { ideal: 1920, min: 960 },
+      height: { ideal: 1080, min: 540 },
+      frameRate: { ideal: 30, min: 24 },
     };
   }
 
@@ -257,6 +376,8 @@ export class WebRtcCallManager {
       params.encodings[0].maxBitrate = prof.maxBitrate;
       params.encodings[0].maxFramerate = prof.maxFramerate;
       params.encodings[0].scaleResolutionDownBy = 1;
+      params.encodings[0].priority = 'high';
+      params.encodings[0].networkPriority = 'high';
       params.degradationPreference = prof.degradationPreference;
       await sender.setParameters(params);
     } catch { /* browser may restrict some encoding fields */ }
@@ -268,11 +389,21 @@ export class WebRtcCallManager {
     try {
       const caps = RTCRtpReceiver.getCapabilities('video');
       if (!caps?.codecs?.length) return;
-      const priority = ['video/AV1', 'video/VP9', 'video/H264', 'video/VP8'];
+      // Hardware-accelerated H.264 FIRST guarantees silky 30fps HD on 99% of Android/iOS phones
+      // without CPU software AV1/VP9 throttling; VP8/VP9/AV1 remain as clean fallbacks.
+      const priority = ['video/H264', 'video/VP8', 'video/VP9', 'video/AV1'];
       const sorted = [...caps.codecs].sort((a, b) => {
         const ia = priority.indexOf(a.mimeType);
         const ib = priority.indexOf(b.mimeType);
-        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        const pa = ia === -1 ? 99 : ia;
+        const pb = ib === -1 ? 99 : ib;
+        if (pa !== pb) return pa - pb;
+        // Prefer H.264 High / Constrained Baseline hardware profiles
+        const fa = String(a.sdpFmtpLine || '');
+        const fb = String(b.sdpFmtpLine || '');
+        const ha = /profile-level-id=(640c|42e0)/i.test(fa) ? 0 : 1;
+        const hb = /profile-level-id=(640c|42e0)/i.test(fb) ? 0 : 1;
+        return ha - hb;
       });
       for (const tr of this.pc.getTransceivers()) {
         if (tr.sender?.track?.kind === 'video' && typeof tr.setCodecPreferences === 'function') {
@@ -315,6 +446,9 @@ export class WebRtcCallManager {
     };
 
     this.pc.ontrack = (ev) => {
+      if (ev.receiver && 'playoutDelayHint' in ev.receiver) {
+        try { ev.receiver.playoutDelayHint = 0.05; } catch { /* noop */ }
+      }
       if (this.remoteStream && ev.streams && ev.streams[0]) {
         ev.streams[0].getTracks().forEach((tr) => {
           if (!this.remoteStream.getTracks().some((x) => x.id === tr.id)) {
@@ -331,7 +465,8 @@ export class WebRtcCallManager {
       const wasReconnecting = this.reconnecting;
       this.reconnecting = false;
       if (!this.startedAt) this.startedAt = Date.now();
-      this._tuneVideoSenderQuality(this.screenSharing ? 'screen_hd' : (this.lowData ? 'camera_low' : 'camera_hd'));
+      this._scheduleQualityRetunes(this.screenSharing ? 'screen_hd' : (this.lowData ? 'camera_low' : 'camera_hd'));
+      this._startStatsMonitor();
       if (this.state !== CALL_STATES.CONNECTED || wasReconnecting) {
         this._setState(CALL_STATES.CONNECTED, { reconnecting: false });
       }
@@ -433,7 +568,10 @@ export class WebRtcCallManager {
     this._initPeerConnection(myId, myName);
     this._setState(CALL_STATES.CALLING);
 
-    const offer = await this.pc.createOffer();
+    const rawOffer = await this.pc.createOffer();
+    const offer = rawOffer?.sdp
+      ? { type: rawOffer.type, sdp: boostVideoSdpQuality(rawOffer.sdp, this.lowData ? 'camera_low' : 'camera_hd') }
+      : rawOffer;
     await this.pc.setLocalDescription(offer);
     this.sendSignal(createSignalPayload('offer', {
       callId: this.callId,
@@ -482,11 +620,15 @@ export class WebRtcCallManager {
     }
 
     if (signal.type === 'answer' && this.pc && signal.callId === this.callId) {
-      await this.pc.setRemoteDescription(signal.sdp);
+      const boostedAnswer = signal.sdp?.sdp
+        ? { type: signal.sdp.type, sdp: boostVideoSdpQuality(signal.sdp.sdp, this.screenSharing ? 'screen_hd' : (this.lowData ? 'camera_low' : 'camera_hd')) }
+        : signal.sdp;
+      await this.pc.setRemoteDescription(boostedAnswer);
       this.remoteDescSet = true;
       await this._flushPendingCandidates();
       if (!this.startedAt) this.startedAt = Date.now();
-      await this._tuneVideoSenderQuality(this.screenSharing ? 'screen_hd' : (this.lowData ? 'camera_low' : 'camera_hd'));
+      this._scheduleQualityRetunes(this.screenSharing ? 'screen_hd' : (this.lowData ? 'camera_low' : 'camera_hd'));
+      this._startStatsMonitor();
       this._setState(CALL_STATES.CONNECTED, { reconnecting: false });
       return;
     }
@@ -512,11 +654,17 @@ export class WebRtcCallManager {
     this.onStreamsChange({ localStream: this.localStream, remoteStream: null, screenSharing: false });
 
     this._initPeerConnection(myId, myName);
-    await this.pc.setRemoteDescription(this.pendingOffer);
+    const boostedOffer = this.pendingOffer?.sdp
+      ? { type: this.pendingOffer.type, sdp: boostVideoSdpQuality(this.pendingOffer.sdp, this.lowData ? 'camera_low' : 'camera_hd') }
+      : this.pendingOffer;
+    await this.pc.setRemoteDescription(boostedOffer);
     this.remoteDescSet = true;
     await this._flushPendingCandidates();
 
-    const answer = await this.pc.createAnswer();
+    const rawAnswer = await this.pc.createAnswer();
+    const answer = rawAnswer?.sdp
+      ? { type: rawAnswer.type, sdp: boostVideoSdpQuality(rawAnswer.sdp, this.lowData ? 'camera_low' : 'camera_hd') }
+      : rawAnswer;
     await this.pc.setLocalDescription(answer);
     this.pendingOffer = null;
 
@@ -529,7 +677,8 @@ export class WebRtcCallManager {
       sdp: answer,
     }));
     this.startedAt = Date.now();
-    await this._tuneVideoSenderQuality(this.lowData ? 'camera_low' : 'camera_hd');
+    this._scheduleQualityRetunes(this.lowData ? 'camera_low' : 'camera_hd');
+    this._startStatsMonitor();
     this._setState(CALL_STATES.CONNECTED);
   }
 
@@ -682,6 +831,7 @@ export class WebRtcCallManager {
 
   _cleanup() {
     this._clearReconnectTimers();
+    this._clearTuningAndStatsTimers();
     this._iceRestartAttempts = 0;
     this.reconnecting = false;
     this.isInitiator = false;

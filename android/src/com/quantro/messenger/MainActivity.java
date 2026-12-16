@@ -36,8 +36,12 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -64,6 +68,8 @@ public final class MainActivity extends Activity {
 
     private static volatile boolean sInForeground = false;
     private static volatile MainActivity sInstance = null;
+    private static final ConcurrentHashMap<String, CountDownLatch> sPendingDecryptLatches = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Boolean> sDecryptSucceeded = new ConcurrentHashMap<>();
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
@@ -75,6 +81,39 @@ public final class MainActivity extends Activity {
 
     public static boolean isForeground() {
         return sInForeground;
+    }
+
+    /**
+     * Asks the live background WebView to decrypt an incoming QRSA1 E2EE message on-device
+     * and post the exact readable text as a native WhatsApp-style heads-up notification.
+     */
+    public static boolean decryptAndNotifyViaWebView(String roomId, String title, String rawContent, String senderId, String attType) {
+        final MainActivity inst = sInstance;
+        if (inst == null || inst.webView == null) return false;
+        final String reqId = UUID.randomUUID().toString();
+        final CountDownLatch latch = new CountDownLatch(1);
+        sPendingDecryptLatches.put(reqId, latch);
+        sDecryptSucceeded.put(reqId, Boolean.FALSE);
+        inst.mainHandler.post(() -> {
+            if (inst.webView == null) {
+                latch.countDown();
+                return;
+            }
+            String js = "(function(){if(typeof window.__quantroDecryptForNativePush==='function'){"
+                    + "window.__quantroDecryptForNativePush(\"" + escapeJson(reqId) + "\",\"" + escapeJson(roomId)
+                    + "\",\"" + escapeJson(title) + "\",\"" + escapeJson(rawContent) + "\",\"" + escapeJson(senderId)
+                    + "\",\"" + escapeJson(attType) + "\");}else if(window.QuantroAndroid&&window.QuantroAndroid.onDecryptedNotification){"
+                    + "window.QuantroAndroid.onDecryptedNotification(\"" + escapeJson(reqId) + "\",\"\",\"\",\"\");}})();";
+            inst.webView.evaluateJavascript(js, null);
+        });
+        try {
+            latch.await(1800, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+        } finally {
+            sPendingDecryptLatches.remove(reqId);
+        }
+        Boolean ok = sDecryptSucceeded.remove(reqId);
+        return Boolean.TRUE.equals(ok);
     }
 
     public static boolean dispatchNativeActionIfAlive(String action, String roomId, String callId, String callMode, String text) {
@@ -502,6 +541,19 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void cancelNativeNotification(final String tag) {
             QuantroNotificationHelper.cancelNotificationByTag(MainActivity.this, tag);
+        }
+
+        @JavascriptInterface
+        public void onDecryptedNotification(final String reqId, final String title, final String body, final String roomId) {
+            boolean hasReadable = body != null && !body.trim().isEmpty();
+            if (hasReadable) {
+                QuantroNotificationHelper.showMessageNotification(MainActivity.this, title, body, roomId);
+                if (reqId != null) sDecryptSucceeded.put(reqId, Boolean.TRUE);
+            }
+            if (reqId != null) {
+                CountDownLatch l = sPendingDecryptLatches.get(reqId);
+                if (l != null) l.countDown();
+            }
         }
 
         @JavascriptInterface

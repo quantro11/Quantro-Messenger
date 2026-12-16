@@ -32,8 +32,8 @@ const OTA_CORE_ASSETS = [
 ];
 
 const FALLBACK_MANIFEST = Object.freeze({
-  latest_version: '25.0.0',
-  version_code: 25000,
+  latest_version: '25.1.0',
+  version_code: 25100,
   release_date: '2026-12-16',
   channel: 'stable',
   min_supported_version: '10.0.0',
@@ -42,26 +42,26 @@ const FALLBACK_MANIFEST = Object.freeze({
   landing_url: 'https://quantro-messenger-site.vercel.app',
   github_release_url: 'https://github.com/quantro11/Quantro-Messenger/releases',
   ota: {
-    version: '25.0.0',
-    build_id: 'v25.0.0',
+    version: '25.1.0',
+    build_id: 'v25.1.0',
     requires_apk_update: false,
     assets: OTA_CORE_ASSETS,
   },
   apk: {
-    filename: 'quantro-messenger-v25.0.0.apk',
-    url: '/downloads/quantro-messenger-v25.0.0.apk',
+    filename: 'quantro-messenger-v25.1.0.apk',
+    url: '/downloads/quantro-messenger-v25.1.0.apk',
     latest_url: '/downloads/quantro-messenger-latest.apk',
     package_id: 'com.quantro.messenger',
-    size_bytes: 58000,
-    size_label: '56.6 KB',
+    size_bytes: 67500,
+    size_label: '66.0 KB',
     sha256: '7133f17349ea83411b6219a579c7809a234be543e470d24be71c23296cffc906',
     min_android: 'Android 8.0+ (API 26)',
     target_android: 'Android 14 (API 34)',
     signed_schemes: ['APK Signature v2', 'APK Signature v3'],
   },
   web: {
-    version: '25.0.0',
-    sw_cache: 'quantro-messenger-v25.0.0',
+    version: '25.1.0',
+    sw_cache: 'quantro-messenger-v25.1.0',
   },
   releases: [
     {

@@ -1,7 +1,7 @@
-import { decryptMessage, isEncryptedWire } from './js/quantum-rsa.js';
+import { decryptMessage, importIdentityBackup, isEncryptedWire } from './js/quantum-rsa.js';
 import { vaultGet, vaultLoadCryptoIdentity } from './js/storage.js';
 
-const CACHE_NAME = 'quantro-messenger-v25.0.0';
+const CACHE_NAME = 'quantro-messenger-v25.1.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -107,7 +107,7 @@ async function resolveOnDevicePushPreview(payload) {
     let plaintext = '';
     if (latest.content && isEncryptedWire(latest.content)) {
       try {
-        const myIdentity = nativeId?.encKeyPair?.privateKey
+        let myIdentity = nativeId?.encKeyPair?.privateKey
           ? {
               encKeyPair: nativeId.encKeyPair,
               signKeyPair: nativeId.signKeyPair,
@@ -115,6 +115,12 @@ async function resolveOnDevicePushPreview(payload) {
               publicBundle: nativeId.publicBundle,
             }
           : null;
+        if (!myIdentity) {
+          const legacyBackup = await vaultGet('rsa_identity_v6').catch(() => null);
+          if (legacyBackup) {
+            myIdentity = await importIdentityBackup(legacyBackup).catch(() => null);
+          }
+        }
         const dec = await decryptMessage({
           wire: latest.content,
           roomId: payload.roomId,
