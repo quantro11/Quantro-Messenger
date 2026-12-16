@@ -1,9 +1,13 @@
 /**
- * Quantro WebRTC Encrypted Audio & Video Call Manager (v8.0)
+ * Quantro WebRTC Encrypted Audio, HD Video & 1080p Screen-Share Manager (v25.0)
  * - Uses DTLS-SRTP transport encryption + Zero-Trust BFF signaling (/api/realtime).
- * - Supports dynamic STUN/TURN servers, IP privacy (relay policy), low-data mode,
- *   cross-room incoming call ringing, and early ICE candidate queueing.
+ * - True HD 1080p/720p adaptive camera capture + 2.5 Mbps camera / 4.5 Mbps screen-share bitrate tuning.
+ * - Zero mirroring by default (mirrorLocalVideo = false) + optional OEM pixel un-flip compensation.
+ * - Real-time on-device Canvas2D background & studio effects via hot-swapped sender.replaceTrack().
+ * - Ultra-sharp 1080p screen sharing with contentHint = 'detail' & degradationPreference = 'maintain-resolution'.
  */
+
+import { VideoEffectsPipeline, normalizeVideoEffectId } from './video-effects.js';
 
 export const CALL_STATES = {
   IDLE: 'idle',
@@ -17,6 +21,12 @@ const DEFAULT_ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
 ];
+
+export const CALL_QUALITY_PROFILES = Object.freeze({
+  camera_hd: { maxBitrate: 2_500_000, maxFramerate: 30, contentHint: 'motion', degradationPreference: 'maintain-resolution' },
+  camera_low: { maxBitrate: 650_000, maxFramerate: 20, contentHint: 'motion', degradationPreference: 'balanced' },
+  screen_hd: { maxBitrate: 4_500_000, maxFramerate: 30, contentHint: 'detail', degradationPreference: 'maintain-resolution' },
+});
 
 export function createSignalPayload(type, { callId, roomId = null, fromId, fromName, mode = 'audio', sdp = null, candidate = null }) {
   return {
@@ -51,6 +61,8 @@ export class WebRtcCallManager {
     this.peerName = '';
     this.pc = null;
     this.localStream = null;
+    this.rawCameraTrack = null;
+    this.screenTrack = null;
     this.remoteStream = null;
     this.pendingOffer = null;
     this.pendingCandidates = [];
@@ -59,6 +71,10 @@ export class WebRtcCallManager {
     this.camOff = false;
     this.facingMode = 'user';
     this.mirrorLocalVideo = false;
+    this.hardwareUnflip = false;
+    this.videoEffect = 'none';
+    this.screenSharing = false;
+    this.effectsPipeline = new VideoEffectsPipeline();
     this.startedAt = null;
   }
 
@@ -78,29 +94,114 @@ export class WebRtcCallManager {
       peerName: this.peerName,
       micMuted: this.micMuted,
       camOff: this.camOff,
+      facingMode: this.facingMode,
+      screenSharing: this.screenSharing,
+      videoEffect: this.videoEffect,
+      hardwareUnflip: this.hardwareUnflip,
       startedAt: this.startedAt,
       ...meta,
     });
+  }
+
+  _buildCameraConstraints(facing) {
+    if (this.lowData) {
+      return {
+        facingMode: { ideal: facing },
+        width: { ideal: 640 },
+        height: { ideal: 360 },
+        frameRate: { ideal: 20, max: 24 },
+      };
+    }
+    return {
+      facingMode: { ideal: facing },
+      width: { ideal: 1920, min: 640 },
+      height: { ideal: 1080, min: 480 },
+      frameRate: { ideal: 30, min: 20 },
+    };
   }
 
   async _acquireMedia(mode) {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       return null;
     }
-    const videoConstraints = this.lowData
-      ? { facingMode: this.facingMode || 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 20 } }
-      : { facingMode: this.facingMode || 'user', width: { ideal: 1280 }, height: { ideal: 720 } };
+    const audioConstraints = {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      sampleRate: 48000,
+    };
+    const facing = this.facingMode || 'user';
     try {
-      return await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        video: mode === 'video' ? videoConstraints : false,
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: audioConstraints,
+        video: mode === 'video' ? this._buildCameraConstraints(facing) : false,
       });
+      const vTrack = stream.getVideoTracks()[0] || null;
+      if (vTrack) {
+        this.rawCameraTrack = vTrack;
+        if ('contentHint' in vTrack) {
+          try { vTrack.contentHint = 'motion'; } catch { /* noop */ }
+        }
+      }
+      return stream;
     } catch {
       if (mode === 'video') {
-        try { return await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); } catch { return null; }
+        // Fallback to 720p, then audio-only
+        try {
+          const hdStream = await navigator.mediaDevices.getUserMedia({
+            audio: audioConstraints,
+            video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+          });
+          this.rawCameraTrack = hdStream.getVideoTracks()[0] || null;
+          return hdStream;
+        } catch {
+          try { return await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); } catch { return null; }
+        }
       }
       return null;
     }
+  }
+
+  async _tuneVideoSenderQuality(profileKey = 'camera_hd') {
+    if (!this.pc || typeof this.pc.getSenders !== 'function') return;
+    const sender = this.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+    if (!sender) return;
+    const prof = CALL_QUALITY_PROFILES[profileKey] || CALL_QUALITY_PROFILES.camera_hd;
+    if (sender.track && 'contentHint' in sender.track) {
+      try { sender.track.contentHint = prof.contentHint; } catch { /* noop */ }
+    }
+    if (typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;
+    try {
+      const params = sender.getParameters() || {};
+      if (!Array.isArray(params.encodings) || !params.encodings.length) {
+        params.encodings = [{}];
+      }
+      params.encodings[0].maxBitrate = prof.maxBitrate;
+      params.encodings[0].maxFramerate = prof.maxFramerate;
+      params.encodings[0].scaleResolutionDownBy = 1;
+      params.degradationPreference = prof.degradationPreference;
+      await sender.setParameters(params);
+    } catch { /* browser may restrict some encoding fields */ }
+  }
+
+  _preferHighEfficiencyVideoCodecs() {
+    if (!this.pc || typeof this.pc.getTransceivers !== 'function') return;
+    if (typeof RTCRtpReceiver === 'undefined' || typeof RTCRtpReceiver.getCapabilities !== 'function') return;
+    try {
+      const caps = RTCRtpReceiver.getCapabilities('video');
+      if (!caps?.codecs?.length) return;
+      const priority = ['video/AV1', 'video/VP9', 'video/H264', 'video/VP8'];
+      const sorted = [...caps.codecs].sort((a, b) => {
+        const ia = priority.indexOf(a.mimeType);
+        const ib = priority.indexOf(b.mimeType);
+        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      });
+      for (const tr of this.pc.getTransceivers()) {
+        if (tr.sender?.track?.kind === 'video' && typeof tr.setCodecPreferences === 'function') {
+          tr.setCodecPreferences(sorted);
+        }
+      }
+    } catch { /* ignore unsupported codec preference APIs */ }
   }
 
   _initPeerConnection(myId, myName) {
@@ -127,8 +228,12 @@ export class WebRtcCallManager {
 
     this.pc.ontrack = (ev) => {
       if (this.remoteStream && ev.streams && ev.streams[0]) {
-        ev.streams[0].getTracks().forEach((tr) => this.remoteStream.addTrack(tr));
-        this.onStreamsChange({ localStream: this.localStream, remoteStream: this.remoteStream });
+        ev.streams[0].getTracks().forEach((tr) => {
+          if (!this.remoteStream.getTracks().some((x) => x.id === tr.id)) {
+            this.remoteStream.addTrack(tr);
+          }
+        });
+        this.onStreamsChange({ localStream: this.localStream, remoteStream: this.remoteStream, screenSharing: this.screenSharing });
       }
     };
 
@@ -136,6 +241,7 @@ export class WebRtcCallManager {
       const s = this.pc?.connectionState;
       if (s === 'connected') {
         this.startedAt = Date.now();
+        this._tuneVideoSenderQuality(this.screenSharing ? 'screen_hd' : (this.lowData ? 'camera_low' : 'camera_hd'));
         this._setState(CALL_STATES.CONNECTED);
       } else if (s === 'failed' || s === 'disconnected' || s === 'closed') {
         this.hangup(myId, myName, false);
@@ -144,6 +250,8 @@ export class WebRtcCallManager {
 
     if (this.localStream) {
       this.localStream.getTracks().forEach((track) => this.pc.addTrack(track, this.localStream));
+      this._preferHighEfficiencyVideoCodecs();
+      this._tuneVideoSenderQuality(this.lowData ? 'camera_low' : 'camera_hd');
     }
   }
 
@@ -155,6 +263,29 @@ export class WebRtcCallManager {
     }
   }
 
+  async _replaceOutgoingVideoTrack(nextTrack, profileKey = 'camera_hd') {
+    if (!nextTrack) return;
+    nextTrack.enabled = !this.camOff;
+    if (this.localStream) {
+      this.localStream.getVideoTracks().forEach((tr) => {
+        if (tr !== nextTrack) this.localStream.removeTrack(tr);
+      });
+      if (!this.localStream.getVideoTracks().includes(nextTrack)) {
+        this.localStream.addTrack(nextTrack);
+      }
+    } else if (typeof MediaStream !== 'undefined') {
+      this.localStream = new MediaStream([nextTrack]);
+    }
+    if (this.pc && typeof this.pc.getSenders === 'function') {
+      const sender = this.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+      if (sender && typeof sender.replaceTrack === 'function') {
+        await sender.replaceTrack(nextTrack);
+      }
+      await this._tuneVideoSenderQuality(profileKey);
+    }
+    this.onStreamsChange({ localStream: this.localStream, remoteStream: this.remoteStream, screenSharing: this.screenSharing });
+  }
+
   async startCall({ myId, myName, peerName, roomId = null, mode = 'audio', demoMode = false }) {
     if (this.state !== CALL_STATES.IDLE) return;
     this.callId = `call-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -163,10 +294,13 @@ export class WebRtcCallManager {
     this.peerName = peerName || 'Karşı Taraf';
     this.micMuted = false;
     this.camOff = mode !== 'video';
+    this.screenSharing = false;
+    this.videoEffect = 'none';
+    this.hardwareUnflip = false;
     this.pendingCandidates = [];
 
     this.localStream = await this._acquireMedia(mode);
-    this.onStreamsChange({ localStream: this.localStream, remoteStream: null });
+    this.onStreamsChange({ localStream: this.localStream, remoteStream: null, screenSharing: false });
 
     if (demoMode) {
       this._setState(CALL_STATES.CALLING, { demo: true });
@@ -214,6 +348,7 @@ export class WebRtcCallManager {
       this.remoteDescSet = true;
       await this._flushPendingCandidates();
       this.startedAt = Date.now();
+      await this._tuneVideoSenderQuality(this.lowData ? 'camera_low' : 'camera_hd');
       this._setState(CALL_STATES.CONNECTED);
       return;
     }
@@ -236,7 +371,7 @@ export class WebRtcCallManager {
   async acceptIncoming({ myId, myName }) {
     if (this.state !== CALL_STATES.RINGING || !this.pendingOffer) return;
     this.localStream = await this._acquireMedia(this.mode);
-    this.onStreamsChange({ localStream: this.localStream, remoteStream: null });
+    this.onStreamsChange({ localStream: this.localStream, remoteStream: null, screenSharing: false });
 
     this._initPeerConnection(myId, myName);
     await this.pc.setRemoteDescription(this.pendingOffer);
@@ -256,6 +391,7 @@ export class WebRtcCallManager {
       sdp: answer,
     }));
     this.startedAt = Date.now();
+    await this._tuneVideoSenderQuality(this.lowData ? 'camera_low' : 'camera_hd');
     this._setState(CALL_STATES.CONNECTED);
   }
 
@@ -273,41 +409,118 @@ export class WebRtcCallManager {
     if (this.localStream) {
       this.localStream.getVideoTracks().forEach((tr) => { tr.enabled = !this.camOff; });
     }
+    if (this.rawCameraTrack) this.rawCameraTrack.enabled = !this.camOff;
     this._setState(this.state);
     return this.camOff;
   }
 
+  async _rebuildCameraEffectTrack() {
+    if (!this.rawCameraTrack || this.screenSharing) return;
+    this.effectsPipeline.setEffect(this.videoEffect);
+    this.effectsPipeline.setHorizontalFlip(this.hardwareUnflip);
+    if (this.effectsPipeline.isActive()) {
+      const processedTrack = await this.effectsPipeline.attachSourceTrack(this.rawCameraTrack);
+      if (processedTrack) {
+        await this._replaceOutgoingVideoTrack(processedTrack, this.lowData ? 'camera_low' : 'camera_hd');
+        return;
+      }
+    }
+    this.effectsPipeline.stop();
+    await this._replaceOutgoingVideoTrack(this.rawCameraTrack, this.lowData ? 'camera_low' : 'camera_hd');
+  }
+
+  async setVideoEffect(effectId) {
+    this.videoEffect = normalizeVideoEffectId(effectId);
+    if (this.mode === 'video' && !this.screenSharing && this.rawCameraTrack) {
+      await this._rebuildCameraEffectTrack();
+    }
+    this._setState(this.state);
+    return this.videoEffect;
+  }
+
+  async toggleHardwareUnflip() {
+    this.hardwareUnflip = !this.hardwareUnflip;
+    if (this.mode === 'video' && !this.screenSharing && this.rawCameraTrack) {
+      await this._rebuildCameraEffectTrack();
+    }
+    this._setState(this.state);
+    return this.hardwareUnflip;
+  }
+
+  async toggleScreenShare() {
+    if (this.screenSharing) {
+      await this.stopScreenShare();
+      return false;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
+      throw new Error('Bu tarayıcıda veya cihazda ekran paylaşımı desteklenmiyor.');
+    }
+    const screenStream = await navigator.mediaDevices.getDisplayMedia({
+      video: {
+        width: { ideal: 1920, max: 2560 },
+        height: { ideal: 1080, max: 1440 },
+        frameRate: { ideal: 30, max: 30 },
+        cursor: 'always',
+      },
+      audio: false,
+    });
+    const sTrack = screenStream.getVideoTracks()[0];
+    if (!sTrack) throw new Error('Ekran görüntüsü alınamadı.');
+    if ('contentHint' in sTrack) {
+      try { sTrack.contentHint = 'detail'; } catch { /* noop */ }
+    }
+    this.effectsPipeline.stop();
+    this.screenTrack = sTrack;
+    this.screenSharing = true;
+    this.mode = 'video';
+    this.camOff = false;
+    sTrack.addEventListener('ended', () => {
+      if (this.screenSharing) this.stopScreenShare().catch(() => {});
+    }, { once: true });
+
+    await this._replaceOutgoingVideoTrack(sTrack, 'screen_hd');
+    this._setState(this.state);
+    return true;
+  }
+
+  async stopScreenShare() {
+    if (!this.screenSharing) return;
+    this.screenSharing = false;
+    if (this.screenTrack) {
+      try { this.screenTrack.stop(); } catch { /* noop */ }
+      this.screenTrack = null;
+    }
+    if (this.rawCameraTrack && this.rawCameraTrack.readyState === 'live') {
+      await this._rebuildCameraEffectTrack();
+    } else if (this.localStream) {
+      this.localStream.getVideoTracks().forEach((tr) => this.localStream.removeTrack(tr));
+      this.onStreamsChange({ localStream: this.localStream, remoteStream: this.remoteStream, screenSharing: false });
+    }
+    this._setState(this.state);
+  }
+
   async switchCamera() {
-    if (this.mode !== 'video' || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    if (this.mode !== 'video' || this.screenSharing || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       return this.facingMode;
     }
     const nextFacing = this.facingMode === 'user' ? 'environment' : 'user';
     try {
       const nextStream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: this.lowData
-          ? { facingMode: { ideal: nextFacing }, width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 20 } }
-          : { facingMode: { ideal: nextFacing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: this._buildCameraConstraints(nextFacing),
       });
       const newVideoTrack = nextStream.getVideoTracks()[0];
       if (!newVideoTrack) return this.facingMode;
+      if ('contentHint' in newVideoTrack) {
+        try { newVideoTrack.contentHint = 'motion'; } catch { /* noop */ }
+      }
       newVideoTrack.enabled = !this.camOff;
-      if (this.localStream) {
-        const oldTracks = this.localStream.getVideoTracks();
-        oldTracks.forEach((tr) => {
-          this.localStream.removeTrack(tr);
-          tr.stop();
-        });
-        this.localStream.addTrack(newVideoTrack);
-      } else {
-        this.localStream = nextStream;
+      if (this.rawCameraTrack) {
+        try { this.rawCameraTrack.stop(); } catch { /* noop */ }
       }
-      if (this.pc) {
-        const sender = this.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
-        if (sender) await sender.replaceTrack(newVideoTrack);
-      }
+      this.rawCameraTrack = newVideoTrack;
       this.facingMode = nextFacing;
-      this.onStreamsChange({ localStream: this.localStream, remoteStream: this.remoteStream });
+      await this._rebuildCameraEffectTrack();
       this._setState(this.state, { facingMode: this.facingMode });
       return this.facingMode;
     } catch {
@@ -330,9 +543,18 @@ export class WebRtcCallManager {
   }
 
   _cleanup() {
+    this.effectsPipeline.stop();
     if (this.pc) {
       try { this.pc.close(); } catch { /* noop */ }
       this.pc = null;
+    }
+    if (this.screenTrack) {
+      try { this.screenTrack.stop(); } catch { /* noop */ }
+      this.screenTrack = null;
+    }
+    if (this.rawCameraTrack) {
+      try { this.rawCameraTrack.stop(); } catch { /* noop */ }
+      this.rawCameraTrack = null;
     }
     if (this.localStream) {
       this.localStream.getTracks().forEach((tr) => tr.stop());
@@ -342,9 +564,12 @@ export class WebRtcCallManager {
     this.pendingOffer = null;
     this.pendingCandidates = [];
     this.remoteDescSet = false;
+    this.screenSharing = false;
+    this.videoEffect = 'none';
+    this.hardwareUnflip = false;
     this.callId = null;
     this.roomId = null;
     this.startedAt = null;
-    this.onStreamsChange({ localStream: null, remoteStream: null });
+    this.onStreamsChange({ localStream: null, remoteStream: null, screenSharing: false });
   }
 }

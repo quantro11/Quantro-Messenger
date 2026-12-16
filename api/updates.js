@@ -15,6 +15,7 @@ const OTA_CORE_ASSETS = [
   '/js/app-updater.js',
   '/js/sticker-engine.js',
   '/js/pro-features.js',
+  '/js/video-effects.js',
   '/js/webrtc-call.js',
   '/js/quantum-rsa.js',
   '/js/ml-kem-768.js',

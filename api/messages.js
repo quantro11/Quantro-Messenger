@@ -110,12 +110,14 @@ export default async function handler(req, res) {
       return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
     }
 
-    const body = parseJsonBody(req, 70000);
+    const body = parseJsonBody(req, 380000);
     const { action } = body;
 
     if (action === 'send') {
       const roomId = validateUuid(body.room_id);
-      const content = validateSafeText(body.content, 65536);
+      const rawContentStr = typeof body.content === 'string' ? body.content : '';
+      const maxLen = rawContentStr.startsWith('QRSA1:') ? 360000 : 65536;
+      const content = validateSafeText(rawContentStr, maxLen);
       if (!roomId || !content) return res.status(400).json({ ok: false, error: 'Geçersiz oda veya mesaj içeriği' });
 
       // Defense-in-depth E2EE privacy: never store plaintext reply quotes for encrypted QRSA1 messages!

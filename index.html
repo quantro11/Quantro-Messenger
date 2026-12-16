@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
   <title>Quantro Messenger</title>
   <meta name="description" content="Quantro Messenger — RSA-4096, ECDH Double Ratchet ve AES-256-GCM ile uçtan uca şifreli güvenli mesajlaşma.">
   <meta name="theme-color" content="#0a0b0e">
@@ -474,58 +474,83 @@
       </div>
 
       <form class="composer" id="composer-form">
-        <input type="file" id="attachment-input" class="visually-hidden" accept="image/*,video/*,.pdf,.doc,.docx,.zip,.txt">
-        <button type="button" class="icon-btn ghost" aria-label="Emoji ve çıkartma seçici" title="Emoji & Çıkartma (Sticker)" data-action="toggle-emoji-picker">
-          <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
-        </button>
-        <button type="button" class="icon-btn ghost" aria-label="Ekle (Dosya, Anket, Konum, Kişi)" title="Ekle" data-action="open-attach-menu">
-          <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-        </button>
-        <button type="button" class="icon-btn ghost" id="schedule-msg-btn" aria-label="Zamanlanmış mesaj" title="Mesaj zamanla" data-action="open-schedule-modal">
-          <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
-        </button>
-        <button type="button" class="icon-btn ghost" id="view-once-btn" aria-label="Tek seferlik görüntüleme" title="Tek seferlik mesaj" data-action="toggle-view-once">
-          <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="18 5"/><path d="M12 8v8M10 10l2-2"/></svg>
-        </button>
-        <label for="msg-input" class="visually-hidden" data-i18n="composerPlaceholder">Mesaj yaz</label>
-        <textarea id="msg-input" class="composer-textarea" rows="1" placeholder="Mesaj yazın... (:kalp, /selam, Shift+Enter)" maxlength="2000" data-i18n-placeholder="composerPlaceholder"></textarea>
-        <button type="button" class="icon-btn ghost" id="mic-btn" aria-label="Sesli mesaj kaydet" title="Sesli mesaj" data-action="toggle-voice">
+        <input type="file" id="attachment-input" class="visually-hidden" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.zip,.txt">
+        <div class="composer-pill">
+          <button type="button" class="composer-inner-btn" aria-label="Emoji ve çıkartma seçici" title="Emoji ve Çıkartma" data-action="toggle-emoji-picker">
+            <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+          </button>
+          <label for="msg-input" class="visually-hidden" data-i18n="composerPlaceholder">Mesaj yaz</label>
+          <textarea id="msg-input" class="composer-textarea" rows="1" placeholder="Mesaj" maxlength="2000" data-i18n-placeholder="composerPlaceholder"></textarea>
+          <span id="view-once-active-pill" class="composer-vo-badge hidden" title="Tek seferlik mod açık — kapatmak için dokunun" data-action="toggle-view-once">1x</span>
+          <button type="button" class="composer-inner-btn" aria-label="Ekle (Dosya, Tek Seferlik, Zamanla, Anket, Görev)" title="Ekle" data-action="open-attach-menu">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+          </button>
+        </div>
+        <button type="button" class="composer-primary-btn mic-mode" id="mic-btn" aria-label="Sesli mesaj kaydet" title="Sesli mesaj" data-action="toggle-voice">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg>
         </button>
-        <button type="submit" class="send-btn" id="send-btn" aria-label="Gönder">
-          <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;stroke:#0b141a;"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+        <button type="submit" class="composer-primary-btn send-btn hidden" id="send-btn" aria-label="Gönder" title="Gönder">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
         </button>
       </form>
     </div>
   </section>
 </div>
 
-<!-- ======================= WEBRTC CALL OVERLAY ======================= -->
+<!-- ======================= WEBRTC HD CALL OVERLAY ======================= -->
 <div id="call-overlay" class="call-overlay hidden" role="dialog" aria-label="Arama">
-  <div style="text-align:center;">
-    <div class="call-e2ee-label">Uçtan uca şifreli arama</div>
-    <h2 id="call-peer-name" style="margin:8px 0 4px; font-size:22px; font-weight:600;"></h2>
-    <div id="call-status-text" style="color:var(--cyan); font-size:13px;">Bağlanıyor...</div>
+  <div class="call-topbar">
+    <div class="call-topbar-meta">
+      <div class="call-e2ee-label">Uçtan uca şifreli arama · <span id="call-quality-badge" class="mono">HD 1080p</span></div>
+      <h2 id="call-peer-name" class="call-peer-title"></h2>
+      <div id="call-status-text" class="call-status-sub">Bağlanıyor...</div>
+    </div>
+    <button type="button" class="call-mini-btn hidden" id="call-swap-btn" aria-label="Kendi görüntünü büyüt veya değiştir" title="Görüntüyü büyüt / değiştir" data-action="call-swap-view">
+      <svg class="icon" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+    </button>
   </div>
-  <div class="call-stage">
+
+  <div class="call-stage" id="call-stage">
     <div id="call-avatar" class="call-avatar-lg">?</div>
     <video id="call-remote-video" class="call-remote-video hidden" autoplay playsinline></video>
-    <video id="call-local-video" class="call-local-video hidden" autoplay playsinline muted></video>
+    <div id="call-local-pip" class="call-local-pip hidden" role="button" tabindex="0" title="Büyütmek için dokunun" aria-label="Kendi görüntünüzü büyütün veya değiştirin" data-action="call-swap-view">
+      <video id="call-local-video" class="call-local-video hidden" autoplay playsinline muted></video>
+      <span class="call-pip-expand" aria-hidden="true">
+        <svg class="icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+      </span>
+    </div>
   </div>
+
+  <div id="call-effects-tray" class="call-effects-tray hidden" role="toolbar" aria-label="Görüntü ve arka plan efektleri">
+    <button type="button" class="call-fx-chip active" data-action="call-set-effect" data-arg="none">Orijinal</button>
+    <button type="button" class="call-fx-chip" data-action="call-set-effect" data-arg="blur_soft">Hafif Bulanık</button>
+    <button type="button" class="call-fx-chip" data-action="call-set-effect" data-arg="blur_strong">Güçlü Bulanık</button>
+    <button type="button" class="call-fx-chip" data-action="call-set-effect" data-arg="studio_dark">Koyu Stüdyo</button>
+    <button type="button" class="call-fx-chip" data-action="call-set-effect" data-arg="office_clean">Minimal Ofis</button>
+    <button type="button" class="call-fx-chip" data-action="call-set-effect" data-arg="warm_light">Stüdyo Işığı</button>
+    <button type="button" class="call-fx-chip" id="call-unflip-btn" data-action="call-toggle-unflip" title="Cihaz donanımı ön kamerayı ters çeviriyorsa düzeltir">Yönü Çevir</button>
+  </div>
+
   <div class="call-controls">
     <button type="button" class="call-btn accept hidden" id="call-accept-btn" aria-label="Aramayı kabul et" data-action="call-accept">
       <svg class="icon" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
     </button>
-    <button type="button" class="call-btn" id="call-mute-btn" aria-label="Mikrofonu kapat/aç" data-action="call-mute">
+    <button type="button" class="call-btn" id="call-mute-btn" aria-label="Mikrofonu kapat/aç" title="Mikrofon" data-action="call-mute">
       <svg class="icon" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg>
     </button>
-    <button type="button" class="call-btn" id="call-cam-btn" aria-label="Kamerayı kapat/aç" data-action="call-cam">
+    <button type="button" class="call-btn" id="call-cam-btn" aria-label="Kamerayı kapat/aç" title="Kamera" data-action="call-cam">
       <svg class="icon" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
     </button>
     <button type="button" class="call-btn hidden" id="call-switch-cam-btn" aria-label="Ön/arka kamera değiştir" title="Kamera değiştir" data-action="call-switch-cam">
       <svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
     </button>
-    <button type="button" class="call-btn danger" aria-label="Aramayı sonlandır" data-action="call-hangup">
+    <button type="button" class="call-btn hidden" id="call-effects-btn" aria-label="Arka plan efektleri" title="Arka plan efektleri" data-action="call-effects-toggle">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
+    </button>
+    <button type="button" class="call-btn" id="call-screen-btn" aria-label="HD ekran paylaşımı" title="Ekran paylaş (1080p)" data-action="call-screen-share">
+      <svg class="icon" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+    </button>
+    <button type="button" class="call-btn danger" aria-label="Aramayı sonlandır" title="Kapat" data-action="call-hangup">
       <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
     </button>
   </div>
@@ -915,9 +940,13 @@
         <svg class="icon" viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
         <span>Konum</span>
       </button>
-      <button type="button" class="attach-tile" data-action="toggle-view-once-from-attach">
+      <button type="button" class="attach-tile" id="view-once-btn" data-action="toggle-view-once-from-attach">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="18 5"/><path d="M12 8v8M10 10l2-2"/></svg>
         <span>Tek Seferlik</span>
+      </button>
+      <button type="button" class="attach-tile" id="schedule-msg-btn" data-action="open-schedule-from-attach">
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+        <span>Zamanla</span>
       </button>
     </div>
     <button type="button" class="link-btn" data-action="close-overlay" data-arg="attach-menu-overlay">Vazgeç</button>

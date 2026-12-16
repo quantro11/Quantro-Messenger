@@ -8,6 +8,7 @@ const SHELL_ASSETS = [
   '/js/billing-admin.js',
   '/js/observability.js',
   '/js/storage.js',
+  '/js/video-effects.js',
   '/js/webrtc-call.js',
   '/js/api-client.js',
   '/js/chat-render.js',

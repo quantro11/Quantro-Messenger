@@ -163,3 +163,33 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.apply_verified_billing_event(text, text, uuid, text, integer, integer, text, text) FROM PUBLIC, anon, authenticated;
+
+-- 4. Ensure private chat-attachments bucket & room-scoped policies exist (for voice notes & E2EE files)
+DO $$
+BEGIN
+  IF to_regclass('storage.buckets') IS NOT NULL AND to_regclass('storage.objects') IS NOT NULL THEN
+    INSERT INTO storage.buckets (id, name, public)
+    VALUES ('chat-attachments', 'chat-attachments', false)
+    ON CONFLICT (id) DO NOTHING;
+
+    DROP POLICY IF EXISTS "att_member_upload" ON storage.objects;
+    CREATE POLICY "att_member_upload" ON storage.objects
+      FOR INSERT TO authenticated
+      WITH CHECK (
+        bucket_id = 'chat-attachments'
+        AND public.is_room_member((storage.foldername(name))[1]::uuid)
+      );
+
+    DROP POLICY IF EXISTS "att_member_read" ON storage.objects;
+    CREATE POLICY "att_member_read" ON storage.objects
+      FOR SELECT TO authenticated
+      USING (
+        bucket_id = 'chat-attachments'
+        AND public.is_room_member((storage.foldername(name))[1]::uuid)
+      );
+  END IF;
+EXCEPTION WHEN OTHERS THEN
+  -- Non-fatal if storage schema permissions are restricted on managed host
+  NULL;
+END
+$$;

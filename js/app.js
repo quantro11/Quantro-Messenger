@@ -741,12 +741,19 @@ function initCallManager() {
       const peerEl = document.getElementById('call-peer-name');
       const avatarEl = document.getElementById('call-avatar');
       const switchCamBtn = document.getElementById('call-switch-cam-btn');
+      const effectsBtn = document.getElementById('call-effects-btn');
+      const swapBtn = document.getElementById('call-swap-btn');
+      const screenBtn = document.getElementById('call-screen-btn');
+      const qualityBadge = document.getElementById('call-quality-badge');
       if (callState === CALL_STATES.IDLE) {
         overlay?.classList.add('hidden');
+        overlay?.classList.remove('local-primary', 'screen-share-active');
+        document.getElementById('call-effects-tray')?.classList.add('hidden');
         banner?.classList.add('hidden');
         document.getElementById('icb-quick-replies')?.classList.add('hidden');
         state.incomingCallExpanded = false;
         state.incomingCallMeta = null;
+        state.callLocalPrimary = false;
         stopRingtone();
         if (callTimerInterval) { clearInterval(callTimerInterval); callTimerInterval = null; }
         return;
@@ -761,7 +768,19 @@ function initCallManager() {
       document.getElementById('call-accept-btn').classList.toggle('hidden', callState !== CALL_STATES.RINGING);
       document.getElementById('call-mute-btn').classList.toggle('active', !!meta.micMuted);
       document.getElementById('call-cam-btn').classList.toggle('active', !meta.camOff && meta.mode === 'video');
-      switchCamBtn?.classList.toggle('hidden', meta.mode !== 'video');
+      const isVideoMode = meta.mode === 'video';
+      switchCamBtn?.classList.toggle('hidden', !isVideoMode || Boolean(meta.screenSharing));
+      effectsBtn?.classList.toggle('hidden', !isVideoMode || Boolean(meta.screenSharing));
+      effectsBtn?.classList.toggle('active', Boolean(meta.videoEffect && meta.videoEffect !== 'none'));
+      swapBtn?.classList.toggle('hidden', !isVideoMode);
+      screenBtn?.classList.toggle('active', Boolean(meta.screenSharing));
+      if (qualityBadge) {
+        qualityBadge.textContent = meta.screenSharing ? 'Ekran 1080p · Net' : (isVideoMode ? 'HD 1080p' : 'HD Ses');
+      }
+      document.querySelectorAll('#call-effects-tray [data-action="call-set-effect"]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.arg === (meta.videoEffect || 'none'));
+      });
+      document.getElementById('call-unflip-btn')?.classList.toggle('active', Boolean(meta.hardwareUnflip));
 
       if (callState === CALL_STATES.RINGING) {
         const callSub = meta.mode === 'video' ? 'Gelen görüntülü arama · Uçtan uca şifreli' : 'Gelen sesli arama · Uçtan uca şifreli';
@@ -817,15 +836,24 @@ function initCallManager() {
         }
       }
     },
-    onStreamsChange: ({ localStream, remoteStream }) => {
+    onStreamsChange: ({ localStream, remoteStream, screenSharing = false }) => {
+      const overlay = document.getElementById('call-overlay');
       const lv = document.getElementById('call-local-video');
+      const pip = document.getElementById('call-local-pip');
       const rv = document.getElementById('call-remote-video');
       const av = document.getElementById('call-avatar');
-      lv.srcObject = localStream && localStream.getVideoTracks().length ? localStream : null;
-      lv.classList.toggle('hidden', !lv.srcObject);
-      rv.srcObject = remoteStream && remoteStream.getVideoTracks().length ? remoteStream : null;
-      rv.classList.toggle('hidden', !rv.srcObject);
-      av.classList.toggle('hidden', !!rv.srcObject);
+      const hasLocalVideo = Boolean(localStream && localStream.getVideoTracks().length);
+      const hasRemoteVideo = Boolean(remoteStream && remoteStream.getVideoTracks().length);
+      lv.srcObject = hasLocalVideo ? localStream : null;
+      lv.classList.toggle('hidden', !hasLocalVideo);
+      pip?.classList.toggle('hidden', !hasLocalVideo);
+      rv.srcObject = hasRemoteVideo ? remoteStream : null;
+      rv.classList.toggle('hidden', !hasRemoteVideo);
+      overlay?.classList.toggle('screen-share-active', Boolean(screenSharing));
+      // When local camera is active without remote video yet, enlarge self-view to full screen cleanly
+      const showLocalPrimary = Boolean(state.callLocalPrimary || (hasLocalVideo && !hasRemoteVideo));
+      overlay?.classList.toggle('local-primary', showLocalPrimary);
+      av.classList.toggle('hidden', hasRemoteVideo || (hasLocalVideo && showLocalPrimary));
     },
   });
 
@@ -1114,6 +1142,7 @@ function summarizeDecryptedPlaintext(rawText) {
       if (obj.__qrsa_type === 'poll') return `Anket: ${obj.question || ''}`;
       if (obj.__qrsa_type === 'contact') return `Kişi: ${obj.name || ''}`;
       if (obj.__qrsa_type === 'location') return `Konum: ${obj.label || 'Paylaşıldı'}`;
+      if (obj.__qrsa_type === 'voice_inline') return 'Sesli mesaj';
       if (obj.__qrsa_type === 'view_once') return 'Tek seferlik mesaj';
       if (obj.__qrsa_type === 'attachment' || obj.__qrsa_type === 'attachment_chunked') {
         return obj.caption ? `${obj.caption}` : 'Şifreli medya';
@@ -2628,6 +2657,7 @@ function autoResizeComposer() {
   if (!inp) return;
   inp.style.height = 'auto';
   inp.style.height = Math.min(120, Math.max(40, inp.scrollHeight)) + 'px';
+  syncComposerPrimaryButton();
 }
 
 function updateEmojiAutocomplete() {
@@ -3469,6 +3499,30 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
       };
     }
     bodyHtml = buildViewOnceCardHtml(m.id, { opened, mediaType: m.attachment_type || 'image' });
+  } else if (structured?.__qrsa_type === 'voice_inline' && typeof structured.dataUrl === 'string' && /^data:audio\/(webm|mp4|mpeg|ogg|wav|x-m4a|aac)(?:;[a-z0-9=._-]+)*;base64,/i.test(structured.dataUrl)) {
+    const dur = Number(structured.duration || 0);
+    const durLabel = dur ? `${Math.floor(dur / 60)}:${String(dur % 60).padStart(2, '0')}` : '';
+    let blobSrc = state.inlineAudioBlobUrls?.[m.id] || '';
+    if (!blobSrc) {
+      try {
+        const commaIdx = structured.dataUrl.indexOf(',');
+        const header = structured.dataUrl.slice(5, commaIdx);
+        const mime = header.split(';')[0] || 'audio/webm';
+        const bin = atob(structured.dataUrl.slice(commaIdx + 1));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        blobSrc = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        state.inlineAudioBlobUrls = state.inlineAudioBlobUrls || {};
+        state.inlineAudioBlobUrls[m.id] = blobSrc;
+      } catch {
+        blobSrc = '';
+      }
+    }
+    bodyHtml = `<audio class="msg-audio" controls preload="metadata" src="${escapeHtml(blobSrc)}"></audio>
+      <div class="audio-tools">
+        <button type="button" class="audio-speed-btn" data-action="audio-speed" data-arg="${escapeHtml(m.id)}">1x</button>
+        ${durLabel ? `<span class="mono" style="font-size:11px; color:var(--muted); align-self:center;">${durLabel}</span>` : ''}
+      </div>`;
   } else if (structured?.__qrsa_type === 'poll') {
     bodyHtml = `<div class="poll-card" data-poll-id="${escapeHtml(structured.id)}">
       <div class="poll-q">${escapeHtml(structured.question)}</div>
@@ -3559,6 +3613,7 @@ async function sendMessage() {
   const btn = document.getElementById('send-btn');
   btn.disabled = true; input.value = '';
   autoResizeComposer();
+  syncComposerPrimaryButton();
   closeEmojiPicker();
   document.getElementById('emoji-autocomplete-bar')?.classList.add('hidden');
   state.emojiAcState = null;
@@ -3656,9 +3711,9 @@ function uint8ToBase64(bytes) {
   return btoa(bin);
 }
 
-async function uploadAndSendAttachment(file, type, transcript = null, { viewOnce = false, caption = null } = {}) {
-  if (state.demoMode) { showAppToast('Dosya yükleme canlı oturumda çalışır.'); return; }
-  if (file.size > E2EE_MAX_FILE_BYTES) { showAppToast('Maksimum uçtan uca şifreli dosya sınırı 50 MB.', true); return; }
+async function uploadAndSendAttachment(file, type, transcript = null, { viewOnce = false, caption = null, throwOnError = false } = {}) {
+  if (state.demoMode) { showAppToast('Dosya yükleme canlı oturumda çalışır.'); return false; }
+  if (file.size > E2EE_MAX_FILE_BYTES) { showAppToast('Maksimum uçtan uca şifreli dosya sınırı 50 MB.', true); return false; }
   if (!state.qrsa.identity && identityReadyPromise) await identityReadyPromise;
   const input = document.getElementById('msg-input');
   const prev = input.placeholder;
@@ -3726,8 +3781,11 @@ async function uploadAndSendAttachment(file, type, transcript = null, { viewOnce
     if (res?.message) await renderMessage(res.message);
     const ns = state.wpPrefs?.net_stats || {};
     patchWpPrefs({ net_stats: { ...ns, media_sent_kb: (ns.media_sent_kb || 0) + Math.max(1, Math.round(file.size / 1024)) } });
+    return true;
   } catch (e) {
+    if (throwOnError) throw e;
     showAppToast('Dosya gönderilemedi: ' + e.message, true);
+    return false;
   } finally {
     input.placeholder = prev; input.disabled = false;
   }
@@ -4138,7 +4196,31 @@ function handleReplyAction() {
   document.getElementById('msg-input').focus();
 }
 function cancelReply() { state.replyingTo = null; document.getElementById('reply-preview-bar')?.classList.add('hidden'); }
-function cancelEdit() { state.editingMessageId = null; document.getElementById('edit-indicator')?.classList.add('hidden'); const i = document.getElementById('msg-input'); if (i) i.value = ''; }
+function syncComposerPrimaryButton() {
+  const input = document.getElementById('msg-input');
+  const micBtn = document.getElementById('mic-btn');
+  const sendBtn = document.getElementById('send-btn');
+  const hasText = Boolean(input && input.value.trim().length > 0);
+  if (micBtn) micBtn.classList.toggle('hidden', hasText);
+  if (sendBtn) sendBtn.classList.toggle('hidden', !hasText);
+}
+
+function pickSupportedAudioMimeType() {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return '';
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4;codecs=mp4a.40.2',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ];
+  for (const mime of candidates) {
+    try { if (MediaRecorder.isTypeSupported(mime)) return mime; } catch { /* ignore */ }
+  }
+  return '';
+}
+
+function cancelEdit() { state.editingMessageId = null; document.getElementById('edit-indicator')?.classList.add('hidden'); const i = document.getElementById('msg-input'); if (i) i.value = ''; syncComposerPrimaryButton(); }
 
 // ---------------- Single Delegated Event Router (Zero Inline JS!) ----------------
 function setupEventDelegation() {
@@ -4171,6 +4253,7 @@ function setupEventDelegation() {
   let draftSaveTimer = null;
   document.getElementById('msg-input')?.addEventListener('input', () => {
     autoResizeComposer();
+    syncComposerPrimaryButton();
     updateEmojiAutocomplete();
     if (!state.activeRoom) return;
     const rawVal = document.getElementById('msg-input')?.value || '';
@@ -4511,6 +4594,45 @@ function setupEventDelegation() {
       case 'call-switch-cam': {
         const mode = await callManager?.switchCamera();
         showAppToast(mode === 'environment' ? 'Arka kameraya geçildi' : 'Ön kameraya geçildi');
+        return;
+      }
+      case 'call-swap-view': {
+        const overlay = document.getElementById('call-overlay');
+        if (!overlay) return;
+        state.callLocalPrimary = !overlay.classList.contains('local-primary');
+        overlay.classList.toggle('local-primary', state.callLocalPrimary);
+        return;
+      }
+      case 'call-effects-toggle': {
+        const tray = document.getElementById('call-effects-tray');
+        const isNowOpen = tray ? !tray.classList.toggle('hidden') : false;
+        document.getElementById('call-effects-btn')?.classList.toggle('active', isNowOpen);
+        return;
+      }
+      case 'call-set-effect': {
+        try {
+          const eff = await callManager?.setVideoEffect(arg || 'none');
+          document.querySelectorAll('#call-effects-tray [data-action="call-set-effect"]').forEach((btn) => {
+            btn.classList.toggle('active', btn.dataset.arg === eff);
+          });
+        } catch {
+          showAppToast('Video efekti bu cihazda uygulanamadı.', true);
+        }
+        return;
+      }
+      case 'call-toggle-unflip': {
+        const flipped = await callManager?.toggleHardwareUnflip();
+        document.getElementById('call-unflip-btn')?.classList.toggle('active', Boolean(flipped));
+        showAppToast(flipped ? 'Kamera yatay yönü ters çevrildi' : 'Kamera doğal yönüne döndürüldü');
+        return;
+      }
+      case 'call-screen-share': {
+        try {
+          const active = await callManager?.toggleScreenShare();
+          showAppToast(active ? 'HD 1080p ekran paylaşımı başlatıldı' : 'Ekran paylaşımı durduruldu');
+        } catch (err) {
+          showAppToast(err?.message || 'Ekran paylaşımı başlatılamadı.', true);
+        }
         return;
       }
       case 'view-room-avatar': {
@@ -5193,8 +5315,12 @@ function setupEventDelegation() {
         closeOverlay('attach-menu-overlay');
         state.viewOnceNext = !state.viewOnceNext;
         document.getElementById('view-once-btn')?.classList.toggle('active', state.viewOnceNext);
+        document.getElementById('view-once-active-pill')?.classList.toggle('hidden', !state.viewOnceNext);
         showAppToast(state.viewOnceNext ? 'Sonraki mesaj tek seferlik gönderilecek.' : 'Tek seferlik mesaj kapatıldı.');
         return;
+      case 'open-schedule-from-attach':
+        closeOverlay('attach-menu-overlay');
+        return openScheduleModal();
       case 'detect-gps-location':
         if (typeof navigator === 'undefined' || !navigator.geolocation) {
           showAppToast('Tarayıcı konum servisi desteklemiyor.', true);
@@ -5469,6 +5595,7 @@ function setupEventDelegation() {
       case 'toggle-view-once':
         state.viewOnceNext = !state.viewOnceNext;
         document.getElementById('view-once-btn')?.classList.toggle('active', state.viewOnceNext);
+        document.getElementById('view-once-active-pill')?.classList.toggle('hidden', !state.viewOnceNext);
         return;
       case 'reveal-view-once': {
         ev.stopPropagation();
@@ -5663,32 +5790,31 @@ function setupEventDelegation() {
         return;
       }
       case 'toggle-voice': {
-        if (state.demoMode) { showAppToast('Sesli mesaj canlı oturumda aktiftir.'); return; }
+        if (!state.activeRoom) { showAppToast('Önce bir sohbet seçin.'); return; }
         if (state.mediaRecorder?.state === 'recording') {
           state.voiceRecCancelled = false;
+          try { if (typeof state.mediaRecorder.requestData === 'function') state.mediaRecorder.requestData(); } catch { /* noop */ }
           state.mediaRecorder.stop();
           return;
         }
+        if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+          showAppToast('Bu tarayıcı sesli mesaj kaydını desteklemiyor.', true);
+          return;
+        }
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          });
           const chunks = [];
-          const rec = new MediaRecorder(stream);
-          let capturedTranscript = '';
-          let speechRec = null;
-          const SpeechApi = window.SpeechRecognition || window.webkitSpeechRecognition;
-          if (SpeechApi && state.wpPrefs?.voice_transcripts !== false) {
-            try {
-              speechRec = new SpeechApi();
-              speechRec.lang = state.wpPrefs?.transcript_lang || 'tr-TR';
-              speechRec.continuous = true;
-              speechRec.interimResults = false;
-              speechRec.addEventListener('result', (e) => {
-                for (let i = e.resultIndex; i < e.results.length; i++) {
-                  if (e.results[i].isFinal) capturedTranscript += (capturedTranscript ? ' ' : '') + e.results[i][0].transcript;
-                }
-              });
-              speechRec.start();
-            } catch { speechRec = null; }
+          const chosenMime = pickSupportedAudioMimeType();
+          const recOpts = chosenMime
+            ? { mimeType: chosenMime, audioBitsPerSecond: 32000 }
+            : { audioBitsPerSecond: 32000 };
+          let rec;
+          try {
+            rec = new MediaRecorder(stream, recOpts);
+          } catch {
+            rec = new MediaRecorder(stream);
           }
           state.voiceRecCancelled = false;
           state.voiceRecStartedAt = Date.now();
@@ -5699,23 +5825,95 @@ function setupEventDelegation() {
           state.voiceRecTimerInterval = setInterval(() => {
             const sec = Math.floor((Date.now() - state.voiceRecStartedAt) / 1000);
             if (timerEl) timerEl.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
-          }, 500);
-          rec.addEventListener('dataavailable', (e) => chunks.push(e.data));
+          }, 250);
+
+          rec.addEventListener('dataavailable', (e) => {
+            if (e.data && e.data.size > 0) chunks.push(e.data);
+          });
           rec.addEventListener('stop', async () => {
-            if (speechRec) { try { speechRec.stop(); } catch { /* noop */ } }
+            const elapsedSec = Math.max(1, Math.round((Date.now() - (state.voiceRecStartedAt || Date.now())) / 1000));
             stream.getTracks().forEach((tr) => tr.stop());
             stopVoiceRecordUi();
+            state.mediaRecorder = null;
             if (state.voiceRecCancelled) return;
-            await uploadAndSendAttachment(
-              new File([new Blob(chunks, { type: 'audio/webm' })], `ses-${Date.now()}.webm`, { type: 'audio/webm' }),
-              'audio',
-              capturedTranscript.trim() || null,
-            );
+
+            const finalMime = (rec.mimeType || chosenMime || 'audio/webm').split(';')[0] || 'audio/webm';
+            const ext = finalMime.includes('mp4') ? 'm4a' : (finalMime.includes('ogg') ? 'ogg' : 'webm');
+            const blob = new Blob(chunks, { type: finalMime });
+            if (blob.size < 200) {
+              showAppToast('Ses kaydı çok kısa, lütfen en az 1 saniye konuşun.', true);
+              return;
+            }
+            const voiceFile = new File([blob], `ses-${Date.now()}.${ext}`, { type: finalMime });
+            if (state.demoMode) {
+              const dataUrl = await new Promise((resolve) => {
+                const fr = new FileReader();
+                fr.addEventListener('load', () => resolve(String(fr.result || '')));
+                fr.addEventListener('error', () => resolve(''));
+                fr.readAsDataURL(blob);
+              });
+              const payload = JSON.stringify({
+                __qrsa_type: 'voice_inline',
+                mime: finalMime,
+                duration: elapsedSec,
+                dataUrl,
+              });
+              const wire = await encryptOutgoingText(payload, state.activeRoom.room_id, null);
+              const msg = {
+                id: 'demo-v-' + Date.now(),
+                room_id: state.activeRoom.room_id,
+                sender: state.user?.display_name || 'Siz',
+                sender_id: state.user?.id || 'demo-me',
+                content: wire,
+                created_at: new Date().toISOString(),
+              };
+              state.demoMessages[state.activeRoom.room_id] = state.demoMessages[state.activeRoom.room_id] || [];
+              state.demoMessages[state.activeRoom.room_id].push(msg);
+              await renderMessage(msg);
+              return;
+            }
+
+            // Primary path: Encrypted Storage upload -> automatic inline E2EE fallback if storage rejects!
+            try {
+              const sentOk = await uploadAndSendAttachment(voiceFile, 'audio', null, { throwOnError: true });
+              if (sentOk) return;
+            } catch {
+              if (blob.size <= 220 * 1024) {
+                try {
+                  const dataUrl = await new Promise((resolve, reject) => {
+                    const fr = new FileReader();
+                    fr.addEventListener('load', () => resolve(String(fr.result || '')));
+                    fr.addEventListener('error', () => reject(new Error('Ses verisi okunamadı')));
+                    fr.readAsDataURL(blob);
+                  });
+                  const inlinePayload = JSON.stringify({
+                    __qrsa_type: 'voice_inline',
+                    mime: finalMime,
+                    duration: elapsedSec,
+                    dataUrl,
+                  });
+                  const wire = await encryptOutgoingText(inlinePayload, state.activeRoom.room_id, null);
+                  const res = await apiFetch('/api/messages', {
+                    method: 'POST',
+                    body: { action: 'send', room_id: state.activeRoom.room_id, content: wire },
+                  });
+                  if (res?.message) await renderMessage(res.message);
+                  return;
+                } catch (fbErr) {
+                  showAppToast('Sesli mesaj gönderilemedi: ' + (fbErr?.message || 'Bağlantı hatası'), true);
+                  return;
+                }
+              }
+              showAppToast('Sesli mesaj yüklenemedi. Lütfen tekrar deneyin.', true);
+            }
           });
-          rec.start(); state.mediaRecorder = rec; document.getElementById('mic-btn')?.classList.add('recording');
-        } catch {
+          // 250ms timeslice guarantees chunks flush reliably on Android WebView, Chrome & iOS Safari
+          rec.start(250);
+          state.mediaRecorder = rec;
+          document.getElementById('mic-btn')?.classList.add('recording');
+        } catch (err) {
           stopVoiceRecordUi();
-          showAppToast('Mikrofon erişimi alınamadı.', true);
+          showAppToast('Mikrofon izni alınamadı: ' + (err?.name === 'NotAllowedError' ? 'Lütfen mikrofon izni verin.' : (err?.message || 'Cihaz hatası')), true);
         }
         return;
       }
@@ -5731,7 +5929,22 @@ if (typeof window !== 'undefined') {
   };
   window.addEventListener('online', syncOnline);
   window.addEventListener('offline', syncOnline);
+  const syncViewportHeight = () => {
+    const vv = window.visualViewport;
+    const h = vv ? vv.height : window.innerHeight;
+    if (h > 100) {
+      document.documentElement.style.setProperty('--app-height', `${Math.round(h)}px`);
+    }
+    if (window.scrollY !== 0 || window.scrollX !== 0) {
+      window.scrollTo(0, 0);
+    }
+  };
+  syncViewportHeight();
+  window.visualViewport?.addEventListener('resize', syncViewportHeight);
+  window.visualViewport?.addEventListener('scroll', syncViewportHeight);
+  window.addEventListener('orientationchange', () => setTimeout(syncViewportHeight, 120));
   window.addEventListener('resize', () => {
+    syncViewportHeight();
     if (state.activeRoom && !isMobile()) {
       document.getElementById('sidebar')?.classList.remove('mobile-hidden');
       document.getElementById('chat-pane')?.classList.remove('mobile-hidden');

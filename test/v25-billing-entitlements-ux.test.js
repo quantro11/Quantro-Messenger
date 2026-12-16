@@ -13,6 +13,8 @@ import webhookHandler, {
 } from '../api/billing-webhook.js';
 import { createSigV4PresignedPutUrl, getUploadLimitsForPlan } from '../api/attachments.js';
 import { SESSION_COOKIE_NAME, signSessionToken } from '../api/_security.js';
+import { CALL_QUALITY_PROFILES, WebRtcCallManager } from '../js/webrtc-call.js';
+import { VIDEO_EFFECTS, VideoEffectsPipeline, normalizeVideoEffectId } from '../js/video-effects.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -196,5 +198,42 @@ describe('Quantro v25.0 — Billing Anti-Fraud Webhook, Server Entitlements & An
     const appJs = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
     assert.ok(html.includes('id="inv-shielded-check"'));
     assert.ok(appJs.includes('pro_workspace_mode'));
+  });
+
+  it('4. HD 1080p Video Call, 4.5 Mbps Screen Share, Background Effects, Unmirrored Self-View Swap, Voice Fix & Viewport Lock', async () => {
+    assert.equal(CALL_QUALITY_PROFILES.camera_hd.maxBitrate, 2_500_000);
+    assert.equal(CALL_QUALITY_PROFILES.screen_hd.maxBitrate, 4_500_000);
+    assert.equal(CALL_QUALITY_PROFILES.screen_hd.contentHint, 'detail');
+    assert.equal(CALL_QUALITY_PROFILES.screen_hd.degradationPreference, 'maintain-resolution');
+
+    assert.equal(VIDEO_EFFECTS.length, 6);
+    assert.equal(normalizeVideoEffectId('blur_strong'), 'blur_strong');
+    assert.equal(normalizeVideoEffectId('invalid_fx'), 'none');
+
+    const pipe = new VideoEffectsPipeline();
+    assert.equal(pipe.isActive(), false);
+    pipe.setEffect('studio_dark');
+    assert.equal(pipe.isActive(), true);
+    pipe.setEffect('none');
+    pipe.setHorizontalFlip(true);
+    assert.equal(pipe.isActive(), true);
+
+    const mgr = new WebRtcCallManager();
+    assert.equal(mgr.mirrorLocalVideo, false);
+    assert.equal(await mgr.setVideoEffect('blur_soft'), 'blur_soft');
+    assert.equal(await mgr.toggleHardwareUnflip(), true);
+
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(ROOT, 'css', 'styles.css'), 'utf8');
+    assert.ok(html.includes('interactive-widget=resizes-content'));
+    assert.ok(html.includes('class="composer-pill"'));
+    assert.ok(html.includes('id="call-local-pip"'));
+    assert.ok(html.includes('id="call-effects-tray"'));
+    assert.ok(html.includes('data-action="call-screen-share"'));
+    assert.ok(html.includes('data-action="call-swap-view"'));
+    assert.ok(html.includes('data-action="call-toggle-unflip"'));
+    assert.ok(css.includes('overscroll-behavior: none'));
+    assert.ok(css.includes('var(--app-height, 100dvh)'));
+    assert.ok(css.includes('.call-overlay.local-primary'));
   });
 });
