@@ -44,6 +44,7 @@ export { normalizeTrPhone };
 import {
   applyDynamicAppIcon,
   detectDeviceInfo,
+  generateOfflineQrSvg,
   hashSecretCodePBKDF2,
   mergeWpPrefs,
   playSynthTone,
@@ -79,10 +80,27 @@ import {
   parseStickerPayload,
 } from './sticker-engine.js';
 import {
+  WORKSPACE_PROFILES,
+  buildTaskCardPayload,
+  buildTaskTogglePayload,
+  computeTaskProgress,
   createScheduledMessageItem,
+  extractInviteTokenFromInput,
+  filterRoomsByWorkspace,
+  formatShieldWatermark,
   getDueScheduledMessages,
+  getRoomWorkspace,
+  isRoomMutedByWorkspace,
+  isRoomShielded,
+  isScreenshotShortcut,
   isWithinQuietHours,
   matchQuickTemplates,
+  normalizeWorkspaceId,
+  parseTaskCardPayload,
+  parseTaskTogglePayload,
+  searchLocalIndex,
+  summarizeVoiceTranscript,
+  upsertLocalSearchEntry,
 } from './pro-features.js';
 
 /**
@@ -902,7 +920,7 @@ async function patchWpPrefs(patch) {
 
 async function enterMainScreen() {
   try {
-    const [localPrefs, savedDrafts, savedRecents, savedSkin, savedPacks, savedFavStickers, savedScheduled] = await Promise.all([
+    const [localPrefs, savedDrafts, savedRecents, savedSkin, savedPacks, savedFavStickers, savedScheduled, savedSearchIdx, savedTaskOverrides] = await Promise.all([
       vaultGet('wp_prefs_v7'),
       vaultGet('drafts_by_room'),
       vaultGet('recent_emojis_v10'),
@@ -910,6 +928,8 @@ async function enterMainScreen() {
       vaultGet('quantro_sticker_packs_v1'),
       vaultGet('quantro_fav_stickers_v1'),
       vaultGet('scheduled_messages_v1'),
+      vaultGet('local_search_idx_v23'),
+      vaultGet('task_toggle_overrides_v23'),
     ]);
     state.wpPrefs = mergeWpPrefs({ ...(localPrefs || {}), ...(state.user?.preferences || {}) });
     if (savedDrafts && typeof savedDrafts === 'object') state.draftsByRoom = savedDrafts;
@@ -918,6 +938,8 @@ async function enterMainScreen() {
     if (Array.isArray(savedPacks)) state.customStickerPacks = savedPacks;
     if (Array.isArray(savedFavStickers)) state.favoriteStickers = savedFavStickers;
     if (Array.isArray(savedScheduled)) state.scheduledMessages = savedScheduled;
+    if (Array.isArray(savedSearchIdx)) state.localSearchIndex = savedSearchIdx;
+    if (savedTaskOverrides && typeof savedTaskOverrides === 'object') state.taskToggleOverrides = savedTaskOverrides;
   } catch {
     state.wpPrefs = mergeWpPrefs(state.user?.preferences || null);
   }
@@ -934,14 +956,18 @@ async function enterMainScreen() {
 
   // Instant snap open ("tık") — NEVER block screen render on network round-trips or artificial delays!
   show('screen-main');
+  renderWorkspaceBar();
   renderListFilterRow();
   renderRoomList();
+  syncShieldedRoomUi(null);
   startDisappearingWatcher();
   if (state.wpPrefs.app_lock_enabled && state.wpPrefs.app_lock_pin_hash && !state.lockedUnlocked) {
     document.getElementById('app-lock-overlay')?.classList.remove('hidden');
   }
 
-  const deepRoomId = new URLSearchParams(window.location.search).get('room');
+  const qs = new URLSearchParams(window.location.search);
+  const deepRoomId = qs.get('room');
+  const deepInvite = qs.get('invite');
   if (!state.demoMode) {
     const roomsPromise = !state.roomsLoadedOnce ? loadRooms() : Promise.resolve();
     if (deepRoomId) {
@@ -951,11 +977,19 @@ async function enterMainScreen() {
         try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
       }).catch(() => {});
     }
+    if (deepInvite) {
+      roomsPromise.then(() => {
+        redeemEphemeralInvite(deepInvite);
+        try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+      }).catch(() => {});
+    }
     apiFetch('/api/rooms?resource=lists').then((r) => { state.contactLists = r.lists || []; renderListFilterRow(); }).catch(() => {});
     startBffSyncPolling();
   } else if (deepRoomId) {
     const match = state.rooms.find((r) => r.room_id === deepRoomId);
     if (match) openRoom(match);
+  } else if (deepInvite) {
+    redeemEphemeralInvite(deepInvite);
   }
 }
 
@@ -1030,6 +1064,8 @@ function summarizeDecryptedPlaintext(rawText) {
     try {
       const obj = JSON.parse(rawText);
       if (obj.__qrsa_type === 'sticker') return `🎨 Çıkartma${obj.name ? ` · ${obj.name}` : ''}`;
+      if (obj.__qrsa_type === 'task_card') return `📋 Görev: ${obj.title || ''}`;
+      if (obj.__qrsa_type === 'task_toggle') return '✅ Görev maddesi güncellendi';
       if (obj.__qrsa_type === 'poll') return `📊 Anket: ${obj.question || ''}`;
       if (obj.__qrsa_type === 'contact') return `👤 Kişi: ${obj.name || ''}`;
       if (obj.__qrsa_type === 'location') return `📍 Konum: ${obj.label || 'Paylaşıldı'}`;
@@ -1177,7 +1213,7 @@ async function triggerIncomingRoomEffect(room) {
 
   const label = room.is_direct ? (room.other_name || room.room_name) : room.room_name;
   const readable = await resolveReadableRoomPreview(room);
-  const quiet = isWithinQuietHours(state.wpPrefs);
+  const quiet = isWithinQuietHours(state.wpPrefs) || isRoomMutedByWorkspace(room.room_id, state.wpPrefs);
 
   if (!room.muted && !quiet) {
     const tone = room.is_direct ? (state.wpPrefs?.msg_tone || 'quantro_pulse') : (state.wpPrefs?.group_tone || 'crystal');
@@ -1299,8 +1335,9 @@ function renderRoomList() {
   const archivedCount = (state.rooms || []).filter((r) => r.archived && !isRoomLocked(r, state.wpPrefs)).length;
   const q = (state.sidebarSearch || '').trim();
 
+  const workspaceRooms = filterRoomsByWorkspace(state.rooms || [], state.activeWorkspace, state.wpPrefs);
   const rooms = filterRoomsForSidebar({
-    rooms: state.rooms || [],
+    rooms: workspaceRooms,
     wpPrefs: state.wpPrefs,
     activeFilter: state.activeListFilter,
     showArchived: state.showArchived,
@@ -1309,6 +1346,7 @@ function renderRoomList() {
     contactLists: state.contactLists,
     getUnread: getEffectiveUnread,
   });
+  renderWorkspaceBar();
 
   const lockSvg = '<svg class="icon" viewBox="0 0 24 24" style="width:19px;height:19px;color:var(--cyan);"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
   const archiveSvg = '<svg class="icon" viewBox="0 0 24 24" style="width:19px;height:19px;color:var(--cyan);"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>';
@@ -1438,6 +1476,341 @@ async function updateRoomState(roomId, patch, toastMsg = '') {
   if (toastMsg) showAppToast(toastMsg);
 }
 
+let localSearchSaveTimer = null;
+let clipboardWipeTimer = null;
+
+function persistWpPrefsPatch(patch) {
+  state.wpPrefs = mergeWpPrefs({ ...(state.wpPrefs || {}), ...(patch || {}) });
+  vaultSet('wp_prefs_v7', state.wpPrefs).catch(() => {});
+  if (!state.demoMode && state.user) {
+    apiFetch('/api/settings', { method: 'POST', body: { action: 'update_prefs', preferences: state.wpPrefs } }).catch(() => {});
+  }
+}
+
+function renderWorkspaceBar() {
+  const bar = document.getElementById('workspace-switcher-bar');
+  if (!bar) return;
+  const active = state.activeWorkspace || 'all';
+  const mutedMap = state.wpPrefs?.muted_workspaces || {};
+  bar.innerHTML = WORKSPACE_PROFILES.map((ws) => {
+    const isAct = active === ws.id;
+    const isMuted = ws.id !== 'all' && Boolean(mutedMap[ws.id]);
+    return `<button type="button" class="ws-pill ${isAct ? 'active' : ''}${isMuted ? ' muted' : ''}" role="tab" aria-selected="${isAct ? 'true' : 'false'}" data-action="select-workspace" data-arg="${escapeHtml(ws.id)}" title="${escapeHtml(ws.label)} çalışma alanı${isMuted ? ' (Sessiz)' : ''}">
+      <span>${ws.icon}</span><span>${escapeHtml(ws.label)}</span>${isMuted ? '<span class="ws-mute-dot" aria-label="Sessiz">🔇</span>' : ''}
+    </button>`;
+  }).join('') + (active !== 'all'
+    ? `<button type="button" class="ws-mute-toggle" data-action="toggle-workspace-mute" data-arg="${escapeHtml(active)}" title="${mutedMap[active] ? 'Alan bildirimlerini aç' : 'Bu alanın bildirimlerini sustur'}">${mutedMap[active] ? '🔔 Aç' : '🔕 Sustur'}</button>`
+    : '');
+}
+
+function syncShieldedRoomUi(room) {
+  const shielded = Boolean(room && isRoomShielded(room.room_id, state.wpPrefs))
+    || Boolean(!room && state.wpPrefs?.global_screen_shield);
+  const pane = document.getElementById('chat-pane');
+  const badge = document.getElementById('room-shield-badge');
+  const wm = document.getElementById('shield-watermark');
+  pane?.classList.toggle('shielded-room-active', Boolean(room && shielded));
+  badge?.classList.toggle('hidden', !(room && shielded));
+  if (wm) {
+    if (room && shielded) {
+      const txt = formatShieldWatermark(state.user);
+      wm.innerHTML = Array.from({ length: 8 }, () => `<span>${escapeHtml(txt)}</span>`).join('');
+      wm.classList.remove('hidden');
+    } else {
+      wm.classList.add('hidden');
+    }
+  }
+  if (!room || !shielded) {
+    document.getElementById('shield-privacy-curtain')?.classList.add('hidden');
+  }
+  try {
+    if (typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.setScreenShield === 'function') {
+      window.QuantroAndroid.setScreenShield(Boolean(shielded));
+    }
+  } catch { /* non-Android browser */ }
+}
+
+function triggerShieldCurtain(reason = 'Kalkanlı oda koruması aktif edildi.') {
+  const activeShield = Boolean(state.activeRoom && isRoomShielded(state.activeRoom.room_id, state.wpPrefs));
+  if (!activeShield) return;
+  const curtain = document.getElementById('shield-privacy-curtain');
+  if (curtain) {
+    const sub = curtain.querySelector('.shield-curtain-sub');
+    if (sub) sub.textContent = reason;
+    curtain.classList.remove('hidden');
+  }
+}
+
+function toggleRoomShield(roomId) {
+  if (!roomId) return;
+  const nextMap = { ...(state.wpPrefs?.shielded_rooms || {}) };
+  const nextVal = !nextMap[roomId];
+  if (nextVal) nextMap[roomId] = true;
+  else delete nextMap[roomId];
+  persistWpPrefsPatch({ shielded_rooms: nextMap });
+  if (state.activeRoom?.room_id === roomId) syncShieldedRoomUi(state.activeRoom);
+  renderRoomList();
+  showAppToast(nextVal ? '🛡️ Kalkanlı Gizli Oda açıldı (ekran görüntüsü & pano korumalı).' : 'Kalkanlı Gizli Oda kapatıldı.');
+}
+
+function scheduleClipboardAutoWipe(copiedText) {
+  if (state.wpPrefs?.clipboard_auto_wipe === false) return;
+  clearTimeout(clipboardWipeTimer);
+  clipboardWipeTimer = setTimeout(async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        const cur = navigator.clipboard.readText ? await navigator.clipboard.readText().catch(() => copiedText) : copiedText;
+        if (!cur || cur === copiedText) {
+          await navigator.clipboard.writeText('').catch(() => {});
+        }
+      }
+    } catch { /* ignore */ }
+  }, 30_000);
+}
+
+function recordLocalSearchIndex(entry) {
+  if (!entry?.msgId || !entry?.text) return;
+  state.localSearchIndex = upsertLocalSearchEntry(state.localSearchIndex, entry);
+  clearTimeout(localSearchSaveTimer);
+  localSearchSaveTimer = setTimeout(() => {
+    vaultSet('local_search_idx_v23', state.localSearchIndex).catch(() => {});
+  }, 600);
+}
+
+function openGlobalSearchModal() {
+  const overlay = document.getElementById('global-search-overlay');
+  const inp = document.getElementById('global-search-input');
+  if (!overlay) return;
+  overlay.classList.remove('hidden');
+  renderGlobalSearchResults();
+  setTimeout(() => inp?.focus(), 60);
+}
+
+function renderGlobalSearchResults() {
+  const listEl = document.getElementById('global-search-results');
+  const inp = document.getElementById('global-search-input');
+  if (!listEl) return;
+  const query = (inp?.value || '').trim();
+  const kind = state.globalSearchKind || 'all';
+  const kindLabels = { text: '💬 Metin', voice: '🎙️ Sesli Döküm', task: '📋 Görev' };
+
+  if (!query) {
+    const recent = (state.localSearchIndex || [])
+      .filter((x) => kind === 'all' || x.kind === kind)
+      .slice(0, 12);
+    if (!recent.length) {
+      listEl.innerHTML = '<div class="gs-empty">Henüz yerelde dizinlenmiş mesaj yok. Sohbetleri açtıkça mesajlar, görev kartları ve sesli mesaj dökümleri otomatik olarak yalnızca bu cihazda dizinlenir.</div>';
+      return;
+    }
+    listEl.innerHTML = `<div class="gs-hint">Son dizinlenenler (${state.localSearchIndex.length} yerel kayıt)</div>` + recent.map((h) => `
+      <button type="button" class="gs-hit" data-action="jump-global-hit" data-arg="${escapeHtml(h.roomId)}|${escapeHtml(h.msgId)}">
+        <div class="gs-hit-head">
+          <span class="gs-hit-room">${escapeHtml(h.roomName)}</span>
+          <span class="gs-hit-kind">${kindLabels[h.kind] || '💬'}</span>
+        </div>
+        <div class="gs-hit-text">${escapeHtml(h.text.slice(0, 140))}</div>
+      </button>`).join('');
+    return;
+  }
+
+  const hits = searchLocalIndex(state.localSearchIndex, query, kind);
+  if (!hits.length) {
+    listEl.innerHTML = `<div class="gs-empty">"${escapeHtml(query)}" için cihaz içi şifreli dizinde eşleşme bulunamadı.</div>`;
+    return;
+  }
+  listEl.innerHTML = `<div class="gs-hint">${hits.length} sonuç bulundu (yalnızca bu cihazda arandı)</div>` + hits.map((h) => `
+    <button type="button" class="gs-hit" data-action="jump-global-hit" data-arg="${escapeHtml(h.roomId)}|${escapeHtml(h.msgId)}">
+      <div class="gs-hit-head">
+        <span class="gs-hit-room">${escapeHtml(h.roomName)}${h.senderName ? ` · ${escapeHtml(h.senderName)}` : ''}</span>
+        <span class="gs-hit-kind">${kindLabels[h.kind] || '💬'}</span>
+      </div>
+      <div class="gs-hit-text">${escapeHtml(h.text.slice(0, 160))}</div>
+    </button>`).join('');
+}
+
+function buildTaskCardHtml(task) {
+  const overrides = state.taskToggleOverrides?.[task.id] || null;
+  const prog = computeTaskProgress(task.items, overrides);
+  return `<div class="task-card" data-task-id="${escapeHtml(task.id)}">
+    <div class="task-card-head">
+      <span class="task-card-badge">📋 E2EE GÖREV</span>
+      <span class="task-card-pct mono">${prog.doneCount}/${prog.total} · %${prog.percent}</span>
+    </div>
+    <div class="task-card-title">${escapeHtml(task.title)}</div>
+    ${(task.assignee || task.dueDate) ? `<div class="task-card-meta">
+      ${task.assignee ? `<span>👤 ${escapeHtml(task.assignee)}</span>` : ''}
+      ${task.dueDate ? `<span>📅 ${escapeHtml(task.dueDate)}</span>` : ''}
+    </div>` : ''}
+    <div class="task-progress-track"><div class="task-progress-fill" style="width:${prog.percent}%"></div></div>
+    <div class="task-items-list">
+      ${prog.items.map((it) => `
+        <button type="button" class="task-item-btn ${it.done ? 'done' : ''}" data-action="toggle-task-item" data-arg="${escapeHtml(task.id)}|${escapeHtml(it.id)}">
+          <span class="task-check">${it.done ? '✓' : ''}</span>
+          <span class="task-item-text">${escapeHtml(it.text)}</span>
+        </button>`).join('')}
+    </div>
+  </div>`;
+}
+
+function refreshRenderedTaskCard(taskId) {
+  const cards = document.querySelectorAll(`.task-card[data-task-id="${CSS.escape(taskId)}"]`);
+  if (!cards.length) return;
+  const overrides = state.taskToggleOverrides?.[taskId] || {};
+  cards.forEach((card) => {
+    const btns = card.querySelectorAll('.task-item-btn');
+    let doneCount = 0;
+    btns.forEach((btn) => {
+      const [, itemId] = String(btn.dataset.arg || '').split('|');
+      if (Object.prototype.hasOwnProperty.call(overrides, itemId)) {
+        const isDone = Boolean(overrides[itemId]);
+        btn.classList.toggle('done', isDone);
+        const chk = btn.querySelector('.task-check');
+        if (chk) chk.textContent = isDone ? '✓' : '';
+      }
+      if (btn.classList.contains('done')) doneCount++;
+    });
+    const total = btns.length || 1;
+    const pct = Math.round((doneCount / total) * 100);
+    const pctEl = card.querySelector('.task-card-pct');
+    const fillEl = card.querySelector('.task-progress-fill');
+    if (pctEl) pctEl.textContent = `${doneCount}/${total} · %${pct}`;
+    if (fillEl) fillEl.style.width = `${pct}%`;
+  });
+}
+
+function openTaskCreatorModal(prefillTitle = '') {
+  closeOverlay('attach-menu-overlay');
+  closeOverlay('message-action-overlay');
+  const titleEl = document.getElementById('task-title-input');
+  const itemsEl = document.getElementById('task-items-input');
+  const assigneeEl = document.getElementById('task-assignee-input');
+  const dueEl = document.getElementById('task-due-input');
+  if (titleEl) titleEl.value = prefillTitle ? String(prefillTitle).slice(0, 100) : '';
+  if (itemsEl) itemsEl.value = prefillTitle ? String(prefillTitle).slice(0, 140) : '';
+  if (assigneeEl) assigneeEl.value = '';
+  if (dueEl) dueEl.value = '';
+  document.getElementById('task-card-overlay')?.classList.remove('hidden');
+  setTimeout(() => titleEl?.focus(), 60);
+}
+
+async function sendTaskCard() {
+  if (!state.activeRoom || !state.user) return;
+  const title = document.getElementById('task-title-input')?.value.trim() || '';
+  const assignee = document.getElementById('task-assignee-input')?.value.trim() || '';
+  const dueDate = document.getElementById('task-due-input')?.value.trim() || '';
+  const rawLines = (document.getElementById('task-items-input')?.value || '')
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  try {
+    const payload = buildTaskCardPayload({ title, assignee, dueDate, items: rawLines });
+    closeOverlay('task-card-overlay');
+    const msgInput = document.getElementById('msg-input');
+    if (msgInput) {
+      msgInput.value = payload;
+      await sendMessage();
+    }
+  } catch (err) {
+    showAppToast(err?.message || 'Görev kartı oluşturulamadı.', true);
+  }
+}
+
+async function toggleTaskCardItem(taskId, itemId) {
+  if (!state.activeRoom || !state.user || !taskId || !itemId) return;
+  const prev = Boolean(state.taskToggleOverrides?.[taskId]?.[itemId]);
+  const nextDone = !prev;
+  state.taskToggleOverrides = {
+    ...(state.taskToggleOverrides || {}),
+    [taskId]: { ...(state.taskToggleOverrides?.[taskId] || {}), [itemId]: nextDone },
+  };
+  vaultSet('task_toggle_overrides_v23', state.taskToggleOverrides).catch(() => {});
+  refreshRenderedTaskCard(taskId);
+  try {
+    const wirePayload = buildTaskTogglePayload({
+      taskId,
+      itemId,
+      done: nextDone,
+      by: state.user.display_name || '',
+    });
+    const wire = await encryptOutgoingText(wirePayload, state.activeRoom.room_id, null);
+    if (!state.demoMode) {
+      await apiFetch('/api/messages', {
+        method: 'POST',
+        body: { action: 'send', room_id: state.activeRoom.room_id, content: wire },
+      });
+    }
+  } catch { /* local state already updated */ }
+}
+
+async function generateEphemeralInvite() {
+  const alias = document.getElementById('inv-alias-input')?.value.trim() || state.user?.display_name || 'Quantro Kullanıcısı';
+  const ttlSec = Number(document.getElementById('inv-ttl-select')?.value || 3600);
+  const oneTime = Boolean(document.getElementById('inv-onetime-check')?.checked);
+  const resBox = document.getElementById('inv-result-box');
+  try {
+    let data;
+    if (state.demoMode) {
+      const demoTok = `QINV1.demo_${Date.now().toString(36)}.sealed.token`;
+      data = {
+        invite_token: demoTok,
+        invite_url: `${window.location.origin}/?invite=${demoTok}`,
+        alias,
+        one_time: oneTime,
+        expires_at: new Date(Date.now() + ttlSec * 1000).toISOString(),
+      };
+    } else {
+      data = await apiFetch('/api/rooms', {
+        method: 'POST',
+        body: { action: 'create_invite', alias, ttl_sec: ttlSec, one_time: oneTime },
+      });
+    }
+    state.lastCreatedInvite = data;
+    if (resBox) {
+      const expStr = new Date(data.expires_at).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' });
+      const qrSvg = generateOfflineQrSvg(data.invite_url, 152);
+      resBox.innerHTML = `
+        <div class="inv-qr-wrap">${qrSvg}</div>
+        <div class="inv-meta-line"><strong>${escapeHtml(data.alias)}</strong> · ${data.one_time ? 'Tek kullanımlık' : 'Çoklu kullanım'} · Bitiş: ${escapeHtml(expStr)}</div>
+        <div class="inv-url-code mono">${escapeHtml(data.invite_url)}</div>
+        <button type="button" class="wp-pill-btn active" style="width:100%; margin-top:8px;" data-action="copy-ephemeral-invite">🔗 Şifreli Davet Linkini Kopyala</button>
+      `;
+      resBox.classList.remove('hidden');
+    }
+    showAppToast('Numarasız şifreli davet linki oluşturuldu ✓');
+  } catch (err) {
+    showError('nc-error', err?.message || 'Davet linki oluşturulamadı.');
+  }
+}
+
+async function redeemEphemeralInvite(rawInput) {
+  const token = extractInviteTokenFromInput(rawInput);
+  if (!token) {
+    showError('nc-error', 'Geçerli bir QINV1 davet bağlantısı yapıştırın.');
+    return;
+  }
+  try {
+    if (state.demoMode) {
+      closeOverlay('new-chat-overlay');
+      const id = 'demo-invite-' + Date.now().toString(36);
+      const room = { room_id: id, room_name: 'Anonim Kuantum Davetli', is_direct: true, other_id: 'demo-inv', other_name: 'Anonim Kuantum Davetli', last_at: new Date().toISOString() };
+      state.rooms.unshift(room);
+      state.demoMessages[id] = [];
+      renderRoomList();
+      openRoom(room);
+      showAppToast('Numarasız anonim davet ile sohbet açıldı ✓');
+      return;
+    }
+    const r = await apiFetch('/api/rooms', { method: 'POST', body: { action: 'redeem_invite', invite_token: token } });
+    closeOverlay('new-chat-overlay');
+    await loadRooms();
+    const found = state.rooms.find((x) => x.room_id === r.room?.room_id);
+    if (found) openRoom(found);
+    showAppToast(`${r.invited_by || 'Davetli'} ile numarasız şifreli sohbet başlatıldı ✓`);
+  } catch (err) {
+    showError('nc-error', err?.message || 'Davet bağlantısı kullanılamadı.');
+  }
+}
+
 function openRoomQuickActions(roomId) {
   const r = state.rooms.find((x) => x.room_id === roomId);
   if (!r) return;
@@ -1454,6 +1827,11 @@ function openRoomQuickActions(roomId) {
   document.getElementById('qa-mute-label').textContent = muted ? `Sesi aç (${formatMuteUntilLabel(r)})` : 'Bildirimleri sessize al';
   document.getElementById('qa-archive-label').textContent = r.archived ? 'Arşivden çıkar' : 'Sohbeti arşivle';
   document.getElementById('qa-lock-label').textContent = locked ? 'Sohbet kilidini kaldır' : 'Sohbeti kilitle (PIN)';
+  const shieldLbl = document.getElementById('qa-shield-label');
+  if (shieldLbl) {
+    const sh = isRoomShielded(roomId, state.wpPrefs);
+    shieldLbl.textContent = sh ? '🛡️ Kalkanlı odayı kapat' : '🛡️ Kalkanlı gizli oda aç';
+  }
   document.getElementById('qa-delete-label').textContent = r.is_direct ? 'Sohbeti sil' : 'Gruptan ayrıl ve sil';
 
   const multiBtn = document.getElementById('qa-multiselect-btn');
@@ -1769,6 +2147,21 @@ function openChatInfo(roomId) {
           `<button type="button" class="wp-pill-btn ${curWp === id ? 'active' : ''}" data-action="ci-set-wallpaper" data-arg="${id}">${lbl}</button>`
         ).join('')}
       </div>
+    </div>
+
+    <div class="q-card">
+      <div class="q-card-title"><span>Çalışma Alanı (Klasör Profili)</span></div>
+      <div class="wp-quick-chips">
+        ${WORKSPACE_PROFILES.filter((w) => w.id !== 'all').map((w) => {
+          const curWs = getRoomWorkspace(roomId, state.wpPrefs);
+          return `<button type="button" class="wp-pill-btn ${curWs === w.id ? 'active' : ''}" data-action="set-room-workspace" data-arg="${escapeHtml(roomId)}|${escapeHtml(w.id)}">${w.icon} ${escapeHtml(w.label)}</button>`;
+        }).join('')}
+      </div>
+    </div>
+
+    <div class="wp-sub-row" data-action="toggle-room-shield" data-arg="${escapeHtml(roomId)}">
+      <div class="wp-set-body"><div class="wp-set-title">🛡️ Kalkanlı gizli oda</div><div class="wp-set-sub">${isRoomShielded(roomId, state.wpPrefs) ? 'Android FLAG_SECURE, filigran, pano temizleme ve odak bulanıklaştırma AÇIK' : 'Ekran görüntüsü koruması, dinamik filigran ve otomatik pano temizlemeyi aç'}</div></div>
+      <span class="wp-badge ${isRoomShielded(roomId, state.wpPrefs) ? 'ok' : ''}">${isRoomShielded(roomId, state.wpPrefs) ? 'Korumalı' : 'Kapalı'}</span>
     </div>
 
     <div class="wp-sub-row" data-action="ci-toggle-lock">
@@ -2627,6 +3020,7 @@ async function openRoom(room) {
   document.getElementById('messages').innerHTML = '';
   renderTypingUsers([]);
   applyWallpaper(); cancelReply(); cancelEdit(); renderPinnedBar();
+  syncShieldedRoomUi(room);
   if (msgInputEl) msgInputEl.value = state.draftsByRoom[room.room_id] || '';
   if (!state.demoMode) startRealtimeStream();
   await loadMessages(false);
@@ -2644,6 +3038,7 @@ function renderPinnedBar() {
 
 function closeActiveRoom() {
   state.activeRoom = null;
+  syncShieldedRoomUi(null);
   if (isMobile()) {
     document.getElementById('sidebar').classList.remove('mobile-hidden');
     document.getElementById('chat-pane').classList.add('mobile-hidden');
@@ -2817,7 +3212,9 @@ function attachmentHtml(m, encDescriptor = null) {
   if (m.attachment_type === 'audio') {
     const showTranscript = state.wpPrefs?.voice_transcripts !== false;
     const tx = encDescriptor?.transcript || '';
+    const summary = tx ? summarizeVoiceTranscript(tx) : '';
     return `<audio data-src-path="${escapeHtml(m.attachment_url)}" class="msg-audio" controls></audio>
+      ${summary ? `<div class="voice-summary-pill">🎙️ ${escapeHtml(summary)}</div>` : ''}
       <div class="audio-tools">
         <button type="button" class="audio-speed-btn" data-action="audio-speed" data-arg="${escapeHtml(m.id)}">1x</button>
         ${showTranscript ? `<button type="button" class="audio-speed-btn" data-action="audio-transcript" data-arg="${escapeHtml(m.id)}" data-transcript="${escapeHtml(tx)}">Döküm</button>` : ''}
@@ -2923,6 +3320,23 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
     try { structured = JSON.parse(dec.plaintext); } catch { structured = null; }
   }
 
+  // Fold encrypted task_toggle events silently into live task card state (zero chat clutter)
+  const taskToggle = parseTaskTogglePayload(structured);
+  if (taskToggle) {
+    state.taskToggleOverrides = {
+      ...(state.taskToggleOverrides || {}),
+      [taskToggle.taskId]: {
+        ...(state.taskToggleOverrides?.[taskToggle.taskId] || {}),
+        [taskToggle.itemId]: taskToggle.done,
+      },
+    };
+    refreshRenderedTaskCard(taskToggle.taskId);
+    row.remove();
+    return;
+  }
+
+  const taskCardObj = parseTaskCardPayload(structured);
+
   // Track message cache for export, media gallery, copy, and message info
   const cacheEntry = {
     id: m.id,
@@ -2936,14 +3350,31 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
     attachment_name: m.attachment_name,
     plaintext: (structured?.__qrsa_type === 'timed' || structured?.__qrsa_type === 'reply') ? structured.text
       : (structured?.__qrsa_type === 'sticker' ? `🎨 Çıkartma (${structured.name || 'Sticker'})`
+      : (taskCardObj ? `📋 Görev: ${taskCardObj.title} — ${taskCardObj.items.map((x) => x.text).join(', ')}`
       : (structured?.__qrsa_type === 'contact' ? `Kişi: ${structured.name} (${structured.phone})`
       : (structured?.__qrsa_type === 'location' ? `Konum: ${structured.label} (${structured.lat}, ${structured.lng})`
       : (structured?.__qrsa_type === 'poll' ? `Anket: ${structured.question}`
-      : (structured?.__qrsa_type === 'view_once' ? '[Tek seferlik mesaj]' : dec.plaintext))))),
+      : (structured?.__qrsa_type === 'view_once' ? '[Tek seferlik mesaj]' : dec.plaintext)))))),
   };
   const existingIdx = state.activeMessagesCache.findIndex((x) => x.id === m.id);
   if (existingIdx >= 0) state.activeMessagesCache[existingIdx] = cacheEntry;
   else state.activeMessagesCache.push(cacheEntry);
+
+  // Index decrypted text, task cards, and voice transcripts on-device for instant private global search
+  if (state.activeRoom && m.id && !m.deleted_at) {
+    const rName = getRoomDisplayName(state.activeRoom);
+    const tsMs = m.created_at ? new Date(m.created_at).getTime() : Date.now();
+    if (structured?.transcript) {
+      recordLocalSearchIndex({ msgId: m.id, roomId: state.activeRoom.room_id, roomName: rName, senderName: m.sender, kind: 'voice', text: structured.transcript, ts: tsMs });
+    } else if (taskCardObj) {
+      recordLocalSearchIndex({ msgId: m.id, roomId: state.activeRoom.room_id, roomName: rName, senderName: m.sender, kind: 'task', text: `${taskCardObj.title} ${taskCardObj.assignee || ''} ${taskCardObj.items.map((x) => x.text).join(' ')}`, ts: tsMs });
+    } else if (!structured || structured.__qrsa_type === 'reply' || structured.__qrsa_type === 'timed') {
+      const idxText = structured?.text || dec.plaintext || '';
+      if (idxText && !idxText.startsWith('QRSA1:')) {
+        recordLocalSearchIndex({ msgId: m.id, roomId: state.activeRoom.room_id, roomName: rName, senderName: m.sender, kind: 'text', text: idxText, ts: tsMs });
+      }
+    }
+  }
 
   if (structured?.__qrsa_type === 'timed') {
     row.dataset.expiresAt = String(structured.expiresAt);
@@ -2963,6 +3394,8 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
       <img class="msg-sticker-img" src="${escapeHtml(stickerObj.dataUrl)}" alt="${escapeHtml(stickerObj.name)}" loading="lazy">
       <button type="button" class="sticker-fav-pill" title="Çıkartmalarıma ekle" data-action="save-received-sticker" data-arg="${escapeHtml(m.id)}">★ Kaydet</button>
     </div>`;
+  } else if (taskCardObj) {
+    bodyHtml = buildTaskCardHtml(taskCardObj);
   } else if (isViewOnceMedia) {
     const opened = state.viewedOnceIds.has(m.id);
     if (!opened) {
@@ -3846,6 +4279,8 @@ function setupEventDelegation() {
     const v = document.getElementById('view-once-viewer-overlay');
     if (v && state.activeViewOnceId) v.classList.remove('vo-privacy-blur');
   });
+  document.getElementById('global-search-input')?.addEventListener('input', () => renderGlobalSearchResults());
+
   document.getElementById('sidebar-search-input')?.addEventListener('input', async (ev) => {
     const val = ev.target.value || '';
     state.sidebarSearch = val;
@@ -4277,6 +4712,96 @@ function setupEventDelegation() {
         closeOverlay('room-quick-actions-overlay');
         if (state.quickActionRoomId) await toggleRoomLock(state.quickActionRoomId);
         return;
+      case 'qa-shield':
+        closeOverlay('room-quick-actions-overlay');
+        if (state.quickActionRoomId) toggleRoomShield(state.quickActionRoomId);
+        return;
+      case 'toggle-room-shield': {
+        const rid = arg || state.quickActionRoomId || state.activeRoom?.room_id;
+        if (!rid) return;
+        toggleRoomShield(rid);
+        if (!document.getElementById('chat-info-overlay')?.classList.contains('hidden')) openChatInfo(rid);
+        return;
+      }
+      case 'dismiss-shield-curtain':
+        document.getElementById('shield-privacy-curtain')?.classList.add('hidden');
+        return;
+      case 'select-workspace': {
+        state.activeWorkspace = arg || 'all';
+        renderWorkspaceBar();
+        renderRoomList();
+        return;
+      }
+      case 'toggle-workspace-mute': {
+        const ws = normalizeWorkspaceId(arg);
+        const nextMuted = { ...(state.wpPrefs?.muted_workspaces || {}), [ws]: !state.wpPrefs?.muted_workspaces?.[ws] };
+        persistWpPrefsPatch({ muted_workspaces: nextMuted });
+        renderWorkspaceBar();
+        const lbl = WORKSPACE_PROFILES.find((w) => w.id === ws)?.label || ws;
+        showAppToast(nextMuted[ws] ? `🔕 "${lbl}" çalışma alanı sessize alındı.` : `🔔 "${lbl}" çalışma alanı bildirimleri açıldı.`);
+        return;
+      }
+      case 'set-room-workspace': {
+        const [rid, ws] = String(arg || '').split('|');
+        if (!rid) return;
+        const cleanWs = normalizeWorkspaceId(ws);
+        const nextMap = { ...(state.wpPrefs?.room_workspaces || {}), [rid]: cleanWs };
+        persistWpPrefsPatch({ room_workspaces: nextMap });
+        renderRoomList();
+        if (!document.getElementById('chat-info-overlay')?.classList.contains('hidden')) openChatInfo(rid);
+        const lbl = WORKSPACE_PROFILES.find((w) => w.id === cleanWs)?.label || cleanWs;
+        showAppToast(`Sohbet "${lbl}" çalışma alanına taşındı.`);
+        return;
+      }
+      case 'open-global-search':
+        return openGlobalSearchModal();
+      case 'set-global-search-kind': {
+        state.globalSearchKind = arg || 'all';
+        document.querySelectorAll('#global-search-overlay [data-action="set-global-search-kind"]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.arg === state.globalSearchKind);
+        });
+        renderGlobalSearchResults();
+        return;
+      }
+      case 'jump-global-hit': {
+        const [roomId, msgId] = String(arg || '').split('|');
+        closeOverlay('global-search-overlay');
+        const target = state.rooms.find((x) => x.room_id === roomId);
+        if (target) {
+          await openRoom(target);
+          if (msgId) setTimeout(() => scrollToMessageWithFlash(msgId), 180);
+        }
+        return;
+      }
+      case 'open-task-creator':
+        return openTaskCreatorModal('');
+      case 'create-task-card':
+        return sendTaskCard();
+      case 'toggle-task-item': {
+        ev.stopPropagation();
+        const [taskId, itemId] = String(arg || '').split('|');
+        return toggleTaskCardItem(taskId, itemId);
+      }
+      case 'msg-to-task': {
+        const cached = state.activeMessagesCache.find((m) => m.id === state.actionMessageId);
+        const row = document.querySelector(`[data-message-id="${state.actionMessageId}"]`);
+        const txt = cached?.plaintext || row?.querySelector('.bubble-text')?.textContent || '';
+        return openTaskCreatorModal(txt);
+      }
+      case 'generate-ephemeral-invite':
+        return generateEphemeralInvite();
+      case 'copy-ephemeral-invite': {
+        const url = state.lastCreatedInvite?.invite_url;
+        if (url) {
+          await navigator.clipboard?.writeText(url).catch(() => {});
+          showAppToast('Numarasız şifreli davet linki kopyalandı ✓');
+        }
+        return;
+      }
+      case 'redeem-ephemeral-invite': {
+        const raw = document.getElementById('inv-redeem-input')?.value || '';
+        return redeemEphemeralInvite(raw);
+      }
       case 'qa-pin': {
         const r = state.rooms.find((x) => x.room_id === state.quickActionRoomId); if (!r) return;
         closeOverlay('room-quick-actions-overlay');
@@ -4460,10 +4985,16 @@ function setupEventDelegation() {
         document.querySelector(`[data-message-id="${arg}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         return;
       case 'nc-mode':
-        document.getElementById('nc-tab-direct').classList.toggle('active', arg === 'direct');
-        document.getElementById('nc-tab-group').classList.toggle('active', arg === 'group');
-        document.getElementById('nc-pane-direct').classList.toggle('hidden', arg !== 'direct');
-        document.getElementById('nc-pane-group').classList.toggle('hidden', arg !== 'group');
+        document.getElementById('nc-tab-direct')?.classList.toggle('active', arg === 'direct');
+        document.getElementById('nc-tab-group')?.classList.toggle('active', arg === 'group');
+        document.getElementById('nc-tab-invite')?.classList.toggle('active', arg === 'invite');
+        document.getElementById('nc-pane-direct')?.classList.toggle('hidden', arg !== 'direct');
+        document.getElementById('nc-pane-group')?.classList.toggle('hidden', arg !== 'group');
+        document.getElementById('nc-pane-invite')?.classList.toggle('hidden', arg !== 'invite');
+        if (arg === 'invite') {
+          const al = document.getElementById('inv-alias-input');
+          if (al && !al.value) al.value = state.user?.display_name || '';
+        }
         return;
       case 'start-self-chat': {
         closeOverlay('new-chat-overlay');
@@ -4769,8 +5300,14 @@ function setupEventDelegation() {
         const txt = cached?.plaintext || row?.querySelector('.bubble-text')?.textContent || '';
         closeOverlay('message-action-overlay');
         if (txt) {
+          const shielded = Boolean(state.activeRoom && isRoomShielded(state.activeRoom.room_id, state.wpPrefs));
           await navigator.clipboard?.writeText(txt).catch(() => {});
-          showAppToast('Mesaj kopyalandı.');
+          if (shielded) {
+            scheduleClipboardAutoWipe(txt);
+            showAppToast('Mesaj kopyalandı (Kalkanlı oda: pano 30 sn sonra otomatik temizlenir).');
+          } else {
+            showAppToast('Mesaj kopyalandı.');
+          }
         }
         return;
       }
@@ -5185,6 +5722,18 @@ if (typeof window !== 'undefined') {
     window.addEventListener('error', (ev) => reportClientTelemetry('client_error', ev?.message));
     window.addEventListener('unhandledrejection', (ev) => reportClientTelemetry('unhandled_rejection', ev?.reason?.message || ev?.reason));
     window.addEventListener('keydown', (e) => {
+      if (state.activeRoom && isRoomShielded(state.activeRoom.room_id, state.wpPrefs) && isScreenshotShortcut(e)) {
+        e.preventDefault();
+        triggerShieldCurtain('Ekran görüntüsü kısayolu algılandı — kalkanlı gizli oda içeriği anında koruma altına alındı.');
+        showAppToast('🛡️ Kalkanlı gizli odada ekran görüntüsü koruması tetiklendi.', true);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+        if (!state.user) return;
+        e.preventDefault();
+        openGlobalSearchModal();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         const search = document.getElementById('sidebar-search-input');
         if (!search || !state.user) return;
@@ -5195,6 +5744,14 @@ if (typeof window !== 'undefined') {
         }
         search.focus();
         search.select();
+      }
+    });
+    window.addEventListener('blur', () => {
+      triggerShieldCurtain('Pencere odağını kaybetti — gizli sohbet içeriği koruma perdesiyle gizlendi.');
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        triggerShieldCurtain('Uygulama arka plana alındı — kalkanlı gizli oda içeriği korundu.');
       }
     });
     setupEventDelegation();

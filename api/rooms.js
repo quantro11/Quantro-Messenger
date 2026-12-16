@@ -2,6 +2,8 @@ import {
   applySecurityHeaders,
   buildSetCookieHeader,
   checkRateLimitDistributed,
+  consumeInviteJtiDistributed,
+  createSignedInviteToken,
   isTrustedOrigin,
   parseJsonBody,
   signSessionToken,
@@ -9,6 +11,7 @@ import {
   validateHexColor,
   validatePhone,
   validateUuid,
+  verifySignedInviteToken,
 } from './_security.js';
 import { callSupabaseRpc, getSupabaseConfig } from './_supabase.js';
 import { ensureFreshDbSession } from './auth.js';
@@ -254,6 +257,55 @@ export default async function handler(req, res) {
       if (!listId) return res.status(400).json({ ok: false, error: 'Geçersiz liste ID' });
       await callSupabaseRpc('delete_contact_list', { p_list_id: listId }, token);
       return res.status(200).json({ ok: true });
+    }
+
+    if (action === 'create_invite') {
+      const alias = validateDisplayName(body.alias || session.name || 'Quantro Kullanıcısı');
+      if (!alias) return res.status(400).json({ ok: false, error: 'Geçersiz takma ad' });
+      const ALLOWED_INVITE_TTLS = new Set([900, 3600, 86400, 604800]);
+      const ttlSec = ALLOWED_INVITE_TTLS.has(Number(body.ttl_sec)) ? Number(body.ttl_sec) : 3600;
+      const oneTime = body.one_time !== false;
+      const created = createSignedInviteToken({
+        uid: session.uid,
+        phone: session.phone,
+        alias,
+        ttlSec,
+        oneTime,
+      });
+      const originBase = 'https://quantro-messenger.vercel.app';
+      return res.status(200).json({
+        ok: true,
+        invite_token: created.token,
+        invite_url: `${originBase}/?invite=${encodeURIComponent(created.token)}`,
+        alias: created.alias,
+        one_time: created.oneTime,
+        expires_at: created.expiresAt,
+      });
+    }
+
+    if (action === 'redeem_invite') {
+      const rawToken = String(body.invite_token || '').trim();
+      const invite = verifySignedInviteToken(rawToken);
+      if (!invite) {
+        return res.status(410).json({ ok: false, error: 'Davet bağlantısı geçersiz veya süresi dolmuş.' });
+      }
+      if (invite.phone === session.phone || (invite.uid && invite.uid === session.uid)) {
+        return res.status(400).json({ ok: false, error: 'Kendi davet bağlantınızla sohbet başlatamazsınız.' });
+      }
+      if (invite.oneTime) {
+        const remainingTtl = Math.max(60, invite.exp - Math.floor(Date.now() / 1000));
+        const fresh = await consumeInviteJtiDistributed(invite.jti, remainingTtl);
+        if (!fresh) {
+          return res.status(410).json({ ok: false, error: 'Bu tek kullanımlık davet bağlantısı daha önce kullanılmış.' });
+        }
+      }
+      const data = await callSupabaseRpc('find_or_create_direct_room', { p_other_phone: invite.phone }, token);
+      return res.status(200).json({
+        ok: true,
+        room: Array.isArray(data) ? data[0] : data,
+        invited_by: invite.alias,
+        one_time: invite.oneTime,
+      });
     }
 
     return res.status(400).json({ ok: false, error: 'Geçersiz action' });

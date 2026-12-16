@@ -1814,3 +1814,151 @@ body.theme-light .incoming-call-banner {
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65); border: 2px solid rgba(255, 255, 255, 0.14);
 }
 .sched-presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 6px; }
+
+/* ======================= v23.0 BEYOND-WHATSAPP SUITE ======================= */
+
+/* 1. Multi-Workspace Profile Bar */
+.workspace-bar {
+  display: flex; align-items: center; gap: 6px; padding: 8px 14px 2px;
+  overflow-x: auto; scrollbar-width: none;
+}
+.workspace-bar::-webkit-scrollbar { display: none; }
+.ws-pill {
+  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--muted);
+  border-radius: 999px; padding: 5px 11px; font-family: inherit; font-size: 12px; font-weight: 600;
+  cursor: pointer; transition: background .15s, border-color .15s, color .15s;
+}
+.ws-pill:hover { color: var(--text); border-color: var(--line-strong); }
+.ws-pill.active {
+  background: var(--accent-soft-strong); border-color: var(--accent-border); color: var(--text);
+}
+.ws-pill.muted { opacity: 0.78; }
+.ws-mute-dot { font-size: 10.5px; }
+.ws-mute-toggle {
+  margin-left: auto; flex-shrink: 0; border: 1px solid var(--line-strong);
+  background: transparent; color: var(--muted); border-radius: 999px;
+  padding: 4px 10px; font-family: inherit; font-size: 11px; font-weight: 600; cursor: pointer;
+}
+.ws-mute-toggle:hover { color: var(--text); background: var(--panel-hover); }
+
+/* 2. E2EE Mini Task / Decision Cards */
+.task-card {
+  min-width: 240px; max-width: 320px; border-radius: 14px;
+  border: 1px solid var(--line-strong); background: rgba(15, 20, 32, 0.55);
+  padding: 11px 12px; display: flex; flex-direction: column; gap: 8px;
+}
+:root[data-theme="light"] .task-card { background: rgba(241, 245, 249, 0.9); }
+.task-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.task-card-badge {
+  font-size: 10px; font-weight: 700; letter-spacing: .04em; color: var(--accent);
+  background: var(--accent-soft); border: 1px solid var(--accent-border);
+  border-radius: 999px; padding: 2px 8px;
+}
+.task-card-pct { font-size: 11px; color: var(--ok); font-weight: 600; }
+.task-card-title { font-size: 14px; font-weight: 600; color: var(--text); line-height: 1.3; }
+.task-card-meta { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11.5px; color: var(--muted); }
+.task-progress-track { height: 5px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.task-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--ok)); transition: width .22s var(--ease); }
+.task-items-list { display: flex; flex-direction: column; gap: 5px; }
+.task-item-btn {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+  border-radius: 10px; padding: 7px 9px; font-family: inherit; font-size: 12.5px; cursor: pointer;
+  transition: background .14s, border-color .14s, opacity .14s;
+}
+.task-item-btn:hover { border-color: var(--accent-border); background: var(--panel-hover); }
+.task-item-btn.done { opacity: 0.72; }
+.task-item-btn.done .task-item-text { text-decoration: line-through; color: var(--muted); }
+.task-check {
+  width: 18px; height: 18px; border-radius: 6px; flex-shrink: 0;
+  border: 1.5px solid var(--line-strong); display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; color: #052e16;
+}
+.task-item-btn.done .task-check { background: var(--ok); border-color: var(--ok); }
+
+/* 3. On-Device Global E2EE & Voice Transcript Search + Voice Summary */
+.voice-summary-pill {
+  margin-top: 6px; padding: 6px 9px; border-radius: 10px; font-size: 11.5px; line-height: 1.35;
+  background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--text);
+}
+.global-search-sheet { max-height: 82vh; display: flex; flex-direction: column; }
+.gs-filter-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.gs-results-list {
+  display: flex; flex-direction: column; gap: 7px; overflow-y: auto; max-height: 46vh; padding: 2px 0;
+}
+.gs-hint { font-size: 11.5px; color: var(--muted); margin-bottom: 2px; }
+.gs-empty { font-size: 13px; color: var(--muted); text-align: center; padding: 24px 10px; line-height: 1.5; }
+.gs-hit {
+  width: 100%; text-align: left; border: 1px solid var(--line); background: var(--panel-2);
+  border-radius: 12px; padding: 10px 12px; cursor: pointer; font-family: inherit;
+  transition: border-color .15s, background .15s;
+}
+.gs-hit:hover { border-color: var(--accent-border); background: var(--panel-hover); }
+.gs-hit-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.gs-hit-room { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.gs-hit-kind {
+  font-size: 10.5px; font-weight: 600; color: var(--accent); background: var(--accent-soft);
+  border-radius: 999px; padding: 2px 8px;
+}
+.gs-hit-text { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+
+/* 4. Ephemeral Phone-Free Invite Links */
+.invite-info-box {
+  font-size: 12.5px; color: var(--muted); line-height: 1.45;
+  padding: 10px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line);
+  margin-bottom: 10px;
+}
+.invite-select {
+  width: 100%; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line-strong);
+  background: var(--bg-subtle); color: var(--text); font-family: inherit; font-size: 13.5px;
+}
+.invite-check-box {
+  display: inline-flex; align-items: center; gap: 7px; align-self: flex-end;
+  padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2);
+  font-size: 12.5px; color: var(--text); cursor: pointer;
+}
+.invite-result-box {
+  margin-top: 12px; padding: 12px; border-radius: 14px; border: 1px solid var(--accent-border);
+  background: var(--panel-2); text-align: center;
+}
+.inv-qr-wrap {
+  display: inline-flex; padding: 8px; border-radius: 14px; background: #fff; margin-bottom: 8px;
+}
+.inv-meta-line { font-size: 12px; color: var(--text); margin-bottom: 6px; }
+.inv-url-code {
+  font-size: 11px; color: var(--muted); word-break: break-all; padding: 6px 8px;
+  border-radius: 8px; background: var(--bg-subtle); border: 1px solid var(--line);
+}
+.invite-divider {
+  text-align: center; font-size: 11.5px; color: var(--muted); margin: 14px 0 8px;
+}
+
+/* 5. Shielded Secret Room (Screenshot/Clipboard Guard + Forensic Watermark + Blur Curtain) */
+.room-shield-badge {
+  display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;
+  font-size: 10.5px; font-weight: 700; color: #34d399;
+  background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(52, 211, 153, 0.35);
+  border-radius: 999px; padding: 2px 8px;
+}
+.shielded-room-active .messages {
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.shield-watermark {
+  position: absolute; inset: 56px 0 64px 0; pointer-events: none; z-index: 4;
+  overflow: hidden; display: grid; grid-template-columns: repeat(2, 1fr); align-content: space-around;
+  opacity: 0.085; transform: rotate(-18deg); font-family: ui-monospace, monospace;
+  font-size: 12px; font-weight: 700; color: var(--text); text-align: center;
+}
+.shield-privacy-curtain {
+  position: absolute; inset: 0; z-index: 40;
+  background: rgba(6, 8, 12, 0.88); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.shield-curtain-card {
+  max-width: 340px; text-align: center; padding: 24px 20px; border-radius: 20px;
+  border: 1px solid rgba(52, 211, 153, 0.35); background: var(--panel);
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+.shield-curtain-title { font-size: 16px; font-weight: 700; color: var(--text); }
+.shield-curtain-sub { font-size: 13px; color: var(--muted); line-height: 1.45; }

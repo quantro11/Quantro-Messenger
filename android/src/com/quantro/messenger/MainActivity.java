@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -337,6 +338,23 @@ public final class MainActivity extends Activity {
                     webView.reload();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public boolean isScreenShieldSupported() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean setScreenShield(final boolean enabled) {
+            mainHandler.post(() -> {
+                if (enabled) {
+                    getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                } else {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                }
+            });
+            return true;
         }
 
         @JavascriptInterface

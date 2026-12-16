@@ -2,6 +2,20 @@
 
 Tüm önemli değişiklikler [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) ve [SemVer](https://semver.org/) standartlarına göre kaydedilir.
 
+## [23.0.0] — 2026-12-16 (Beyond-WhatsApp Value Suite: Workspaces, E2EE Task Cards, Global Voice/Text Search, Ephemeral Invites & Android FLAG_SECURE Shielded Rooms)
+
+### Added
+- **Çoklu Çalışma Alanı Profilleri (`js/pro-features.js`, `js/app.js`, `index.html`):**
+  - Kenar çubuğu üstünde `🌐 Tümü`, `💼 İş`, `🏡 Aile`, `✨ Kişisel` çalışma alanı çubuğu, sohbet başına alan atama ve her çalışma alanı için bağımsız tek dokunuşlu bildirim susturma.
+- **Sohbet İçi Şifreli E2EE Görev / Karar Kartları (`task_card` & `task_toggle`):**
+  - Ekle (`+`) menüsünden veya herhangi bir mesajı `📋 Göreve Dönüştür` ile sorumlu, son tarih, canlı ilerleme yüzdesi ve karşılıklı anlık senkronize olan onay kutulu şifreli görev kartları.
+- **Cihaz İçi Küresel E2EE & Sesli Mesaj Dökümü Arama (`Ctrl+Shift+F`, `#global-search-overlay`):**
+  - Sunucuya tek bir düz metin göndermeden tüm sohbetlerdeki mesajları, görev kartlarını ve sesli mesaj dökümlerini yerelde indeksler ve anında eşleşen mesaja zıplar; sesli mesajlara otomatik tek satırlık özet çipi ekler.
+- **Telefon Numarası Paylaşmadan Anonim / Tek Kullanımlık Davet Linkleri (`api/_security.js`, `api/rooms.js`, `#nc-pane-invite`):**
+  - AES-256-GCM şifreli `QINV1` davet jetonları (`15 dk`, `1 saat`, `24 saat`, `7 gün`, tek kullanımlık Upstash/dağıtık koruma) ve çevrimdışı QR kodu; davet edenin telefon numarası linkte asla açık görünmez.
+- **Kalkanlı Gizli Oda & Yerel Android `FLAG_SECURE` Köprüsü (`MainActivity.java`, `js/app.js`, `js/wp-settings.js`):**
+  - Oda bazlı veya uygulama geneli `setScreenShield(true)` Android `WindowManager.LayoutParams.FLAG_SECURE` ekran görüntüsü/kayıt engeli, dinamik adli filigran, pencere odak kaybında anında bulanık koruma perdesi, ekran görüntüsü kısayol algılama ve 30 saniyede otomatik pano temizleme.
+
 ## [22.0.0] — 2026-12-15 (True OTA In-App Updates, Password Reset DB Fix, WhatsApp Notifications/Calls, Sticker Studio & Pro Productivity)
 
 ### Fixed

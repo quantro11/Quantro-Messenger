@@ -1,20 +1,20 @@
 {
-  "latest_version": "22.0.0",
-  "version_code": 22000,
-  "release_date": "2026-12-15",
+  "latest_version": "23.0.0",
+  "version_code": 23000,
+  "release_date": "2026-12-16",
   "channel": "stable",
   "min_supported_version": "10.0.0",
   "mandatory": false,
   "landing_url": "/tanitim/",
   "github_release_url": "https://github.com/quantro11/Quantro-Messenger/releases",
   "apk": {
-    "filename": "quantro-messenger-v22.0.0.apk",
-    "url": "/downloads/quantro-messenger-v22.0.0.apk",
+    "filename": "quantro-messenger-v23.0.0.apk",
+    "url": "/downloads/quantro-messenger-v23.0.0.apk",
     "latest_url": "/downloads/quantro-messenger-latest.apk",
     "package_id": "com.quantro.messenger",
     "size_bytes": 54081,
     "size_label": "52.8 KB",
-    "sha256": "92f867f0c6ab8fd245808562a5ea4b5b3ccf61da50098be5c8b34a97e7cc5467",
+    "sha256": "f9c70e2766f1102f09ff4262080f6156fe6a2ff911b2b4214331263d4a6b9b8b",
     "min_android": "Android 8.0+ (API 26)",
     "target_android": "Android 14 (API 34)",
     "signed_schemes": [
@@ -23,10 +23,23 @@
     ]
   },
   "web": {
-    "version": "22.0.0",
-    "sw_cache": "quantro-messenger-v22.0.0"
+    "version": "23.0.0",
+    "sw_cache": "quantro-messenger-v23.0.0"
   },
   "releases": [
+    {
+      "version": "23.0.0",
+      "version_code": 23000,
+      "date": "2026-12-16",
+      "title": "WhatsApp Ötesi Katma Değer Paketi: Çalışma Alanları, E2EE Görevler, Kalkanlı Odalar & Anonim Davetler",
+      "highlights": [
+        "Çoklu Çalışma Alanı (Tümü · İş · Aile · Kişisel): her alan için ayrı filtre ve tek dokunuşlu bildirim susturma profili",
+        "Sohbet içi şifreli E2EE Görev / Karar Kartları: canlı ilerleme çubuğu, sorumlu, son tarih, tıklanabilir maddeler ve mesajdan göreve dönüştürme",
+        "Cihaz içi küresel E2EE & sesli mesaj dökümü tam metin arama (Ctrl+Shift+F) + sesli mesaj tek satırlık özet çipi",
+        "Telefon numarası paylaşmadan AES-256-GCM şifreli tek kullanımlık / süreli anonim davet linkleri ve çevrimdışı QR kodu",
+        "Kalkanlı Gizli Oda: Android FLAG_SECURE ekran görüntüsü/kayıt engeli, dinamik adli filigran, pencere odak bulanıklaştırma ve 30 sn otomatik pano temizleme"
+      ]
+    },
     {
       "version": "22.0.0",
       "version_code": 22000,
@@ -90,8 +103,8 @@
     }
   ],
   "ota": {
-    "version": "22.0.0",
-    "build_id": "v22.0.0-f4650632",
+    "version": "23.0.0",
+    "build_id": "v23.0.0-61264721",
     "requires_apk_update": false
   }
 }

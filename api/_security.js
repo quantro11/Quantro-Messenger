@@ -487,3 +487,91 @@ export function buildClearCookieHeader(isSecure = true) {
   if (isSecure) attrs.push('Secure');
   return attrs.join('; ');
 }
+
+// ---------------- AES-256-GCM Encrypted Ephemeral Anonymous Invite Tokens (v23) ----------------
+// Phone number & internal UID stay 100% encrypted inside the invite URL — never readable by clients.
+
+const redeemedInviteJtis = new Map();
+const MAX_REDEEMED_JTIS = 5000;
+const INVITE_AAD = Buffer.from('QRSA-V23-EPHEMERAL-INVITE', 'utf8');
+
+export function createSignedInviteToken(
+  { uid, phone, alias, ttlSec = 3600, oneTime = true },
+  nowSec = Math.floor(Date.now() / 1000),
+) {
+  const cleanPhone = validatePhone(phone);
+  const cleanAlias = validateDisplayName(alias) || 'Quantro Kullanıcısı';
+  if (!cleanPhone) throw new Error('Geçersiz davet oluşturucu kimliği');
+  const safeTtl = Math.max(300, Math.min(7 * 86400, Number(ttlSec) || 3600));
+  const jti = randomBytes(12).toString('base64url');
+  const key = deriveCookieKey();
+  const iv = randomBytes(12);
+  const body = {
+    v: 1,
+    jti,
+    uid: String(uid || ''),
+    phone: cleanPhone,
+    alias: cleanAlias,
+    oneTime: Boolean(oneTime),
+    iat: nowSec,
+    exp: nowSec + safeTtl,
+  };
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(INVITE_AAD);
+  const ct = Buffer.concat([cipher.update(JSON.stringify(body), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    token: `QINV1.${iv.toString('base64url')}.${tag.toString('base64url')}.${ct.toString('base64url')}`,
+    jti,
+    alias: cleanAlias,
+    oneTime: Boolean(oneTime),
+    expiresAt: new Date((nowSec + safeTtl) * 1000).toISOString(),
+  };
+}
+
+export function verifySignedInviteToken(rawToken, nowSec = Math.floor(Date.now() / 1000)) {
+  if (typeof rawToken !== 'string') return null;
+  const trimmed = rawToken.trim();
+  if (!trimmed.startsWith('QINV1.') || trimmed.length > 1024) return null;
+  const parts = trimmed.split('.');
+  if (parts.length !== 4) return null;
+  try {
+    const key = deriveCookieKey();
+    const iv = Buffer.from(parts[1], 'base64url');
+    const tag = Buffer.from(parts[2], 'base64url');
+    const ct = Buffer.from(parts[3], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(INVITE_AAD);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(plain);
+    if (!parsed || parsed.v !== 1 || !parsed.jti || !parsed.phone || !parsed.exp || nowSec > parsed.exp) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function consumeInviteJtiDistributed(jti, ttlSec = 86400) {
+  const key = String(jti || '').trim();
+  if (!key) return false;
+  const safeTtl = Math.max(60, Math.min(7 * 86400, Number(ttlSec) || 86400));
+  const redisRes = await redisPipeline([['SET', `invused:${key}`, '1', 'EX', safeTtl, 'NX']]);
+  if (redisRes) {
+    return redisRes?.[0]?.result === 'OK';
+  }
+  const now = Date.now();
+  for (const [k, expMs] of redeemedInviteJtis.entries()) {
+    if (expMs <= now) redeemedInviteJtis.delete(k);
+  }
+  if (redeemedInviteJtis.has(key)) return false;
+  if (redeemedInviteJtis.size >= MAX_REDEEMED_JTIS) {
+    const oldest = redeemedInviteJtis.keys().next().value;
+    if (oldest !== undefined) redeemedInviteJtis.delete(oldest);
+  }
+  redeemedInviteJtis.set(key, now + safeTtl * 1000);
+  return true;
+}

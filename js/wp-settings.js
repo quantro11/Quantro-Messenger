@@ -874,6 +874,8 @@ export function createWhatsAppSettingsController(ctx) {
     if (route === 'privacy:advanced') {
       setDetailTitle('Gelişmiş gizlilik');
       box.innerHTML = `
+        ${toggleHtml('🛡️ Tüm uygulamada ekran görüntüsü koruması', 'Android cihazlarda işletim sistemi düzeyinde (FLAG_SECURE) ekran görüntüsü ve ekran kaydını engeller; masaüstünde pencere bulanıklaştırma korumasını açar.', 'global_screen_shield', Boolean(prefs.global_screen_shield))}
+        ${toggleHtml('🧹 Kalkanlı odalarda otomatik pano temizleme (30 sn)', 'Kalkanlı gizli bir sohbetten kopyalanan metinler 30 saniye sonra panodan otomatik temizlenir.', 'clipboard_auto_wipe', prefs.clipboard_auto_wipe !== false)}
         ${toggleHtml('Aramalarda IP adresini koru', 'WebRTC aramalarında doğrudan P2P yerine aktarım (relay) tercih ederek IP adresinizin karşı tarafa görünmesini zorlaştırır.', 'protect_ip_calls', prefs.protect_ip_calls)}
         ${toggleHtml('Bağlantı önizlemelerini devre dışı bırak', 'Sohbetlerde gönderilen linkler için harici sunuculara önizleme isteği yapılmaz (IP sızıntısı önlenir).', 'disable_link_previews', prefs.disable_link_previews)}
         ${toggleHtml('Bilinmeyen hesap mesajlarını engelle', 'Rehberinizde olmayan hesaplardan yüksek hacimli mesaj gelirse otomatik engeller.', 'block_unknown_messages', prefs.block_unknown_messages)}`;
@@ -1439,7 +1441,7 @@ export function createWhatsAppSettingsController(ctx) {
         ${subRowHtml('Kötüye Kullanım / İhlal Bildir', 'Spam, taciz veya güvenlik ihlali raporla', 'help:report')}
         ${subRowHtml('Koşullar ve KVKK Gizlilik İlkesi', '6698 sayılı KVKK Aydınlatma Metni & Kullanım Koşulları', 'help:terms')}
         ${subRowHtml('Güvenlik Denetim Günlüğü', 'Hesabınızdaki giriş, cihaz ve kilit olayları (Audit Log)', 'help:audit', 'Canlı')}
-        ${subRowHtml('Uygulama güncellemeleri', 'Yeni sürüm denetle ve uygulama içi OTA güncelle', 'updates', 'v22.0')}
+        ${subRowHtml('Uygulama güncellemeleri', 'Yeni sürüm denetle ve uygulama içi OTA güncelle', 'updates', 'v23.0')}
         ${subRowHtml('Uygulama bilgisi', 'Quantro Messenger v21.0.0 · Sistem durumu', 'help:info')}`;
       return;
     }
@@ -2306,6 +2308,13 @@ export function createWhatsAppSettingsController(ctx) {
       if (arg === 'enter_to_send_db') { await ctx.saveDbSettings({ enter_to_send: checked }); return; }
       if (arg === 'reduce_motion_db') { await ctx.saveDbSettings({ reduce_motion: checked }); return; }
       await ctx.patchPrefs({ [arg]: checked });
+      if (arg === 'global_screen_shield') {
+        try {
+          if (typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.setScreenShield === 'function') {
+            window.QuantroAndroid.setScreenShield(checked);
+          }
+        } catch { /* non-Android */ }
+      }
       if (arg === 'use_device_language' && checked) {
         const navLang = (navigator.language || 'tr').slice(0, 2).toLowerCase();
         const supported = LANGUAGES.some((l) => l.code === navLang) ? navLang : 'tr';
