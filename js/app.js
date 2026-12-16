@@ -2751,23 +2751,6 @@ function buildViewOnceCardHtml(msgId, { opened = false, mediaType = null } = {})
   </button>`;
 }
 
-function startViewOnceCountdown(totalSec = 20) {
-  if (state.viewOnceCountdownInterval) clearInterval(state.viewOnceCountdownInterval);
-  const fillEl = document.getElementById('vo-progress-fill');
-  const txtEl = document.getElementById('vo-countdown-text');
-  const startMs = Date.now();
-  const totalMs = totalSec * 1000;
-  if (fillEl) { fillEl.style.transition = 'none'; fillEl.style.transform = 'scaleX(1)'; }
-  if (txtEl) txtEl.textContent = `${totalSec} sn`;
-  state.viewOnceCountdownInterval = setInterval(() => {
-    const elapsed = Date.now() - startMs;
-    const remain = Math.max(0, totalMs - elapsed);
-    if (fillEl) fillEl.style.transform = `scaleX(${(remain / totalMs).toFixed(4)})`;
-    if (txtEl) txtEl.textContent = `${Math.ceil(remain / 1000)} sn`;
-    if (remain <= 0) closeViewOnceViewer();
-  }, 100);
-}
-
 async function openViewOnceViewer(msgId) {
   if (!msgId || state.viewedOnceIds.has(msgId)) return;
   const entry = state.viewOnceRegistry[msgId];
@@ -2779,7 +2762,6 @@ async function openViewOnceViewer(msgId) {
   const avEl = document.getElementById('vo-sender-avatar');
   const nameEl = document.getElementById('vo-sender-name');
   const metaEl = document.getElementById('vo-sender-meta');
-  const fillEl = document.getElementById('vo-progress-fill');
   const txtEl = document.getElementById('vo-countdown-text');
   if (!viewer || !stage) return;
 
@@ -2791,21 +2773,25 @@ async function openViewOnceViewer(msgId) {
   }
   if (nameEl) nameEl.textContent = senderName;
   if (metaEl) metaEl.textContent = `${timeStr ? timeStr + ' · ' : ''}Uçtan uca şifreli`;
-  if (fillEl) fillEl.style.transform = 'scaleX(1)';
   if (txtEl) txtEl.textContent = 'Tek seferlik';
 
   viewer.classList.remove('hidden', 'vo-privacy-blur');
+  try {
+    if (typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.setScreenShield === 'function') {
+      window.QuantroAndroid.setScreenShield(true);
+    }
+  } catch { /* non-Android */ }
 
   if (entry.kind === 'text') {
     const txt = entry.text || '';
     const emojiCnt = countStandaloneEmojis(txt);
     const jumboCls = emojiCnt >= 1 && emojiCnt <= 3 ? ' vo-jumbo' : '';
     stage.innerHTML = `<div class="vo-text-card${jumboCls}">${formatMessageMarkdown(txt)}</div>`;
-    startViewOnceCountdown(20);
     return;
   }
 
   // View-Once E2EE Media: decrypt strictly on-demand in RAM, NEVER store in decryptedBlobUrls!
+  // Zero time limit: stays open until the user explicitly closes it.
   stage.innerHTML = '<div class="vo-loading">Şifreli medya bellek içinde çözülüyor...</div>';
   try {
     const m = entry.message;
@@ -2834,14 +2820,12 @@ async function openViewOnceViewer(msgId) {
 
     if (m.attachment_type === 'image') {
       stage.innerHTML = `<img src="${blobUrl}" class="vo-media-img" alt="Tek seferlik fotoğraf" draggable="false">${captionHtml}`;
-      startViewOnceCountdown(20);
     } else if (m.attachment_type === 'video') {
       stage.innerHTML = `<video src="${blobUrl}" class="vo-media-video" controls controlsList="nodownload" autoplay playsinline></video>${captionHtml}`;
     } else if (m.attachment_type === 'audio') {
       stage.innerHTML = `<div class="vo-text-card"><audio src="${blobUrl}" controls controlsList="nodownload" autoplay style="width:100%;"></audio></div>${captionHtml}`;
     } else {
       stage.innerHTML = `<div class="vo-text-card">${escapeHtml(m.attachment_name || 'Tek seferlik dosya')}</div>${captionHtml}`;
-      startViewOnceCountdown(20);
     }
   } catch (err) {
     stage.innerHTML = `<div class="vo-loading">Şifreli medya çözülemedi: ${escapeHtml(err.message)}</div>`;
@@ -2865,6 +2849,7 @@ async function closeViewOnceViewer() {
   const stage = document.getElementById('vo-stage');
   if (viewer) viewer.classList.add('hidden');
   if (stage) stage.innerHTML = '';
+  syncShieldedRoomUi(state.activeRoom);
 
   if (msgId) {
     const entry = state.viewOnceRegistry[msgId];

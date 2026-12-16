@@ -178,4 +178,11 @@ describe('Quantro v23.0 — Beyond-WhatsApp Value Suite (Workspaces, E2EE Tasks,
     assert.equal(/\b(eval|Function|alert|confirm|prompt)\s*\(/.test(proSrc), false);
     assert.equal(/supabase\.co/i.test(proSrc), false);
   });
+
+  it('6. View-Once messages have ZERO countdown / time limit (stay open until explicitly closed)', () => {
+    const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
+    assert.equal(appSrc.includes('startViewOnceCountdown'), false, 'View-once messages must not enforce a countdown timer');
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    assert.ok(html.includes('vo-progress-track hidden'), 'Countdown progress bar should be hidden');
+  });
 });
