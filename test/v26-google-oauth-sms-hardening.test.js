@@ -1,0 +1,243 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+
+import authHandler, {
+  buildGoogleAuthorizationUrl,
+  decodeAndVerifyGoogleIdTokenClaims,
+} from '../api/auth.js';
+import otpHandler, {
+  createOtpChallenge,
+  getSmsProviderStatus,
+  verifyOtpChallenge,
+} from '../api/otp.js';
+import {
+  OAUTH_STATE_COOKIE_NAME,
+  signOAuthStateToken,
+  verifyOAuthStateToken,
+} from '../api/_security.js';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+
+function mockRes() {
+  const r = { statusCode: 200, headers: {}, body: null, ended: false };
+  r.setHeader = (k, v) => { r.headers[k.toLowerCase()] = v; };
+  r.status = (c) => { r.statusCode = c; return r; };
+  r.json = (obj) => { r.body = obj; r.ended = true; return r; };
+  r.end = () => { r.ended = true; return r; };
+  return r;
+}
+
+describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening & Real SMS OTP', () => {
+  it('1. Production OTP fails closed (503) without SMS provider — ZERO previewCode account-takeover leak', async () => {
+    const prevVercel = process.env.VERCEL;
+    const prevSecret = process.env.QUANTRO_SESSION_SECRET;
+    const smsKeys = [
+      'NETGSM_USERCODE', 'NETGSM_PASSWORD', 'NETGSM_MSGHEADER',
+      'ILETIMERKEZI_API_KEY', 'ILETIMERKEZI_API_HASH', 'ILETIMERKEZI_SENDER',
+      'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM_NUMBER',
+      'VONAGE_API_KEY', 'VONAGE_API_SECRET', 'SMS_WEBHOOK_URL',
+    ];
+    const saved = Object.fromEntries(smsKeys.map((k) => [k, process.env[k]]));
+    try {
+      for (const k of smsKeys) delete process.env[k];
+      process.env.VERCEL = '1';
+      process.env.QUANTRO_SESSION_SECRET = 'test-prod-secret-v26-32bytes-minimum!!';
+
+      const res = mockRes();
+      await otpHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app' },
+        socket: { remoteAddress: '10.26.0.1' },
+        body: { action: 'request', phone: '+905331234567', purpose: 'reset_password' },
+      }, res);
+      assert.equal(res.statusCode, 503);
+      assert.equal(res.body.code, 'SMS_NOT_CONFIGURED');
+      assert.equal(res.body.previewCode, undefined, 'Production must NEVER leak previewCode');
+
+      // Detect İleti Merkezi & Vonage alongside Netgsm & Twilio
+      process.env.ILETIMERKEZI_API_KEY = 'ik_key';
+      process.env.ILETIMERKEZI_API_HASH = 'ik_hash';
+      process.env.ILETIMERKEZI_SENDER = 'QUANTRO';
+      assert.deepEqual(getSmsProviderStatus(), { configured: true, provider: 'iletimerkezi' });
+      delete process.env.ILETIMERKEZI_API_KEY;
+      process.env.VONAGE_API_KEY = 'vk';
+      process.env.VONAGE_API_SECRET = 'vs';
+      assert.deepEqual(getSmsProviderStatus(), { configured: true, provider: 'vonage' });
+    } finally {
+      if (prevVercel === undefined) delete process.env.VERCEL; else process.env.VERCEL = prevVercel;
+      if (prevSecret === undefined) delete process.env.QUANTRO_SESSION_SECRET; else process.env.QUANTRO_SESSION_SECRET = prevSecret;
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+    }
+  });
+
+  it('2. OTP purpose binding, delivery check & single-use anti-replay block token reuse on password reset', async () => {
+    const phone = '+905349998877';
+
+    // Register local test account
+    const reg = mockRes();
+    await authHandler({
+      method: 'POST',
+      headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+      socket: { remoteAddress: '10.26.0.2' },
+      body: { action: 'register', display_name: 'Deniz Kaya', username: 'deniz_v26', phone, password: 'StrongPassword26!' },
+    }, reg);
+    assert.equal(reg.statusCode, 200);
+
+    // OTP issued for 'register' MUST fail purpose check for 'reset_password'
+    const regOtp = createOtpChallenge(phone, Date.now(), { purpose: 'register', delivery: 'sms' });
+    const badPurpose = verifyOtpChallenge({ phone, code: regOtp.code, token: regOtp.token, expectedPurpose: 'reset_password' });
+    assert.equal(badPurpose.valid, false);
+    assert.equal(badPurpose.reason, 'purpose_mismatch');
+
+    // Valid reset_password OTP succeeds ONCE
+    const resetOtp = createOtpChallenge(phone, Date.now(), { purpose: 'reset_password', delivery: 'sms' });
+    const reset1 = mockRes();
+    await authHandler({
+      method: 'POST',
+      headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+      socket: { remoteAddress: '10.26.0.2' },
+      body: { action: 'reset_password', phone, otpCode: resetOtp.code, otpToken: resetOtp.token, new_password: 'NewPassword26!' },
+    }, reset1);
+    assert.equal(reset1.statusCode, 200);
+    assert.equal(reset1.body.reset, true);
+
+    // Replaying the EXACT same OTP token a second time MUST fail with 401 OTP_REPLAYED
+    const reset2 = mockRes();
+    await authHandler({
+      method: 'POST',
+      headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+      socket: { remoteAddress: '10.26.0.2' },
+      body: { action: 'reset_password', phone, otpCode: resetOtp.code, otpToken: resetOtp.token, new_password: 'AttackerPassword99!' },
+    }, reset2);
+    assert.equal(reset2.statusCode, 401);
+    assert.equal(reset2.body.code, 'OTP_REPLAYED');
+  });
+
+  it('3. Google OAuth 2.0 (PKCE S256 + Nonce + Encrypted HttpOnly State Cookie) blocks CSRF & verifies ID token claims', async () => {
+    const prevCid = process.env.GOOGLE_CLIENT_ID;
+    const prevCsec = process.env.GOOGLE_CLIENT_SECRET;
+    const origFetch = globalThis.fetch;
+    try {
+      // Unconfigured fails closed with clean redirect
+      delete process.env.GOOGLE_CLIENT_ID;
+      delete process.env.GOOGLE_CLIENT_SECRET;
+      const uncfg = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_start' },
+        headers: { host: 'quantro-messenger.vercel.app' },
+        socket: { remoteAddress: '10.26.0.3' },
+      }, uncfg);
+      assert.equal(uncfg.statusCode, 302);
+      assert.equal(uncfg.headers.location, '/?auth_error=google_not_configured');
+
+      // Configured start sets AES-256-GCM HttpOnly SameSite=Lax cookie & redirects to Google with PKCE S256
+      process.env.GOOGLE_CLIENT_ID = '1234567890-test.apps.googleusercontent.com';
+      process.env.GOOGLE_CLIENT_SECRET = 'GOCSPX-test-secret-value';
+
+      const startRes = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_start' },
+        headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.4' },
+      }, startRes);
+      assert.equal(startRes.statusCode, 302);
+      assert.ok(startRes.headers.location.startsWith('https://accounts.google.com/o/oauth2/v2/auth?'));
+      const locUrl = new URL(startRes.headers.location);
+      assert.equal(locUrl.searchParams.get('code_challenge_method'), 'S256');
+      assert.ok(locUrl.searchParams.get('code_challenge').length > 20);
+      assert.ok(locUrl.searchParams.get('nonce').length > 10);
+      const setCookie = String(startRes.headers['set-cookie'] || '');
+      assert.ok(setCookie.includes(`${OAUTH_STATE_COOKIE_NAME}=`));
+      assert.ok(setCookie.includes('HttpOnly'));
+      assert.ok(setCookie.includes('SameSite=Lax'));
+
+      // Extract encrypted state cookie for callback test
+      const rawCookiePair = setCookie.split(';')[0];
+      const encToken = decodeURIComponent(rawCookiePair.split('=')[1]);
+      const parsedState = verifyOAuthStateToken(encToken);
+      assert.ok(parsedState);
+      assert.equal(parsedState.state, locUrl.searchParams.get('state'));
+
+      // Tampered state MUST be blocked (OAuth CSRF protection)
+      const csrfRes = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_callback', code: 'fake_code', state: 'evil-forged-state' },
+        headers: { host: 'quantro-messenger.vercel.app', cookie: rawCookiePair, 'sec-fetch-site': 'cross-site' },
+        socket: { remoteAddress: '10.26.0.4' },
+      }, csrfRes);
+      assert.equal(csrfRes.statusCode, 302);
+      assert.equal(csrfRes.headers.location, '/?auth_error=google_csrf_blocked');
+
+      // ID token claim validation rejects unverified email, wrong audience, wrong nonce, expired
+      const makeJwt = (payload) => `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const validIdToken = makeJwt({
+        iss: 'https://accounts.google.com',
+        aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '109876543210987654321',
+        email: 'faruk@example.com',
+        email_verified: true,
+        name: 'Faruk Yılmaz',
+        nonce: parsedState.nonce,
+        exp: nowSec + 3600,
+      });
+      assert.equal(decodeAndVerifyGoogleIdTokenClaims(validIdToken, { expectedAud: process.env.GOOGLE_CLIENT_ID, expectedNonce: parsedState.nonce, nowSec }).valid, true);
+      assert.equal(decodeAndVerifyGoogleIdTokenClaims(makeJwt({ iss: 'https://evil.test', aud: process.env.GOOGLE_CLIENT_ID, sub: '109876543210', email: 'a@b.c', email_verified: true, nonce: parsedState.nonce, exp: nowSec + 60 }), { expectedAud: process.env.GOOGLE_CLIENT_ID, expectedNonce: parsedState.nonce, nowSec }).valid, false);
+      assert.equal(decodeAndVerifyGoogleIdTokenClaims(makeJwt({ iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID, sub: '109876543210', email: 'a@b.c', email_verified: false, nonce: parsedState.nonce, exp: nowSec + 60 }), { expectedAud: process.env.GOOGLE_CLIENT_ID, expectedNonce: parsedState.nonce, nowSec }).valid, false);
+
+      // Full callback roundtrip with mocked Google token exchange issues 365-day HttpOnly session cookie
+      globalThis.fetch = async (url) => {
+        if (String(url) === 'https://oauth2.googleapis.com/token') {
+          return { ok: true, status: 200, async json() { return { id_token: validIdToken, access_token: 'mock-at' }; } };
+        }
+        return origFetch(url);
+      };
+      const cbRes = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_callback', code: 'valid_auth_code', state: parsedState.state },
+        headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: rawCookiePair, 'sec-fetch-site': 'cross-site' },
+        socket: { remoteAddress: '10.26.0.4' },
+      }, cbRes);
+      assert.equal(cbRes.statusCode, 302);
+      assert.equal(cbRes.headers.location, '/?auth=google_ok');
+      const cookiesOut = Array.isArray(cbRes.headers['set-cookie']) ? cbRes.headers['set-cookie'].join('\n') : String(cbRes.headers['set-cookie'] || '');
+      assert.ok(cookiesOut.includes('qrsa_sess='));
+      assert.ok(cookiesOut.includes('SameSite=Strict'));
+      assert.ok(cookiesOut.includes(`${OAUTH_STATE_COOKIE_NAME}=; Path=/api/auth; Max-Age=0`));
+
+      // Direct helper sanity
+      const authUrl = buildGoogleAuthorizationUrl({ clientId: 'cid', redirectUri: 'https://quantro-messenger.vercel.app/api/auth?action=google_callback', state: 'st', nonce: 'nc', codeChallenge: 'cc' });
+      assert.ok(authUrl.includes('code_challenge=cc'));
+      assert.ok(signOAuthStateToken({ state: 's', nonce: 'n', verifier: 'v' }).split('.').length === 3);
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevCid === undefined) delete process.env.GOOGLE_CLIENT_ID; else process.env.GOOGLE_CLIENT_ID = prevCid;
+      if (prevCsec === undefined) delete process.env.GOOGLE_CLIENT_SECRET; else process.env.GOOGLE_CLIENT_SECRET = prevCsec;
+    }
+  });
+
+  it('4. SQL v26 enforces FORCE RLS + Google OAuth RPC + Single-Use OTP table & UI includes Google OAuth + Reset Phone SMS flow', () => {
+    const sql = fs.readFileSync(path.join(ROOT, 'sql', 'v26_google_oauth_auth_hardening.sql'), 'utf8');
+    assert.ok(sql.includes('FORCE ROW LEVEL SECURITY'));
+    assert.ok(sql.includes('FUNCTION public.chat_login_google'));
+    assert.ok(sql.includes('FUNCTION public.consume_otp_jti'));
+    assert.equal(/USING\s*\(\s*true\s*\)/i.test(sql), false);
+    assert.equal(/\bEXECUTE\s+['(]/i.test(sql), false);
+
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    assert.ok(html.includes('id="google-oauth-btn"'));
+    assert.ok(html.includes('data-action="google-oauth"'));
+    assert.ok(html.includes('id="reset-phone"'));
+    assert.ok(html.includes('id="reset-otp-btn"'));
+    assert.ok(html.includes('id="reset-confirm-password"'));
+    assert.ok(html.includes('autocomplete="one-time-code"'));
+  });
+});

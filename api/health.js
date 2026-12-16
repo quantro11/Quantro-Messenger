@@ -74,6 +74,8 @@ export default function handler(req, res) {
       chunked_e2ee_max_mb: 50,
       turn_configured: ice.hasTurn,
       sms_provider_configured: sms.configured,
+      google_oauth_configured: Boolean((process.env.GOOGLE_CLIENT_ID || '').trim() && (process.env.GOOGLE_CLIENT_SECRET || '').trim()),
+      otp_preview_disabled_in_prod: true,
       vapid_push_configured: Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY),
       upstash_redis_configured: Boolean(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN),
       otp_password_reset: true,

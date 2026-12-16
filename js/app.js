@@ -513,27 +513,54 @@ function updateStepper() {
   else { setStep(1, 'pending'); setLine('1-2', false); setStep(2, 'pending'); }
 }
 
+let regOtpCooldownTimer = null;
+let resetOtpCooldownTimer = null;
+
+function startOtpCountdown(btn, seconds, idleLabel, timerKind) {
+  if (!btn) return;
+  let remain = Math.max(1, Number(seconds) || 60);
+  const clearPrev = () => {
+    if (timerKind === 'reset' && resetOtpCooldownTimer) { clearInterval(resetOtpCooldownTimer); resetOtpCooldownTimer = null; }
+    if (timerKind === 'reg' && regOtpCooldownTimer) { clearInterval(regOtpCooldownTimer); regOtpCooldownTimer = null; }
+  };
+  clearPrev();
+  btn.disabled = true;
+  btn.textContent = `${remain} sn`;
+  const id = setInterval(() => {
+    remain -= 1;
+    if (remain <= 0) {
+      clearPrev();
+      btn.disabled = false;
+      btn.textContent = idleLabel;
+    } else {
+      btn.textContent = `${remain} sn`;
+    }
+  }, 1000);
+  if (timerKind === 'reset') resetOtpCooldownTimer = id;
+  else regOtpCooldownTimer = id;
+}
+
 async function handleRequestOtp() {
   clearError('auth-error');
   const phone = normalizeTrPhone(document.getElementById('auth-id').value.trim());
-  if (!phone) { showError('auth-error', 'OTP için geçerli bir telefon numarası gir.'); return; }
+  if (!phone) { showError('auth-error', 'SMS kodu için geçerli bir telefon numarası gir (+90 5xx xxx xx xx).'); return; }
   const btn = document.getElementById('otp-req-btn');
   btn.disabled = true; btn.textContent = '...';
   try {
-    const json = await apiFetch('/api/otp', { method: 'POST', body: { action: 'request', phone } });
+    const json = await apiFetch('/api/otp', { method: 'POST', body: { action: 'request', phone, purpose: 'register' } });
     state.otpToken = json.token;
     document.getElementById('otp-box').classList.remove('hidden');
     const hint = document.getElementById('otp-preview-hint');
     if (json.previewCode) {
-      hint.textContent = `(Kod: ${json.previewCode})`;
+      hint.textContent = `(Test Kodu: ${json.previewCode})`;
       document.getElementById('auth-otp').value = json.previewCode;
     } else {
-      hint.textContent = '(SMS gönderildi)';
+      hint.textContent = `(${json.maskedPhone || phone} SMS gönderildi)`;
     }
+    startOtpCountdown(btn, json.cooldownSec || 60, 'SMS Kodu', 'reg');
   } catch (err) {
-    showError('auth-error', 'OTP hatası: ' + err.message);
-  } finally {
-    btn.disabled = false; btn.textContent = 'OTP Al';
+    btn.disabled = false; btn.textContent = 'SMS Kodu';
+    showError('auth-error', err.message || 'SMS kodu gönderilemedi.');
   }
 }
 
@@ -549,7 +576,7 @@ async function handleRegister() {
   if (name.length < 2) { showError('auth-error', 'Lütfen isim soyisim gir (en az 2 karakter).'); setStep(1, 'error'); return; }
   if (!/^[a-z0-9_]{3,24}$/.test(username)) { showError('auth-error', 'Kullanıcı adı 3-24 karakter olmalı ve sadece küçük harf, rakam veya _ içermelidir.'); setStep(1, 'error'); return; }
   if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).'); setStep(1, 'error'); return; }
-  if (password.length < 6) { showError('auth-error', 'Hesap güvenliği için en az 6 karakterlik bir şifre belirle.'); setStep(1, 'error'); return; }
+  if (password.length < 8) { showError('auth-error', 'Hesap güvenliği için en az 8 karakterlik bir şifre belirle.'); setStep(1, 'error'); return; }
 
   setStep(1, 'done'); setLine('1-2', true); setStep(2, 'active');
   btn.disabled = true; btn.textContent = 'Kayıt oluşturuluyor...';
@@ -635,12 +662,29 @@ async function tryAutoRestoreSession() {
     const waitMs = Math.max(0, Math.min(MIN_SPLASH_MS, MAX_SPLASH_MS) - (Date.now() - startedAt));
     if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
     show('screen-auth');
+    const authQs = new URLSearchParams(window.location.search);
+    const oauthErr = authQs.get('auth_error');
+    if (oauthErr) {
+      const errMap = {
+        google_not_configured: 'Google ile giriş için sunucuda GOOGLE_CLIENT_ID ve GOOGLE_CLIENT_SECRET tanımlanmalıdır.',
+        google_cancelled: 'Google ile giriş iptal edildi.',
+        google_invalid_state: 'Oturum doğrulama süresi doldu. Lütfen Google ile tekrar deneyin.',
+        google_csrf_blocked: 'Güvenlik doğrulaması başarısız (OAuth CSRF koruması). Lütfen tekrar deneyin.',
+        google_unverified: 'Google hesabınızın e-posta adresi doğrulanmamış.',
+      };
+      showError('auth-error', errMap[oauthErr] || 'Google ile giriş tamamlanamadı. Lütfen tekrar deneyin.');
+      try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+    }
     return false;
   }
 
   state.demoMode = false;
   state.user = user;
   state.otpVerified = !!user.otp_verified;
+  if (new URLSearchParams(window.location.search).get('auth') === 'google_ok') {
+    setTimeout(() => showAppToast('Google hesabınla güvenle giriş yapıldı.'), 500);
+    try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+  }
 
   // Race initial rooms fetch against the strict 1.15s budget so launch NEVER exceeds 1.5s total
   const remainingBudget = Math.max(80, MAX_SPLASH_MS - (Date.now() - startedAt));
@@ -5009,40 +5053,70 @@ function setupEventDelegation() {
         return;
       }
       case 'auth-mode': return setAuthMode(arg);
+      case 'google-oauth': {
+        clearError('auth-error');
+        window.location.assign('/api/auth?action=google_start');
+        return;
+      }
       case 'request-otp': return handleRequestOtp();
       case 'register': case 'login': return handleRegister();
       case 'login-phone': return handlePhoneSignIn();
       case 'toggle-reset-pane': {
-        document.getElementById('auth-reset-pane')?.classList.toggle('hidden');
+        clearError('auth-error');
+        const pane = document.getElementById('auth-reset-pane');
+        if (!pane) return;
+        const willShow = pane.classList.contains('hidden');
+        pane.classList.toggle('hidden');
+        if (willShow) {
+          const signinPhoneVal = document.getElementById('signin-phone')?.value.trim() || '';
+          const resetPhoneEl = document.getElementById('reset-phone');
+          if (resetPhoneEl) {
+            if (!resetPhoneEl.value.trim() && signinPhoneVal) resetPhoneEl.value = signinPhoneVal;
+            resetPhoneEl.focus();
+          }
+        }
         return;
       }
       case 'request-reset-otp': {
         clearError('auth-error');
-        const phone = normalizeTrPhone(document.getElementById('signin-phone')?.value.trim() || '');
-        if (!phone) { showError('auth-error', 'Önce kayıtlı telefon numaranı gir.'); return; }
+        const rawResetPhone = document.getElementById('reset-phone')?.value.trim() || document.getElementById('signin-phone')?.value.trim() || '';
+        const phone = normalizeTrPhone(rawResetPhone);
+        if (!phone) { showError('auth-error', 'Şifre sıfırlama SMS kodu için geçerli telefon numaranı gir (5xx xxx xx xx).'); return; }
         const btn = document.getElementById('reset-otp-btn');
-        if (btn) btn.disabled = true;
+        const statusEl = document.getElementById('reset-sms-status');
+        if (btn) { btn.disabled = true; btn.textContent = '...'; }
         try {
-          const res = await apiFetch('/api/otp', { method: 'POST', body: { action: 'request', phone } });
+          const res = await apiFetch('/api/otp', { method: 'POST', body: { action: 'request', phone, purpose: 'reset_password' } });
           state.resetOtpToken = res.token;
           const hint = document.getElementById('reset-otp-hint');
-          if (hint) hint.textContent = res.previewCode ? `(Kod: ${res.previewCode})` : '(SMS gönderildi)';
-          showAppToast('Doğrulama kodu gönderildi.');
+          if (hint) hint.textContent = res.previewCode ? `(Test Kodu: ${res.previewCode})` : '';
+          if (statusEl) {
+            statusEl.textContent = res.delivery === 'sms'
+              ? `${res.maskedPhone || phone} numarasına 6 haneli SMS doğrulama kodu gönderildi.`
+              : `Doğrulama kodu oluşturuldu (${res.maskedPhone || phone}).`;
+            statusEl.classList.remove('hidden');
+          }
+          startOtpCountdown(btn, res.cooldownSec || 60, 'SMS Gönder', 'reset');
+          document.getElementById('reset-otp')?.focus();
+          showAppToast('Şifre sıfırlama SMS kodu gönderildi.');
         } catch (err) {
-          showError('auth-error', err.message || 'OTP gönderilemedi.');
-        } finally {
-          if (btn) btn.disabled = false;
+          if (btn) { btn.disabled = false; btn.textContent = 'SMS Gönder'; }
+          if (statusEl) statusEl.classList.add('hidden');
+          showError('auth-error', err.message || 'SMS doğrulama kodu gönderilemedi.');
         }
         return;
       }
       case 'submit-reset-password': {
         clearError('auth-error');
-        const phone = normalizeTrPhone(document.getElementById('signin-phone')?.value.trim() || '');
+        const rawResetPhone = document.getElementById('reset-phone')?.value.trim() || document.getElementById('signin-phone')?.value.trim() || '';
+        const phone = normalizeTrPhone(rawResetPhone);
         const otpCode = document.getElementById('reset-otp')?.value.trim() || '';
         const newPassword = document.getElementById('reset-new-password')?.value || '';
-        if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir.'); return; }
-        if (!state.resetOtpToken || otpCode.length !== 6) { showError('auth-error', 'Önce OTP Al ve 6 haneli kodu gir.'); return; }
-        if (newPassword.length < 6) { showError('auth-error', 'Yeni şifre en az 6 karakter olmalıdır.'); return; }
+        const confirmPassword = document.getElementById('reset-confirm-password')?.value || '';
+        if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).'); return; }
+        if (!state.resetOtpToken || otpCode.length !== 6) { showError('auth-error', 'Önce "SMS Gönder" ile kodu al ve 6 haneli SMS kodunu gir.'); return; }
+        if (newPassword.length < 8) { showError('auth-error', 'Yeni şifre en az 8 karakter olmalıdır.'); return; }
+        if (confirmPassword && newPassword !== confirmPassword) { showError('auth-error', 'Yeni şifre ve tekrar alanı eşleşmiyor.'); return; }
         const btn = document.getElementById('reset-submit');
         if (btn) btn.disabled = true;
         try {
@@ -5052,9 +5126,18 @@ function setupEventDelegation() {
           });
           state.resetOtpToken = null;
           document.getElementById('auth-reset-pane')?.classList.add('hidden');
+          document.getElementById('reset-sms-status')?.classList.add('hidden');
+          const signinPhoneEl = document.getElementById('signin-phone');
+          if (signinPhoneEl && rawResetPhone) signinPhoneEl.value = rawResetPhone;
           const pwEl = document.getElementById('signin-password');
           if (pwEl) pwEl.value = newPassword;
-          showAppToast('Şifren sıfırlandı ve diğer oturumlar kapatıldı. Şimdi giriş yapabilirsin.');
+          const resetOtpEl = document.getElementById('reset-otp');
+          if (resetOtpEl) resetOtpEl.value = '';
+          const resetNewEl = document.getElementById('reset-new-password');
+          if (resetNewEl) resetNewEl.value = '';
+          const resetConfEl = document.getElementById('reset-confirm-password');
+          if (resetConfEl) resetConfEl.value = '';
+          showAppToast('Şifren sıfırlandı ve diğer cihazlardaki oturumlar sonlandırıldı. Şimdi giriş yapabilirsin.');
         } catch (err) {
           showError('auth-error', err.message || 'Şifre sıfırlanamadı.');
         } finally {

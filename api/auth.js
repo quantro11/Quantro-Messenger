@@ -1,10 +1,15 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
+  OAUTH_STATE_COOKIE_NAME,
   applySecurityHeaders,
   buildClearCookieHeader,
+  buildClearOAuthStateCookieHeader,
+  buildOAuthStateCookieHeader,
   buildSetCookieHeader,
   checkAccountLockoutDistributed,
   checkRateLimitDistributed,
   clearAccountFailuresDistributed,
+  consumeOtpJtiDistributed,
   getCachedSessionVersionDistributed,
   getClientIp,
   getSessionFromRequest,
@@ -12,15 +17,18 @@ import {
   invalidateCachedSessionVersionDistributed,
   isTrustedOrigin,
   logSecurityEvent,
+  parseCookies,
   parseJsonBody,
   recordAccountFailureDistributed,
   setCachedSessionVersionDistributed,
+  signOAuthStateToken,
   signSessionToken,
   validateDisplayName,
   validatePhone,
   validateSafeText,
   validateUsername,
   verifyAccountPassword,
+  verifyOAuthStateToken,
 } from './_security.js';
 import {
   callSupabaseRpc,
@@ -29,7 +37,229 @@ import {
   refreshSupabaseSession,
   signOutSupabaseSession,
 } from './_supabase.js';
-import { verifyOtpChallenge } from './otp.js';
+import { getSmsProviderStatus, verifyOtpChallenge } from './otp.js';
+
+// ---------------- Server-Side Google OAuth 2.0 + PKCE (S256) + Nonce (v26) ----------------
+
+export function getGoogleOAuthConfig(req = null) {
+  const clientId = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+  const clientSecret = String(process.env.GOOGLE_CLIENT_SECRET || '').trim();
+  const explicitRedirect = String(process.env.GOOGLE_REDIRECT_URI || '').trim();
+  let origin = 'https://quantro-messenger.vercel.app';
+  if (req?.headers?.host) {
+    const rawHost = String(req.headers.host).trim().toLowerCase();
+    if (rawHost === 'localhost:3000' || rawHost === '127.0.0.1:3000') {
+      origin = `http://${rawHost}`;
+    } else if (rawHost === 'quantro-messenger.vercel.app' || (rawHost.startsWith('quantro-messenger') && rawHost.endsWith('.vercel.app'))) {
+      origin = `https://${rawHost}`;
+    }
+  }
+  const redirectUri = explicitRedirect || `${origin}/api/auth?action=google_callback`;
+  return {
+    configured: Boolean(clientId && clientSecret),
+    clientId,
+    clientSecret,
+    redirectUri,
+  };
+}
+
+export function buildGoogleAuthorizationUrl({ clientId, redirectUri, state, nonce, codeChallenge }) {
+  const u = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  u.searchParams.set('client_id', clientId);
+  u.searchParams.set('redirect_uri', redirectUri);
+  u.searchParams.set('response_type', 'code');
+  u.searchParams.set('scope', 'openid email profile');
+  u.searchParams.set('state', state);
+  u.searchParams.set('nonce', nonce);
+  u.searchParams.set('code_challenge', codeChallenge);
+  u.searchParams.set('code_challenge_method', 'S256');
+  u.searchParams.set('prompt', 'select_account');
+  u.searchParams.set('access_type', 'online');
+  return u.toString();
+}
+
+export function decodeAndVerifyGoogleIdTokenClaims(idToken, { expectedAud, expectedNonce, nowSec = Math.floor(Date.now() / 1000) } = {}) {
+  if (typeof idToken !== 'string') return { valid: false, reason: 'missing_id_token' };
+  const parts = idToken.split('.');
+  if (parts.length !== 3) return { valid: false, reason: 'malformed_jwt' };
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    const validIss = payload.iss === 'https://accounts.google.com' || payload.iss === 'accounts.google.com';
+    if (!validIss) return { valid: false, reason: 'invalid_issuer' };
+    if (expectedAud && payload.aud !== expectedAud) return { valid: false, reason: 'invalid_audience' };
+    if (!payload.exp || nowSec >= Number(payload.exp)) return { valid: false, reason: 'token_expired' };
+    if (expectedNonce && payload.nonce !== expectedNonce) return { valid: false, reason: 'nonce_mismatch' };
+    if (payload.email_verified !== true) return { valid: false, reason: 'email_not_verified' };
+    const sub = String(payload.sub || '').trim();
+    const email = String(payload.email || '').trim().toLowerCase();
+    if (!/^[a-zA-Z0-9._-]{8,64}$/.test(sub)) return { valid: false, reason: 'invalid_sub' };
+    if (!/^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$/.test(email)) return { valid: false, reason: 'invalid_email' };
+    return {
+      valid: true,
+      sub,
+      email,
+      name: String(payload.name || email.split('@')[0] || 'Quantro Kullanıcısı').trim().slice(0, 32),
+      picture: typeof payload.picture === 'string' && payload.picture.startsWith('https://') ? payload.picture : null,
+    };
+  } catch {
+    return { valid: false, reason: 'invalid_payload' };
+  }
+}
+
+function redirectTo(res, location) {
+  res.statusCode = 302;
+  res.setHeader('Location', location);
+  res.end();
+}
+
+async function handleGoogleOAuthStart(req, res, isHttps) {
+  const cfg = getGoogleOAuthConfig(req);
+  if (!cfg.configured) {
+    const wantsJson = String(req.headers?.accept || '').includes('application/json');
+    if (wantsJson) {
+      return res.status(503).json({
+        ok: false,
+        code: 'GOOGLE_OAUTH_NOT_CONFIGURED',
+        error: 'Google ile giriş için GOOGLE_CLIENT_ID ve GOOGLE_CLIENT_SECRET sunucu ortam değişkenleri tanımlanmalıdır.',
+      });
+    }
+    return redirectTo(res, '/?auth_error=google_not_configured');
+  }
+
+  const state = randomBytes(24).toString('base64url');
+  const nonce = randomBytes(20).toString('base64url');
+  const verifier = randomBytes(32).toString('base64url');
+  const codeChallenge = createHash('sha256').update(verifier).digest('base64url');
+  const stateCookie = signOAuthStateToken({ state, nonce, verifier, returnTo: '/' });
+  res.setHeader('Set-Cookie', buildOAuthStateCookieHeader(stateCookie, isHttps));
+  const authUrl = buildGoogleAuthorizationUrl({
+    clientId: cfg.clientId,
+    redirectUri: cfg.redirectUri,
+    state,
+    nonce,
+    codeChallenge,
+  });
+  return redirectTo(res, authUrl);
+}
+
+async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = globalThis.fetch) {
+  const clearOAuth = buildClearOAuthStateCookieHeader(isHttps);
+  const failRedirect = (code) => {
+    res.setHeader('Set-Cookie', clearOAuth);
+    return redirectTo(res, `/?auth_error=${encodeURIComponent(code)}`);
+  };
+
+  if (req.query?.error) {
+    logSecurityEvent('google_oauth_denied', { reason: String(req.query.error).slice(0, 40), ip: getClientIp(req) });
+    return failRedirect('google_cancelled');
+  }
+
+  const cfg = getGoogleOAuthConfig(req);
+  if (!cfg.configured) return failRedirect('google_not_configured');
+
+  const cookies = parseCookies(req.headers?.cookie || '');
+  const saved = verifyOAuthStateToken(cookies[OAUTH_STATE_COOKIE_NAME]);
+  const incomingState = String(req.query?.state || '');
+  const authCode = String(req.query?.code || '');
+  if (!saved || !incomingState || !authCode) {
+    logSecurityEvent('google_oauth_invalid_state', { ip: getClientIp(req) });
+    return failRedirect('google_invalid_state');
+  }
+
+  const a = Buffer.from(saved.state, 'utf8');
+  const b = Buffer.from(incomingState, 'utf8');
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    logSecurityEvent('google_oauth_csrf_blocked', { ip: getClientIp(req) });
+    return failRedirect('google_csrf_blocked');
+  }
+
+  try {
+    const tokenResp = await fetchImpl('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code: authCode,
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        redirect_uri: cfg.redirectUri,
+        grant_type: 'authorization_code',
+        code_verifier: saved.verifier,
+      }).toString(),
+    });
+    if (!tokenResp.ok) {
+      logSecurityEvent('google_oauth_token_exchange_failed', { status: tokenResp.status, ip: getClientIp(req) });
+      return failRedirect('google_token_failed');
+    }
+    const tokenJson = await tokenResp.json();
+    const verified = decodeAndVerifyGoogleIdTokenClaims(tokenJson.id_token, {
+      expectedAud: cfg.clientId,
+      expectedNonce: saved.nonce,
+    });
+    if (!verified.valid) {
+      logSecurityEvent('google_oauth_claims_rejected', { reason: verified.reason, ip: getClientIp(req) });
+      return failRedirect('google_unverified');
+    }
+
+    const googleIdentifier = `google:${verified.sub}`;
+    let userRow = null;
+    let sbAccess = null;
+    let sbRefresh = null;
+
+    if (dbCfg.configured) {
+      const sbAuth = await createAnonymousSupabaseSession();
+      sbAccess = sbAuth.accessToken;
+      sbRefresh = sbAuth.refreshToken;
+      userRow = await callSupabaseRpc('chat_login_google', {
+        p_google_sub: verified.sub,
+        p_email: verified.email,
+        p_display_name: verified.name,
+        p_avatar_data: null,
+      }, sbAccess);
+    } else {
+      if (process.env.VERCEL === '1') return failRedirect('db_unconfigured');
+      userRow = {
+        id: `google-local-${verified.sub.slice(0, 12)}`,
+        identifier: googleIdentifier,
+        display_name: verified.name,
+        google_email: verified.email,
+        session_version: 1,
+      };
+    }
+
+    const sessionToken = signSessionToken({
+      uid: userRow.id,
+      phone: userRow.identifier || googleIdentifier,
+      name: userRow.display_name || verified.name,
+      otp: true,
+      sv: Number(userRow.session_version || 1),
+      sbAccess,
+      sbRefresh,
+    });
+    res.setHeader('Set-Cookie', [buildSetCookieHeader(sessionToken, isHttps), clearOAuth]);
+    logSecurityEvent('google_oauth_login_ok', { ip: getClientIp(req) });
+    return redirectTo(res, '/?auth=google_ok');
+  } catch (err) {
+    logSecurityEvent('google_oauth_callback_error', { reason: String(err?.message || '').slice(0, 80), ip: getClientIp(req) });
+    return failRedirect('google_callback_error');
+  }
+}
+
+async function consumeVerifiedOtpSingleUse(check, sbAccess = null) {
+  if (!check?.valid || !check.jti) return false;
+  const ttlSec = Math.max(60, Math.ceil(((check.exp || Date.now() + 300_000) - Date.now()) / 1000) + 60);
+  const localOk = await consumeOtpJtiDistributed(check.jti, ttlSec);
+  if (!localOk) return false;
+  if (sbAccess && getSupabaseConfig().configured) {
+    try {
+      const dbOk = await callSupabaseRpc('consume_otp_jti', {
+        p_jti: check.jti,
+        p_exp_ms: Number(check.exp || Date.now() + 300_000),
+      }, sbAccess);
+      if (dbOk === false) return false;
+    } catch { /* non-fatal if migration not yet applied */ }
+  }
+  return true;
+}
 
 // In-memory store for non-DB test environments to verify password, revocation & duplicate-register enforcement
 const localPasswordHashes = new Map();
@@ -222,6 +452,24 @@ export async function ensureFreshDbSession(req, res) {
 
 export default async function handler(req, res) {
   applySecurityHeaders(req, res);
+
+  const isHttps = isHttpsRequest(req);
+  const dbCfg = getSupabaseConfig();
+
+  // Top-level OAuth 2.0 GET redirect endpoints (CSRF protected via AES-256-GCM HttpOnly state cookie + PKCE)
+  const queryAction = String(req.query?.action || '').trim();
+  if (req.method === 'GET' && (queryAction === 'google_start' || queryAction === 'google_callback')) {
+    const rlOauth = await checkRateLimitDistributed(req, 'oauth', 25, 60_000);
+    if (!rlOauth.allowed) {
+      res.setHeader('Retry-After', String(rlOauth.retryAfterSec));
+      return res.status(429).json({ ok: false, error: 'Too many OAuth requests' });
+    }
+    if (queryAction === 'google_start') {
+      return handleGoogleOAuthStart(req, res, isHttps);
+    }
+    return handleGoogleOAuthCallback(req, res, isHttps, dbCfg);
+  }
+
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
   if (!isTrustedOrigin(req)) {
@@ -234,14 +482,19 @@ export default async function handler(req, res) {
     return res.status(429).json({ ok: false, error: 'Too many requests' });
   }
 
-  const isHttps = isHttpsRequest(req);
-  const dbCfg = getSupabaseConfig();
+  const smsStatus = getSmsProviderStatus();
+  const googleCfg = getGoogleOAuthConfig(req);
+  const authCapabilities = {
+    googleOAuthConfigured: googleCfg.configured,
+    smsProviderConfigured: smsStatus.configured,
+    smsProvider: smsStatus.provider,
+  };
 
   // GET /api/auth -> Decrypt & verify 365-day HttpOnly AES-256-GCM cookie & silently auto-login
   if (req.method === 'GET') {
     const session = getSessionFromRequest(req);
     if (!session) {
-      return res.status(200).json({ ok: true, authenticated: false, dbConfigured: dbCfg.configured, user: null });
+      return res.status(200).json({ ok: true, authenticated: false, dbConfigured: dbCfg.configured, authCapabilities, user: null });
     }
 
     if (dbCfg.configured) {
@@ -251,6 +504,7 @@ export default async function handler(req, res) {
           ok: true,
           authenticated: true,
           dbConfigured: true,
+          authCapabilities,
           user: sanitizeUserRow(userRow),
         });
       } catch (err) {
@@ -262,7 +516,7 @@ export default async function handler(req, res) {
         }
         if (em.includes('account_not_found')) {
           res.setHeader('Set-Cookie', buildClearCookieHeader(isHttps));
-          return res.status(200).json({ ok: true, authenticated: false, dbConfigured: true, user: null });
+          return res.status(200).json({ ok: true, authenticated: false, dbConfigured: true, authCapabilities, user: null });
         }
         return res.status(503).json({ ok: false, authenticated: false, transient: true, error: err.message });
       }
@@ -278,6 +532,7 @@ export default async function handler(req, res) {
       ok: true,
       authenticated: true,
       dbConfigured: dbCfg.configured,
+      authCapabilities,
       user: {
         id: session.uid || null,
         display_name: session.name,
@@ -395,7 +650,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // OTP-verified Password Reset ("Şifremi Unuttum") — strictly requires valid HMAC-signed 6-digit OTP!
+  // OTP-verified Password Reset ("Şifremi Unuttum") — strictly requires single-use SMS-verified 6-digit OTP!
   if (action === 'reset_password') {
     const phone = validatePhone(body.phone);
     if (!phone) return res.status(400).json({ ok: false, error: 'Geçersiz telefon numarası formatı (+905xxxxxxxxx)' });
@@ -406,11 +661,17 @@ export default async function handler(req, res) {
       return res.status(429).json({ ok: false, code: 'ACCOUNT_LOCKED', error: `Çok fazla deneme. ${lock.retryAfterSec} saniye sonra tekrar deneyin.` });
     }
 
-    const check = verifyOtpChallenge({ phone, code: body.otpCode, token: body.otpToken });
+    const check = verifyOtpChallenge({
+      phone,
+      code: body.otpCode,
+      token: body.otpToken,
+      expectedPurpose: 'reset_password',
+      requireSmsInProd: true,
+    });
     if (!check.valid) {
       await recordAccountFailureDistributed(phone);
       logSecurityEvent('password_reset_otp_failed', { phone, reason: check.reason, ip: getClientIp(req) });
-      return res.status(401).json({ ok: false, code: 'OTP_REQUIRED', error: 'Şifre sıfırlamak için geçerli 6 haneli OTP doğrulaması gereklidir.' });
+      return res.status(401).json({ ok: false, code: 'OTP_REQUIRED', error: 'Şifre sıfırlamak için geçerli 6 haneli SMS doğrulama kodu gereklidir.' });
     }
 
     let newHash;
@@ -421,6 +682,9 @@ export default async function handler(req, res) {
     }
 
     if (!dbCfg.configured) {
+      if (!(await consumeVerifiedOtpSingleUse(check, null))) {
+        return res.status(401).json({ ok: false, code: 'OTP_REPLAYED', error: 'Bu doğrulama kodu daha önce kullanıldı. Yeni bir SMS kodu isteyin.' });
+      }
       if (!localRegisteredPhones.has(phone) && !localPasswordHashes.has(phone)) {
         return res.status(404).json({ ok: false, code: 'ACCOUNT_NOT_FOUND', error: 'Bu numara ile kayıtlı hesap bulunamadı.' });
       }
@@ -433,6 +697,9 @@ export default async function handler(req, res) {
 
     try {
       const sbAuth = await createAnonymousSupabaseSession();
+      if (!(await consumeVerifiedOtpSingleUse(check, sbAuth.accessToken))) {
+        return res.status(401).json({ ok: false, code: 'OTP_REPLAYED', error: 'Bu doğrulama kodu daha önce kullanıldı. Yeni bir SMS kodu isteyin.' });
+      }
       const rpcParams = { p_identifier: phone, p_new_password_hash: newHash };
       let nextSvRaw;
       try {
@@ -457,7 +724,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // Authenticated sign-in for existing registered users (enforces scrypt password or verified OTP + per-account lockout)
+  // Authenticated sign-in for existing registered users (enforces scrypt password or single-use SMS OTP + fail-closed challenge)
   if (action === 'login_phone') {
     const phone = validatePhone(body.phone);
     if (!phone) return res.status(400).json({ ok: false, error: 'Geçersiz telefon numarası formatı (+905xxxxxxxxx)' });
@@ -474,18 +741,29 @@ export default async function handler(req, res) {
 
     const suppliedPassword = typeof body.password === 'string' ? body.password : '';
     let otpVerified = false;
+    let verifiedOtpCheck = null;
     if (body.otpToken || process.env.REQUIRE_OTP === '1') {
-      const check = verifyOtpChallenge({ phone, code: body.otpCode, token: body.otpToken });
+      const check = verifyOtpChallenge({
+        phone,
+        code: body.otpCode,
+        token: body.otpToken,
+        expectedPurpose: 'login',
+        requireSmsInProd: true,
+      });
       if (!check.valid) {
         await recordAccountFailureDistributed(phone);
         return res.status(401).json({ ok: false, error: 'OTP doğrulaması başarısız', reason: check.reason });
       }
       otpVerified = true;
+      verifiedOtpCheck = check;
     }
 
     if (!dbCfg.configured) {
       if (process.env.VERCEL === '1') {
         return res.status(503).json({ ok: false, error: 'Sunucu veritabanı yapılandırılmadı.' });
+      }
+      if (verifiedOtpCheck && !(await consumeVerifiedOtpSingleUse(verifiedOtpCheck, null))) {
+        return res.status(401).json({ ok: false, code: 'OTP_REPLAYED', error: 'Bu doğrulama kodu daha önce kullanıldı.' });
       }
       const storedLocalHash = localPasswordHashes.get(phone);
       if (storedLocalHash && !otpVerified) {
@@ -509,14 +787,38 @@ export default async function handler(req, res) {
 
     try {
       const sbAuth = await createAnonymousSupabaseSession();
+      if (verifiedOtpCheck && !(await consumeVerifiedOtpSingleUse(verifiedOtpCheck, sbAuth.accessToken))) {
+        return res.status(401).json({ ok: false, code: 'OTP_REPLAYED', error: 'Bu doğrulama kodu daha önce kullanıldı.' });
+      }
 
-      // Verify account password hash (prevents phone-only Account Takeover)
+      // P0 SECURITY: Fail-CLOSED on auth challenge lookup — NEVER skip password verification on DB error!
       let challenge = null;
       try {
         challenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: phone }, sbAuth.accessToken);
-      } catch { /* older schema fallback */ }
+      } catch (chalErr) {
+        logSecurityEvent('auth_challenge_failed_closed', { phone, ip: getClientIp(req) });
+        return res.status(503).json({ ok: false, error: 'Kimlik doğrulama servisi geçici olarak yanıt vermedi. Lütfen tekrar deneyin.' });
+      }
 
-      if (challenge?.has_password && !otpVerified) {
+      if (!challenge?.exists) {
+        await recordAccountFailureDistributed(phone);
+        return res.status(401).json({
+          ok: false,
+          code: 'INVALID_CREDENTIALS',
+          error: 'Telefon numarası veya şifre hatalı.',
+        });
+      }
+
+      // P0 SECURITY: Block passwordless legacy takeover — accounts without a password require real SMS OTP!
+      if (!challenge.has_password && !otpVerified) {
+        return res.status(401).json({
+          ok: false,
+          code: 'PASSWORD_REQUIRED',
+          error: 'Bu hesapta şifre tanımlı değil. Güvenlik gereği "Şifremi unuttum" bölümünden SMS ile şifre belirleyin veya Google ile giriş yapın.',
+        });
+      }
+
+      if (challenge.has_password && !otpVerified) {
         if (!suppliedPassword) {
           return res.status(401).json({
             ok: false,
@@ -599,21 +901,35 @@ export default async function handler(req, res) {
     const about = body.about !== undefined ? (validateSafeText(String(body.about).trim() || ' ', 140) || null) : null;
 
     let passwordHash = null;
-    if (body.password !== undefined && body.password !== null && String(body.password) !== '') {
+    const rawPw = body.password !== undefined && body.password !== null ? String(body.password) : '';
+    if (action === 'register' && (dbCfg.configured || process.env.VERCEL === '1')) {
+      if (rawPw.length < 8) {
+        return res.status(400).json({ ok: false, code: 'STRONG_PASSWORD_REQUIRED', error: 'Güvenlik gereği hesap şifresi en az 8 karakter olmalıdır.' });
+      }
+    }
+    if (rawPw !== '') {
       try {
-        passwordHash = hashAccountPassword(String(body.password));
+        passwordHash = hashAccountPassword(rawPw);
       } catch (pwErr) {
         return res.status(400).json({ ok: false, error: pwErr.message });
       }
     }
 
     let otpVerified = false;
+    let verifiedRegOtp = null;
     if (body.otpToken || process.env.REQUIRE_OTP === '1') {
-      const check = verifyOtpChallenge({ phone, code: body.otpCode, token: body.otpToken });
+      const check = verifyOtpChallenge({
+        phone,
+        code: body.otpCode,
+        token: body.otpToken,
+        expectedPurpose: 'register',
+        requireSmsInProd: true,
+      });
       if (!check.valid) {
         return res.status(401).json({ ok: false, error: 'OTP doğrulaması başarısız', reason: check.reason });
       }
       otpVerified = true;
+      verifiedRegOtp = check;
     }
 
     if (!dbCfg.configured) {
@@ -667,11 +983,16 @@ export default async function handler(req, res) {
     try {
       const sbAuth = await createAnonymousSupabaseSession();
 
-      // P0 SECURITY: Block BOTH register AND legacy login from bypassing password auth on existing accounts!
+      // P0 SECURITY: Fail-CLOSED on existing account check — NEVER bypass password auth on DB error!
       let existingChallenge = null;
       try {
         existingChallenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: phone }, sbAuth.accessToken);
-      } catch { /* older schema */ }
+      } catch {
+        return res.status(503).json({ ok: false, error: 'Hesap kontrolü geçici olarak yapılamadı. Lütfen tekrar deneyin.' });
+      }
+      if (verifiedRegOtp && !(await consumeVerifiedOtpSingleUse(verifiedRegOtp, sbAuth.accessToken))) {
+        return res.status(401).json({ ok: false, code: 'OTP_REPLAYED', error: 'Bu doğrulama kodu daha önce kullanıldı.' });
+      }
 
       if (existingChallenge?.exists) {
         if (action === 'register') {

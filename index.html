@@ -118,6 +118,17 @@
   </header>
   <main class="content">
     <div class="stage auth-card">
+      <button type="button" class="btn-google-oauth" id="google-oauth-btn" data-action="google-oauth">
+        <svg class="google-g-svg" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3c-1.07.72-2.44 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.25v3.1A12 12 0 0 0 12 24z"/>
+          <path fill="#FBBC05" d="M5.25 14.27a7.21 7.21 0 0 1 0-4.54V6.63H1.25a12 12 0 0 0 0 10.74l4-3.1z"/>
+          <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.25 6.63l4 3.1C6.2 6.88 8.86 4.76 12 4.76z"/>
+        </svg>
+        <span>Google ile Devam Et</span>
+      </button>
+      <div class="auth-divider"><span>veya telefon numarası ile</span></div>
+
       <div class="seg" role="tablist" aria-label="Kayıt veya giriş" style="margin-bottom:18px;">
         <button type="button" id="auth-tab-register" class="active" role="tab" aria-selected="true" data-action="auth-mode" data-arg="register">İlk Kez Kayıt Ol</button>
         <button type="button" id="auth-tab-signin" role="tab" aria-selected="false" data-action="auth-mode" data-arg="signin">Hesabım Var</button>
@@ -151,18 +162,18 @@
             <span class="input-prefix">+90</span>
             <input type="tel" id="auth-id" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
           </div>
-          <button type="button" class="subtle-pill-btn" id="otp-req-btn" data-action="request-otp" title="İsteğe bağlı 2FA OTP kodu">OTP Al</button>
+          <button type="button" class="subtle-pill-btn" id="otp-req-btn" data-action="request-otp" title="SMS ile 6 haneli doğrulama kodu">SMS Kodu</button>
         </div>
 
         <label class="field-label" for="auth-password">Hesap Şifresi</label>
-        <input type="password" id="auth-password" placeholder="En az 6 karakter" minlength="6" maxlength="128" autocomplete="new-password">
+        <input type="password" id="auth-password" placeholder="En az 8 karakter (harf ve rakam)" minlength="8" maxlength="128" autocomplete="new-password">
 
         <label class="field-label" for="auth-about">Hakkımda (isteğe bağlı)</label>
         <input type="text" id="auth-about" placeholder="Müsait" maxlength="140">
 
         <div id="otp-box" class="hidden" style="margin-top:10px;">
-          <label class="field-label" for="auth-otp">6 Haneli 2FA OTP Kodu <span id="otp-preview-hint" class="mono" style="color:var(--cyan);"></span></label>
-          <input type="text" id="auth-otp" placeholder="6 haneli doğrulama kodu" maxlength="6" inputmode="numeric">
+          <label class="field-label" for="auth-otp">6 Haneli SMS Doğrulama Kodu <span id="otp-preview-hint" class="mono" style="color:var(--cyan);"></span></label>
+          <input type="text" id="auth-otp" placeholder="6 haneli doğrulama kodu" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
         </div>
 
         <div class="remember-device-note">
@@ -188,17 +199,32 @@
         <input type="password" id="signin-password" placeholder="Hesap şifren" maxlength="128" autocomplete="current-password">
 
         <button type="button" class="btn btn-primary" id="signin-submit" data-action="login-phone">Giriş Yap</button>
-        <button type="button" class="link-btn" data-action="toggle-reset-pane">Şifremi unuttum (OTP ile sıfırla)</button>
+        <button type="button" class="link-btn" id="toggle-reset-btn" data-action="toggle-reset-pane">Şifremi unuttum (SMS ile sıfırla)</button>
 
-        <div id="auth-reset-pane" class="hidden" style="margin-top:12px; padding-top:12px; border-top:1px solid var(--line);">
-          <label class="field-label" for="reset-otp">6 Haneli Doğrulama Kodu <span id="reset-otp-hint" class="mono" style="color:var(--cyan);"></span></label>
+        <div id="auth-reset-pane" class="reset-pane-card hidden">
+          <div class="reset-pane-title">SMS ile Şifre Sıfırlama</div>
+          <p class="reset-pane-sub">Kayıtlı telefon numaranı gir; 6 haneli doğrulama kodunu SMS olarak gönderelim.</p>
+
+          <label class="field-label" for="reset-phone">Kayıtlı Telefon Numarası</label>
           <div style="display:flex; gap:8px;">
-            <input type="text" id="reset-otp" placeholder="6 haneli OTP" maxlength="6" inputmode="numeric">
-            <button type="button" class="subtle-pill-btn" id="reset-otp-btn" data-action="request-reset-otp">OTP Al</button>
+            <div class="input-prefix-wrap" style="flex:1;">
+              <span class="input-prefix">+90</span>
+              <input type="tel" id="reset-phone" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
+            </div>
+            <button type="button" class="subtle-pill-btn" id="reset-otp-btn" data-action="request-reset-otp">SMS Gönder</button>
           </div>
+          <div id="reset-sms-status" class="reset-sms-status hidden" role="status" aria-live="polite"></div>
+
+          <label class="field-label" for="reset-otp">6 Haneli SMS Kodu <span id="reset-otp-hint" class="mono" style="color:var(--cyan);"></span></label>
+          <input type="text" id="reset-otp" placeholder="SMS ile gelen 6 haneli kod" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
+
           <label class="field-label" for="reset-new-password">Yeni Hesap Şifresi</label>
-          <input type="password" id="reset-new-password" placeholder="En az 6 karakter" minlength="6" maxlength="128" autocomplete="new-password">
-          <button type="button" class="btn btn-secondary" id="reset-submit" data-action="submit-reset-password">Şifreyi Sıfırla</button>
+          <input type="password" id="reset-new-password" placeholder="En az 8 karakter (harf ve rakam)" minlength="8" maxlength="128" autocomplete="new-password">
+
+          <label class="field-label" for="reset-confirm-password">Yeni Şifre (Tekrar)</label>
+          <input type="password" id="reset-confirm-password" placeholder="Yeni şifreni tekrar gir" minlength="8" maxlength="128" autocomplete="new-password">
+
+          <button type="button" class="btn btn-primary" id="reset-submit" data-action="submit-reset-password" style="margin-top:12px;">Şifreyi Sıfırla</button>
         </div>
       </div>
 

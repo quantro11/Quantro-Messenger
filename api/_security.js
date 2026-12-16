@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
 export const SESSION_COOKIE_NAME = 'qrsa_sess';
+export const OAUTH_STATE_COOKIE_NAME = 'qrsa_oauth';
 export const SESSION_TTL_SEC = 365 * 24 * 60 * 60; // 365 days sliding persistent session (WhatsApp-like)
 
 const ALLOWED_ORIGINS = new Set([
@@ -312,6 +313,13 @@ export function validatePhone(raw) {
   return clean;
 }
 
+export function validateSessionIdentifier(raw) {
+  const clean = String(raw || '').trim();
+  if (/^\+905\d{9}$/.test(clean)) return clean;
+  if (/^google:[a-zA-Z0-9._-]{8,64}$/.test(clean)) return clean;
+  return null;
+}
+
 export function validateDisplayName(raw) {
   const clean = String(raw || '').trim();
   if (clean.length < 2 || clean.length > 32) return null;
@@ -486,6 +494,127 @@ export function buildClearCookieHeader(isSecure = true) {
   ];
   if (isSecure) attrs.push('Secure');
   return attrs.join('; ');
+}
+
+// ---------------- AES-256-GCM Encrypted OAuth 2.0 State + PKCE Cookie (v26) ----------------
+const OAUTH_STATE_AAD = Buffer.from('QRSA-V26-OAUTH-STATE', 'utf8');
+const OAUTH_STATE_TTL_SEC = 600; // 10 minutes
+
+export function signOAuthStateToken(payload, nowSec = Math.floor(Date.now() / 1000)) {
+  const key = deriveCookieKey();
+  const iv = randomBytes(12);
+  const body = {
+    v: 1,
+    state: String(payload.state || ''),
+    nonce: String(payload.nonce || ''),
+    verifier: String(payload.verifier || ''),
+    returnTo: String(payload.returnTo || '/'),
+    iat: nowSec,
+    exp: nowSec + OAUTH_STATE_TTL_SEC,
+  };
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(OAUTH_STATE_AAD);
+  const ct = Buffer.concat([cipher.update(JSON.stringify(body), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${ct.toString('base64url')}`;
+}
+
+export function verifyOAuthStateToken(token, nowSec = Math.floor(Date.now() / 1000)) {
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const key = deriveCookieKey();
+    const iv = Buffer.from(parts[0], 'base64url');
+    const tag = Buffer.from(parts[1], 'base64url');
+    const ct = Buffer.from(parts[2], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(OAUTH_STATE_AAD);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(plain);
+    if (!parsed || parsed.v !== 1 || !parsed.state || !parsed.verifier || !parsed.exp || nowSec > parsed.exp) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function buildOAuthStateCookieHeader(token, isSecure = true) {
+  const attrs = [
+    `${OAUTH_STATE_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/api/auth',
+    `Max-Age=${OAUTH_STATE_TTL_SEC}`,
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+  if (isSecure) attrs.push('Secure');
+  return attrs.join('; ');
+}
+
+export function buildClearOAuthStateCookieHeader(isSecure = true) {
+  const attrs = [
+    `${OAUTH_STATE_COOKIE_NAME}=`,
+    'Path=/api/auth',
+    'Max-Age=0',
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+  if (isSecure) attrs.push('Secure');
+  return attrs.join('; ');
+}
+
+// ---------------- Single-Use OTP Consumption & Per-Phone SMS Cooldown (v26) ----------------
+const consumedOtpJtis = new Map();
+const smsCooldowns = new Map();
+const MAX_OTP_TRACKED = 6000;
+
+export async function consumeOtpJtiDistributed(jti, ttlSec = 600) {
+  const key = String(jti || '').trim();
+  if (!key) return false;
+  const safeTtl = Math.max(60, Math.min(3600, Number(ttlSec) || 600));
+  const redisRes = await redisPipeline([['SET', `otpused:${key}`, '1', 'EX', safeTtl, 'NX']]);
+  if (redisRes) {
+    return redisRes?.[0]?.result === 'OK';
+  }
+  const now = Date.now();
+  for (const [k, expMs] of consumedOtpJtis.entries()) {
+    if (expMs <= now) consumedOtpJtis.delete(k);
+  }
+  if (consumedOtpJtis.has(key)) return false;
+  if (consumedOtpJtis.size >= MAX_OTP_TRACKED) {
+    const oldest = consumedOtpJtis.keys().next().value;
+    if (oldest !== undefined) consumedOtpJtis.delete(oldest);
+  }
+  consumedOtpJtis.set(key, now + safeTtl * 1000);
+  return true;
+}
+
+export async function checkSmsCooldownDistributed(phone, cooldownSec = 60) {
+  const key = String(phone || '').trim();
+  if (!key) return { allowed: true, retryAfterSec: 0 };
+  const safeCd = Math.max(15, Math.min(300, Number(cooldownSec) || 60));
+  const redisRes = await redisPipeline([['TTL', `smscd:${key}`]]);
+  if (redisRes) {
+    const ttl = Number(redisRes?.[0]?.result ?? -2);
+    if (ttl > 0) return { allowed: false, retryAfterSec: ttl };
+    await redisPipeline([['SET', `smscd:${key}`, '1', 'EX', safeCd]]);
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  const now = Date.now();
+  const until = smsCooldowns.get(key) || 0;
+  if (until > now) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((until - now) / 1000)) };
+  }
+  if (smsCooldowns.size >= MAX_OTP_TRACKED) {
+    const oldest = smsCooldowns.keys().next().value;
+    if (oldest !== undefined) smsCooldowns.delete(oldest);
+  }
+  smsCooldowns.set(key, now + safeCd * 1000);
+  return { allowed: true, retryAfterSec: 0 };
 }
 
 // ---------------- AES-256-GCM Encrypted Ephemeral Anonymous Invite Tokens (v23) ----------------
