@@ -81,10 +81,11 @@ export async function vaultStoreCryptoIdentity(identity) {
     throw new Error('Invalid CryptoKey identity');
   }
   const record = {
-    v: 2,
+    v: 3,
     nonExtractable: identity.encKeyPair.privateKey?.extractable === false,
     encKeyPair: identity.encKeyPair,
     signKeyPair: identity.signKeyPair,
+    pqKeyPair: identity.pqKeyPair || null,
     publicBundle: identity.publicBundle,
   };
   if (!hasIndexedDb()) {

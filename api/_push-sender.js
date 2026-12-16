@@ -52,12 +52,23 @@ export async function dispatchPushToSubscription(sub, payloadObj, { urgency = 'n
   }
 }
 
+const ATTACHMENT_LABELS = Object.freeze({
+  image: 'Fotoğraf',
+  video: 'Video',
+  audio: 'Sesli mesaj',
+  file: 'Belge',
+});
+
 export async function notifyRoomMembersPush({
   roomId,
   token,
   eventType = 'message',
   senderName = 'Quantro',
   callMode = null,
+  callId = null,
+  messageId = null,
+  attachmentType = null,
+  attachmentName = null,
 }) {
   if (!isWebPushDispatcherReady() || !roomId || !token) {
     return { dispatched: 0, skipped: true };
@@ -71,29 +82,60 @@ export async function notifyRoomMembersPush({
   if (!Array.isArray(subs) || !subs.length) return { dispatched: 0, skipped: false };
 
   const isCall = eventType === 'call';
-  const payload = isCall
-    ? {
-      title: `${senderName} arıyor (${callMode === 'video' ? 'Görüntülü' : 'Sesli'})`,
-      body: 'Uçtan uca ML-KEM-768 şifreli gelen arama — yanıtlamak için dokunun.',
+  const isCallEnded = eventType === 'call_ended';
+  const isAttachment = eventType === 'attachment' || Boolean(attachmentType);
+
+  let payload;
+  if (isCallEnded) {
+    payload = {
+      type: 'call_ended',
       tag: `quantro-call-${roomId}`,
-      url: `/?room=${encodeURIComponent(roomId)}`,
       roomId,
-      isCall: true,
-    }
-    : {
+      callId,
+      isCall: false,
+    };
+  } else if (isCall) {
+    const modeLabel = callMode === 'video' ? 'Gelen görüntülü arama' : 'Gelen sesli arama';
+    payload = {
+      type: 'call',
       title: senderName,
-      body: 'Yeni şifreli mesajınız var (açmak için dokunun).',
+      body: modeLabel,
+      tag: `quantro-call-${roomId}`,
+      url: `/?room=${encodeURIComponent(roomId)}&incoming_call=${encodeURIComponent(callId || '')}`,
+      roomId,
+      callId,
+      callMode: callMode === 'video' ? 'video' : 'audio',
+      isCall: true,
+      ts: Date.now(),
+    };
+  } else {
+    let fallbackBody = 'Yeni mesaj';
+    if (isAttachment && attachmentType) {
+      const baseLabel = ATTACHMENT_LABELS[attachmentType] || 'Belge';
+      const safeName = attachmentType === 'file' && attachmentName
+        ? String(attachmentName).replace(/[^\p{L}\p{N}._ -]/gu, '').slice(0, 48)
+        : '';
+      fallbackBody = safeName ? `${baseLabel} · ${safeName}` : baseLabel;
+    }
+    payload = {
+      type: isAttachment ? 'attachment' : 'message',
+      title: senderName,
+      body: fallbackBody,
       tag: `quantro-msg-${roomId}`,
       url: `/?room=${encodeURIComponent(roomId)}`,
       roomId,
+      messageId,
+      attachmentType: attachmentType || null,
       isCall: false,
+      ts: Date.now(),
     };
+  }
 
   const results = await Promise.allSettled(
     subs.slice(0, 30).map((s) =>
       dispatchPushToSubscription(s, payload, {
-        urgency: isCall ? 'high' : 'normal',
-        ttl: isCall ? 45 : 3600,
+        urgency: 'high',
+        ttl: isCall || isCallEnded ? 45 : 3600,
       }),
     ),
   );

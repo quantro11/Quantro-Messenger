@@ -13,7 +13,15 @@ const VALID_SIGNAL_TYPES = new Set(['offer', 'answer', 'ice', 'hangup', 'reject'
 
 export function buildIceConfig() {
   const iceServers = [
-    { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+    {
+      urls: [
+        'stun:stun.l.google.com:19302',
+        'stun:stun1.l.google.com:19302',
+        'stun:stun2.l.google.com:19302',
+        'stun:stun3.l.google.com:19302',
+        'stun:stun.cloudflare.com:3478',
+      ],
+    },
   ];
   const rawTurn = (process.env.TURN_URLS || process.env.TURN_URL || '').trim();
   const username = (process.env.TURN_USERNAME || '').trim();
@@ -111,13 +119,22 @@ export default async function handler(req, res) {
           p_signal_type: signalType,
           p_payload: payload,
         }, session.sbAccess);
-        if (signalType === 'offer') {
+        if (signalType === 'offer' && !payload?.renegotiate) {
           notifyRoomMembersPush({
             roomId,
             token: session.sbAccess,
             eventType: 'call',
             senderName: session.name || 'Quantro',
             callMode: payload?.mode === 'video' ? 'video' : 'audio',
+            callId: payload?.callId || null,
+          }).catch(() => {});
+        } else if (signalType === 'hangup' || signalType === 'reject') {
+          notifyRoomMembersPush({
+            roomId,
+            token: session.sbAccess,
+            eventType: 'call_ended',
+            senderName: session.name || 'Quantro',
+            callId: payload?.callId || null,
           }).catch(() => {});
         }
         return res.status(200).json({ ok: true, signal: saved });

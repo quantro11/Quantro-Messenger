@@ -302,6 +302,7 @@ async function initQuantumIdentity(modulusLength = state.qrsa.modulusLength, for
         state.qrsa.identity = {
           encKeyPair: nativeSaved.encKeyPair,
           signKeyPair: nativeSaved.signKeyPair,
+          pqKeyPair: nativeSaved.pqKeyPair || null,
           publicBundle: nativeSaved.publicBundle,
         };
       }
@@ -714,6 +715,58 @@ async function handleStartDemoMode() {
 }
 
 // ---------------- WebRTC Calls & Live Realtime SSE ----------------
+let callWakeLock = null;
+const seenCallSignalIds = new Set();
+
+async function acquireCallWakeLock() {
+  try {
+    if (typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.setKeepScreenOn === 'function') {
+      window.QuantroAndroid.setKeepScreenOn(true);
+    }
+  } catch { /* ignore */ }
+  try {
+    if (typeof navigator !== 'undefined' && navigator.wakeLock && typeof navigator.wakeLock.request === 'function' && !callWakeLock) {
+      callWakeLock = await navigator.wakeLock.request('screen');
+      callWakeLock.addEventListener?.('release', () => { callWakeLock = null; });
+    }
+  } catch { /* ignore unsupported wake lock */ }
+}
+
+function releaseCallWakeLock() {
+  try {
+    if (typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.setKeepScreenOn === 'function') {
+      window.QuantroAndroid.setKeepScreenOn(false);
+    }
+  } catch { /* ignore */ }
+  if (callWakeLock) {
+    try { callWakeLock.release(); } catch { /* ignore */ }
+    callWakeLock = null;
+  }
+}
+
+async function sendCallSignalWithRetry(targetRoomId, signal) {
+  const isCritical = signal.type === 'offer' || signal.type === 'answer' || signal.type === 'hangup' || signal.type === 'reject';
+  const maxAttempts = isCritical ? 3 : 2;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      await apiFetch('/api/realtime', {
+        method: 'POST',
+        body: {
+          action: 'call_signal',
+          room_id: targetRoomId,
+          signal_type: signal.type,
+          payload: signal,
+        },
+      });
+      return;
+    } catch {
+      if (attempt + 1 < maxAttempts) {
+        await new Promise((r) => setTimeout(r, attempt === 0 ? 400 : 1000));
+      }
+    }
+  }
+}
+
 function stopRingtone() {
   if (ringtoneInterval) { clearInterval(ringtoneInterval); ringtoneInterval = null; }
 }
@@ -724,15 +777,7 @@ function initCallManager() {
       if (state.demoMode || !state.user) return;
       const targetRoomId = signal.roomId || state.activeRoom?.room_id;
       if (!targetRoomId) return;
-      apiFetch('/api/realtime', {
-        method: 'POST',
-        body: {
-          action: 'call_signal',
-          room_id: targetRoomId,
-          signal_type: signal.type,
-          payload: signal,
-        },
-      }).catch(() => {});
+      sendCallSignalWithRetry(targetRoomId, signal).catch(() => {});
     },
     onStateChange: (callState, meta) => {
       const overlay = document.getElementById('call-overlay');
@@ -746,6 +791,7 @@ function initCallManager() {
       const screenBtn = document.getElementById('call-screen-btn');
       const qualityBadge = document.getElementById('call-quality-badge');
       if (callState === CALL_STATES.IDLE) {
+        const prevRoomId = state.incomingCallMeta?.roomId || meta?.roomId || '';
         overlay?.classList.add('hidden');
         overlay?.classList.remove('local-primary', 'screen-share-active');
         document.getElementById('call-effects-tray')?.classList.add('hidden');
@@ -755,10 +801,18 @@ function initCallManager() {
         state.incomingCallMeta = null;
         state.callLocalPrimary = false;
         stopRingtone();
+        releaseCallWakeLock();
         if (callTimerInterval) { clearInterval(callTimerInterval); callTimerInterval = null; }
+        if (prevRoomId && typeof window !== 'undefined' && window.QuantroAndroid?.cancelNativeNotification) {
+          try { window.QuantroAndroid.cancelNativeNotification(`quantro-call-${prevRoomId}`); } catch { /* ignore */ }
+        }
+        if (meta?.reason === 'connection_lost') {
+          showAppToast('Arama bağlantısı koptu. Ağ bağlantınızı kontrol edip tekrar deneyin.', true);
+        }
         return;
       }
 
+      acquireCallWakeLock().catch(() => {});
       state.incomingCallMeta = meta;
       const peerName = meta.peerName || 'Quantro Arama';
       const roomMatch = (state.rooms || []).find((r) => r.room_id === meta.roomId);
@@ -815,10 +869,12 @@ function initCallManager() {
         }
         if (document.visibilityState !== 'visible' && !quietBlocked) {
           showOsNotification({
-            title: `${peerName} arıyor`,
-            body: callSub,
-            tag: `quantro-call-${meta.callId || 'ring'}`,
+            title: peerName,
+            body: meta.mode === 'video' ? 'Gelen görüntülü arama' : 'Gelen sesli arama',
+            tag: `quantro-call-${meta.roomId || meta.callId || 'ring'}`,
             roomId: meta.roomId,
+            callId: meta.callId,
+            callMode: meta.mode || 'audio',
             isCall: true,
           });
         }
@@ -827,10 +883,17 @@ function initCallManager() {
         document.getElementById('icb-quick-replies')?.classList.add('hidden');
         overlay?.classList.remove('hidden');
         stopRingtone();
-        if (callState === CALL_STATES.CALLING) statusEl.textContent = 'Aranıyor...';
-        else if (callState === CALL_STATES.CONNECTED && !callTimerInterval) {
+        if (meta.reconnecting) {
+          statusEl.textContent = 'Bağlantı yeniden kuruluyor...';
+        } else if (callState === CALL_STATES.CALLING) {
+          statusEl.textContent = 'Aranıyor...';
+        } else if (callState === CALL_STATES.CONNECTED && !callTimerInterval) {
           callTimerInterval = setInterval(() => {
-            const secs = Math.floor((Date.now() - (meta.startedAt || Date.now())) / 1000);
+            if (callManager?.reconnecting) {
+              statusEl.textContent = 'Bağlantı yeniden kuruluyor...';
+              return;
+            }
+            const secs = Math.floor((Date.now() - (callManager?.startedAt || meta.startedAt || Date.now())) / 1000);
             statusEl.textContent = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')} · Şifreli`;
           }, 1000);
         }
@@ -899,12 +962,28 @@ function renderTypingUsers(users) {
 
 function handleIncomingCallSignals(signals) {
   if (!Array.isArray(signals) || !signals.length || !callManager || !state.user) return;
+  const nowMs = Date.now();
   for (const row of signals) {
+    const sigKey = row.id ? String(row.id) : `${row.signal_type || ''}:${row.created_at || ''}:${row.payload?.callId || ''}`;
+    if (seenCallSignalIds.has(sigKey)) continue;
+    seenCallSignalIds.add(sigKey);
+    if (seenCallSignalIds.size > 500) {
+      const first = seenCallSignalIds.values().next().value;
+      if (first) seenCallSignalIds.delete(first);
+    }
+
     const payload = row.payload && typeof row.payload === 'object' ? { ...row.payload } : {};
     payload.type = payload.type || row.signal_type;
     payload.roomId = payload.roomId || row.room_id;
     payload.fromId = payload.fromId || row.sender_id;
     payload.fromName = payload.fromName || row.sender_name;
+
+    // Drop stale initial offers older than 45s (prevents phantom ringing on SSE reconnect)
+    if (payload.type === 'offer' && !payload.renegotiate && row.created_at) {
+      const ageMs = nowMs - Date.parse(row.created_at);
+      if (Number.isFinite(ageMs) && ageMs > 45_000) continue;
+    }
+
     callManager.handleSignal(payload, { myId: state.user.id, myName: state.user.display_name }).catch(() => {});
   }
 }
@@ -953,6 +1032,13 @@ function startRealtimeStream() {
       },
       onFallbackPoll: () => {
         loadRooms().catch(() => {});
+      },
+      shouldKeepAlive: () => {
+        if (callManager && callManager.state !== CALL_STATES.IDLE) return true;
+        if (typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.isNativeApp === 'function') {
+          try { return Boolean(window.QuantroAndroid.isNativeApp()); } catch { return false; }
+        }
+        return false;
       },
     });
   }
@@ -1032,12 +1118,27 @@ async function enterMainScreen() {
   const qs = new URLSearchParams(window.location.search);
   const deepRoomId = qs.get('room');
   const deepInvite = qs.get('invite');
+  const deepDraft = qs.get('draft');
+  const deepAcceptCall = qs.get('accept_call');
+
+  // Persist minimal non-secret identity metadata for Service Worker on-device E2EE notification preview
+  vaultSet('sw_user_meta', { userId: state.user.id, displayName: state.user.display_name }).catch(() => {});
+
   if (!state.demoMode) {
     const roomsPromise = !state.roomsLoadedOnce ? loadRooms() : Promise.resolve();
     if (deepRoomId) {
       roomsPromise.then(() => {
         const match = state.rooms.find((r) => r.room_id === deepRoomId);
-        if (match) openRoom(match);
+        if (match) {
+          openRoom(match);
+          if (deepDraft) {
+            const inp = document.getElementById('msg-input');
+            if (inp) { inp.value = deepDraft; syncComposerPrimaryButton(); inp.focus(); }
+          }
+          if (deepAcceptCall && callManager?.state === CALL_STATES.RINGING) {
+            callManager.acceptIncoming({ myId: state.user.id, myName: state.user.display_name }).catch(() => {});
+          }
+        }
         try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
       }).catch(() => {});
     }
@@ -1057,6 +1158,17 @@ async function enterMainScreen() {
       })
       .catch(() => {});
     publishMyPrekeyBundle().catch(() => {});
+    ensureWebPushSubscription({ promptIfDefault: false }).catch(() => {});
+    if (typeof window !== 'undefined' && window.QuantroAndroid) {
+      try {
+        if (typeof window.QuantroAndroid.requestNotificationPermission === 'function') {
+          window.QuantroAndroid.requestNotificationPermission();
+        }
+        if (typeof window.QuantroAndroid.startBackgroundSync === 'function') {
+          window.QuantroAndroid.startBackgroundSync();
+        }
+      } catch { /* ignore */ }
+    }
     startBffSyncPolling();
   } else if (deepRoomId) {
     const match = state.rooms.find((r) => r.room_id === deepRoomId);
@@ -1104,8 +1216,11 @@ function startDisappearingWatcher() {
 async function logout() {
   stopRealtimeStream();
   stopRingtone();
+  releaseCallWakeLock();
   if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
   if (expiryInterval) { clearInterval(expiryInterval); expiryInterval = null; }
+  vaultDelete('sw_user_meta').catch(() => {});
+  try { window.QuantroAndroid?.stopBackgroundSync?.(); } catch { /* ignore */ }
   await clearPersistedSession();
   state = createInitialState();
   document.body.classList.remove('theme-light', 'theme-amoled', 'high-contrast', 'large-targets', 'font-large', 'font-xlarge', 'force-reduce-motion');
@@ -1154,13 +1269,13 @@ function summarizeDecryptedPlaintext(rawText) {
 }
 
 function getRoomPreviewText(r) {
-  const ATT_LABEL = { image: 'Fotoğraf', video: 'Video', audio: 'Sesli mesaj', file: 'Dosya' };
-  if (r.last_attachment_type) return ATT_LABEL[r.last_attachment_type] || 'Dosya eki';
-  if (!r.last_message) return 'Henüz mesaj yok';
-  const cacheKey = `${r.last_at || ''}|${String(r.last_message).slice(0, 48)}`;
+  const ATT_LABEL = { image: 'Fotoğraf', video: 'Video', audio: 'Sesli mesaj', file: 'Belge' };
+  const cacheKey = `${r.last_at || ''}|${String(r.last_message || '').slice(0, 48)}`;
   const cached = state.decryptedRoomPreviews?.[r.room_id];
   if (cached && cached.key === cacheKey && cached.text) return cached.text;
-  if (isEncryptedWire(r.last_message)) return 'Şifreli mesaj';
+  if (r.last_attachment_type) return ATT_LABEL[r.last_attachment_type] || 'Belge';
+  if (!r.last_message) return 'Henüz mesaj yok';
+  if (isEncryptedWire(r.last_message)) return 'Yeni mesaj';
   if (isKeyExchangeWire(r.last_message)) return 'Güvenlik anahtarı doğrulandı';
   return summarizeDecryptedPlaintext(r.last_message);
 }
@@ -1179,6 +1294,70 @@ function updateUnreadTabIndicators() {
   const totalUnread = (state.rooms || []).reduce((acc, r) => acc + getEffectiveUnread(r), 0);
   document.title = totalUnread > 0 ? `(${totalUnread > 99 ? '99+' : totalUnread}) Quantro Messenger` : 'Quantro Messenger';
   applyDynamicAppIcon(state.wpPrefs?.app_icon || 'classic', totalUnread > 0);
+  if (typeof navigator !== 'undefined') {
+    if (totalUnread > 0 && typeof navigator.setAppBadge === 'function') {
+      navigator.setAppBadge(totalUnread).catch(() => {});
+    } else if (totalUnread === 0 && typeof navigator.clearAppBadge === 'function') {
+      navigator.clearAppBadge().catch(() => {});
+    }
+  }
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+async function ensureWebPushSubscription({ promptIfDefault = false, sendTest = false } = {}) {
+  if (state.demoMode || !state.user) return { ok: false, reason: 'demo_or_guest' };
+  // Native Android APK uses QuantroAndroid native NotificationChannel + BackgroundService
+  if (typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.isNativeApp === 'function' && window.QuantroAndroid.isNativeApp()) {
+    try {
+      if (promptIfDefault && typeof window.QuantroAndroid.requestNotificationPermission === 'function') {
+        window.QuantroAndroid.requestNotificationPermission();
+      }
+      if (typeof window.QuantroAndroid.startBackgroundSync === 'function') {
+        window.QuantroAndroid.startBackgroundSync();
+      }
+      return { ok: true, nativeAndroid: true };
+    } catch {
+      return { ok: false, reason: 'android_bridge_err' };
+    }
+  }
+  if (typeof Notification === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+    return { ok: false, reason: 'unsupported' };
+  }
+  let perm = Notification.permission;
+  if (perm === 'default' && promptIfDefault) {
+    perm = await Notification.requestPermission();
+  }
+  if (perm !== 'granted') return { ok: false, reason: perm };
+
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const cap = await apiFetch('/api/push');
+    if (!cap?.vapidPublicKey) return { ok: false, reason: 'vapid_missing' };
+
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(cap.vapidPublicKey),
+      });
+    }
+    const subJson = sub.toJSON ? sub.toJSON() : sub;
+    await apiFetch('/api/push', { method: 'POST', body: { subscription: subJson } });
+    if (sendTest) {
+      await apiFetch('/api/push', { method: 'POST', body: { action: 'test_push', subscription: subJson } }).catch(() => {});
+    }
+    return { ok: true, subscribed: true };
+  } catch (err) {
+    return { ok: false, reason: err?.message || 'subscribe_failed' };
+  }
 }
 
 async function resolveReadableRoomPreview(r) {
@@ -1188,6 +1367,7 @@ async function resolveReadableRoomPreview(r) {
   const cached = state.decryptedRoomPreviews?.[r.room_id];
   if (cached && cached.key === cacheKey && cached.text) return cached.text;
   try {
+    if (!state.qrsa.identity && identityReadyPromise) await identityReadyPromise;
     const dec = await decryptIncomingMessage({
       id: `preview-${r.room_id}`,
       room_id: r.room_id,
@@ -1195,7 +1375,12 @@ async function resolveReadableRoomPreview(r) {
       content: r.last_message,
     });
     if (dec?.plaintext && dec.mode !== 'locked') {
-      const readable = summarizeDecryptedPlaintext(dec.plaintext);
+      let readable = summarizeDecryptedPlaintext(dec.plaintext);
+      // Refine attachment preview with caption or exact kind if decrypted metadata was present
+      if (readable === 'Şifreli medya' && r.last_attachment_type) {
+        const ATT_LABEL = { image: 'Fotoğraf', video: 'Video', audio: 'Sesli mesaj', file: 'Belge' };
+        readable = ATT_LABEL[r.last_attachment_type] || 'Belge';
+      }
       if (readable) {
         state.decryptedRoomPreviews[r.room_id] = { key: cacheKey, text: readable };
         return readable;
@@ -1205,32 +1390,64 @@ async function resolveReadableRoomPreview(r) {
   return fallback;
 }
 
-async function showOsNotification({ title, body, tag, roomId = null, isCall = false }) {
-  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+async function showOsNotification({ title, body, tag, roomId = null, callId = null, callMode = 'audio', isCall = false }) {
   if (state.user?.notifications_enabled === false) return;
   const safeBody = state.wpPrefs?.notification_show_preview === false && !isCall
     ? 'Yeni şifreli mesaj'
     : String(body || '');
+
+  // Priority 1: Native Android APK Heads-Up / Lock-Screen Notification Bridge (MessagingStyle + Direct Reply + Call FullScreen)
+  if (typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.showNativeNotification === 'function') {
+    try {
+      window.QuantroAndroid.showNativeNotification(
+        String(title || 'Quantro Messenger'),
+        safeBody,
+        String(roomId || ''),
+        Boolean(isCall),
+        String(callId || ''),
+        String(callMode || 'audio'),
+      );
+      return;
+    } catch { /* fall through to Web Notification API */ }
+  }
+
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
   const opts = {
     body: safeBody,
-    tag: tag || 'quantro-msg',
+    tag: tag || (isCall ? `quantro-call-${roomId || 'ring'}` : `quantro-msg-${roomId || 'gen'}`),
     renotify: true,
     icon: '/assets/icon.svg',
     badge: '/assets/icon.svg',
     requireInteraction: Boolean(isCall),
-    vibrate: isCall ? [240, 140, 240, 140, 240] : [120, 60, 120],
-    data: { url: roomId ? `/?room=${encodeURIComponent(roomId)}` : '/', roomId, isCall },
+    timestamp: Date.now(),
+    vibrate: isCall ? [500, 250, 500, 250, 500, 250] : [140, 60, 140],
+    data: {
+      url: roomId ? `/?room=${encodeURIComponent(roomId)}` : '/',
+      roomId,
+      callId,
+      callMode,
+      isCall,
+    },
   };
   try {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(title, {
-          ...opts,
-          actions: isCall
-            ? [{ action: 'answer-call', title: 'Yanıtla' }, { action: 'reject-call', title: 'Reddet' }]
-            : [{ action: 'open-chat', title: 'Oku & Yanıtla' }, { action: 'mark-read', title: 'Okundu' }],
-        });
+        try {
+          await reg.showNotification(title, {
+            ...opts,
+            actions: isCall
+              ? [{ action: 'answer-call', title: 'Cevapla' }, { action: 'reject-call', title: 'Reddet' }]
+              : [{ action: 'reply', type: 'text', title: 'Yanıtla', placeholder: 'Hızlı yanıt yaz...' }, { action: 'mark-read', title: 'Okundu' }],
+          });
+        } catch {
+          await reg.showNotification(title, {
+            ...opts,
+            actions: isCall
+              ? [{ action: 'answer-call', title: 'Cevapla' }, { action: 'reject-call', title: 'Reddet' }]
+              : [{ action: 'open-chat', title: 'Yanıtla' }, { action: 'mark-read', title: 'Okundu' }],
+          });
+        }
         return;
       }
     }
@@ -1306,7 +1523,7 @@ async function triggerIncomingRoomEffect(room) {
     showOsNotification({
       title: label,
       body: readable,
-      tag: `quantro-${room.room_id}`,
+      tag: `quantro-msg-${room.room_id}`,
       roomId: room.room_id,
       isCall: false,
     });
@@ -3862,6 +4079,7 @@ function initWhatsAppSettings() {
       setDefaultTtl: (sec) => { state.disappearingTtlSec = sec; updateQuantumStatusPill(); },
       openInspector: () => openQuantumInspector(),
       openAvatarViewer: (opts) => openAvatarViewer(opts),
+      enableWebPush: (opts) => ensureWebPushSubscription(opts),
       logout: () => logout(),
       lockAppNow: () => {
         state.lockedUnlocked = false;
@@ -5950,35 +6168,67 @@ if (typeof window !== 'undefined') {
       document.getElementById('chat-pane')?.classList.remove('mobile-hidden');
     }
   });
+  const handleExternalNotificationAction = async (msg) => {
+    if (!msg || !state.user) return;
+    const roomId = msg.data?.roomId;
+    if (msg.action === 'mark-read' && roomId) {
+      state.localReadAt[roomId] = Date.now() + 2000;
+      const rObj = state.rooms.find((x) => x.room_id === roomId);
+      if (rObj) { rObj.unread_count = 0; rObj.marked_unread = false; }
+      if (!state.demoMode) apiFetch(`/api/messages?room_id=${encodeURIComponent(roomId)}&limit=1`).catch(() => {});
+      updateUnreadTabIndicators();
+      renderRoomList();
+      return;
+    }
+    if (msg.action === 'reject-call') {
+      callManager?.hangup(state.user?.id, state.user?.display_name, true);
+      return;
+    }
+    if (msg.action === 'answer-call') {
+      document.getElementById('incoming-call-banner')?.classList.add('hidden');
+      document.getElementById('call-overlay')?.classList.remove('hidden');
+      if (callManager?.state === CALL_STATES.RINGING) {
+        callManager.acceptIncoming({ myId: state.user.id, myName: state.user.display_name }).catch(() => {});
+      }
+      return;
+    }
+    if (msg.action === 'quick-reply' && roomId && msg.data?.text) {
+      const replyText = String(msg.data.text).trim();
+      if (replyText && !state.demoMode) {
+        try {
+          const wire = await encryptOutgoingText(replyText, roomId, null);
+          await apiFetch('/api/messages', { method: 'POST', body: { action: 'send', room_id: roomId, content: wire } });
+          state.localReadAt[roomId] = Date.now() + 2000;
+          loadRooms().catch(() => {});
+        } catch { /* ignore */ }
+      }
+      return;
+    }
+    if (roomId) {
+      const target = state.rooms.find((x) => x.room_id === roomId);
+      if (target) openRoom(target);
+      else loadRooms().then(() => {
+        const m = state.rooms.find((x) => x.room_id === roomId);
+        if (m) openRoom(m);
+      }).catch(() => {});
+    }
+  };
+
+  window.addEventListener('quantro-native-action', (ev) => {
+    const d = ev?.detail;
+    if (d) handleExternalNotificationAction({ action: d.action, data: d }).catch(() => {});
+  });
+
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js', { type: 'module' })
+        .catch(() => navigator.serviceWorker.register('/sw.js'))
+        .catch(() => {});
+    });
     navigator.serviceWorker.addEventListener('message', (ev) => {
       const msg = ev.data;
-      if (!msg || msg.type !== 'NOTIFICATION_ACTION' || !state.user) return;
-      const roomId = msg.data?.roomId;
-      if (msg.action === 'mark-read' && roomId) {
-        state.localReadAt[roomId] = Date.now() + 2000;
-        const rObj = state.rooms.find((x) => x.room_id === roomId);
-        if (rObj) { rObj.unread_count = 0; rObj.marked_unread = false; }
-        if (!state.demoMode) apiFetch(`/api/messages?room_id=${encodeURIComponent(roomId)}&limit=1`).catch(() => {});
-        updateUnreadTabIndicators();
-        renderRoomList();
-        return;
-      }
-      if (msg.action === 'reject-call') {
-        callManager?.hangup(state.user?.id, state.user?.display_name, true);
-        return;
-      }
-      if (msg.action === 'answer-call') {
-        document.getElementById('incoming-call-banner')?.classList.add('hidden');
-        document.getElementById('call-overlay')?.classList.remove('hidden');
-        callManager?.answerCall(state.user?.id, state.user?.display_name)?.catch?.(() => {});
-        return;
-      }
-      if (roomId) {
-        const target = state.rooms.find((x) => x.room_id === roomId);
-        if (target) openRoom(target);
-      }
+      if (!msg || msg.type !== 'NOTIFICATION_ACTION') return;
+      handleExternalNotificationAction(msg).catch(() => {});
     });
   }
   const boot = () => {

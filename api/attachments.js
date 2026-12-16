@@ -8,6 +8,7 @@ import {
   validateUuid,
 } from './_security.js';
 import { downloadEncryptedBlob, getSupabaseConfig, querySupabaseTable, uploadEncryptedBlob } from './_supabase.js';
+import { notifyRoomMembersPush } from './_push-sender.js';
 import { ensureFreshDbSession } from './auth.js';
 
 const SAFE_PATH_RE = /^[0-9a-f-]{36}\/[a-zA-Z0-9._-]{4,140}\.qenc$/;
@@ -211,6 +212,15 @@ export default async function handler(req, res) {
           attachment_size: Math.min(limits.maxPresignBytes, reqSize),
         },
       }, session.sbAccess);
+      notifyRoomMembersPush({
+        roomId,
+        token: session.sbAccess,
+        eventType: 'attachment',
+        senderName: session.name || 'Quantro',
+        attachmentType: attType,
+        attachmentName: fileName,
+        messageId: saved?.id || null,
+      }).catch(() => {});
       return res.status(200).json({ ok: true, message: saved });
     }
 
@@ -242,6 +252,16 @@ export default async function handler(req, res) {
         attachment_size: Number(body.attachment_size) || bytes.length,
       },
     }, session.sbAccess);
+
+    notifyRoomMembersPush({
+      roomId,
+      token: session.sbAccess,
+      eventType: 'attachment',
+      senderName: session.name || 'Quantro',
+      attachmentType: attType,
+      attachmentName: fileName,
+      messageId: saved?.id || null,
+    }).catch(() => {});
 
     return res.status(200).json({ ok: true, message: saved });
   } catch (err) {

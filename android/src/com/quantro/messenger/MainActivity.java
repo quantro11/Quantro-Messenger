@@ -41,18 +41,19 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Quantro Messenger Android Host Activity (v21.0.0)
+ * Quantro Messenger Android Host Activity (v25.0.0)
  * - Hardened obsidian WebView hosting https://quantro-messenger.vercel.app
- * - WebRTC camera/microphone + file attachment chooser support
- * - Native In-App APK Auto-Updater Bridge (window.QuantroAndroid) with
- *   allowlisted HTTPS download, streaming progress events, SHA-256 verification,
- *   and FileProvider-backed PackageInstaller launch.
+ * - WebRTC HD camera/microphone + screen keep-awake during active calls
+ * - Native Android Notification Channels (WhatsApp-grade MessagingStyle, Direct Reply, Full-Screen Incoming Calls)
+ * - Background Sync Foreground Service for lock-screen & other-app delivery
+ * - Native In-App APK Auto-Updater Bridge (window.QuantroAndroid) with SHA-256 verification
  */
 public final class MainActivity extends Activity {
     private static final String APP_ORIGIN = "https://quantro-messenger.vercel.app";
     private static final int REQ_FILE_CHOOSER = 4101;
     private static final int REQ_RUNTIME_PERMS = 4102;
     private static final int REQ_INSTALL_UNKNOWN = 4103;
+    private static final int REQ_NOTIF_PERM = 4104;
     private static final Set<String> ALLOWED_APK_HOSTS = new HashSet<>(Arrays.asList(
             "quantro-messenger.vercel.app",
             "quantro-messenger-site.vercel.app",
@@ -60,6 +61,9 @@ public final class MainActivity extends Activity {
             "objects.githubusercontent.com",
             "release-assets.githubusercontent.com"
     ));
+
+    private static volatile boolean sInForeground = false;
+    private static volatile MainActivity sInstance = null;
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
@@ -69,10 +73,28 @@ public final class MainActivity extends Activity {
     private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
     private volatile File pendingInstallApk = null;
 
+    public static boolean isForeground() {
+        return sInForeground;
+    }
+
+    public static boolean dispatchNativeActionIfAlive(String action, String roomId, String callId, String callMode, String text) {
+        MainActivity inst = sInstance;
+        if (inst == null || inst.webView == null) return false;
+        inst.emitNativeAction(action, roomId, callId, callMode, text);
+        return true;
+    }
+
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        sInstance = this;
+        QuantroNotificationHelper.ensureChannels(this);
+
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        }
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#0A0B0E"));
@@ -166,14 +188,102 @@ public final class MainActivity extends Activity {
             }
         });
 
-        String startUrl = APP_ORIGIN;
-        Intent intent = getIntent();
-        if (intent != null && intent.getData() != null
+        requestPostNotificationsIfNeeded();
+
+        String startUrl = resolveStartUrlFromIntent(getIntent());
+        webView.loadUrl(startUrl);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        sInForeground = true;
+        sInstance = this;
+        if (webView != null) webView.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        sInForeground = false;
+        // Keep WebView timers alive so active WebRTC calls and live E2EE decryption don't freeze
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        sInForeground = false;
+        if (sInstance == this) sInstance = null;
+        super.onDestroy();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleNotificationIntent(intent);
+    }
+
+    private String resolveStartUrlFromIntent(Intent intent) {
+        if (intent == null) return APP_ORIGIN;
+        if (intent.getData() != null
                 && "https".equalsIgnoreCase(intent.getData().getScheme())
                 && "quantro-messenger.vercel.app".equalsIgnoreCase(intent.getData().getHost())) {
-            startUrl = intent.getData().toString();
+            return intent.getData().toString();
         }
-        webView.loadUrl(startUrl);
+        String roomId = intent.getStringExtra(QuantroNotificationHelper.EXTRA_ROOM_ID);
+        String action = intent.getStringExtra(QuantroNotificationHelper.EXTRA_ACTION);
+        String callId = intent.getStringExtra(QuantroNotificationHelper.EXTRA_CALL_ID);
+        String replyText = intent.getStringExtra(QuantroNotificationHelper.EXTRA_REPLY_TEXT);
+        int notifId = intent.getIntExtra(QuantroNotificationHelper.EXTRA_NOTIF_ID, 0);
+        if (notifId > 0) QuantroNotificationHelper.cancelNotificationById(this, notifId);
+        if (roomId != null && !roomId.isEmpty()) {
+            StringBuilder sb = new StringBuilder(APP_ORIGIN).append("/?room=").append(Uri.encode(roomId));
+            if ("answer-call".equals(action) && callId != null && !callId.isEmpty()) {
+                sb.append("&accept_call=").append(Uri.encode(callId));
+            }
+            if (replyText != null && !replyText.isEmpty()) {
+                sb.append("&draft=").append(Uri.encode(replyText));
+            }
+            return sb.toString();
+        }
+        return APP_ORIGIN;
+    }
+
+    private void handleNotificationIntent(Intent intent) {
+        if (intent == null) return;
+        int notifId = intent.getIntExtra(QuantroNotificationHelper.EXTRA_NOTIF_ID, 0);
+        if (notifId > 0) QuantroNotificationHelper.cancelNotificationById(this, notifId);
+        String action = intent.getStringExtra(QuantroNotificationHelper.EXTRA_ACTION);
+        String roomId = intent.getStringExtra(QuantroNotificationHelper.EXTRA_ROOM_ID);
+        String callId = intent.getStringExtra(QuantroNotificationHelper.EXTRA_CALL_ID);
+        String callMode = intent.getStringExtra(QuantroNotificationHelper.EXTRA_CALL_MODE);
+        String replyText = intent.getStringExtra(QuantroNotificationHelper.EXTRA_REPLY_TEXT);
+        if (action != null && !action.isEmpty()) {
+            emitNativeAction(action, roomId, callId, callMode, replyText);
+        }
+    }
+
+    private void emitNativeAction(final String action, final String roomId, final String callId, final String callMode, final String text) {
+        mainHandler.post(() -> {
+            if (webView == null) return;
+            String detail = "{\"action\":\"" + escapeJson(action)
+                    + "\",\"roomId\":\"" + escapeJson(roomId)
+                    + "\",\"callId\":\"" + escapeJson(callId)
+                    + "\",\"callMode\":\"" + escapeJson(callMode)
+                    + "\",\"text\":\"" + escapeJson(text) + "\"}";
+            webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('quantro-native-action',{detail:" + detail + "}));",
+                    null
+            );
+        });
+    }
+
+    private void requestPostNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF_PERM);
+            }
+        }
     }
 
     @Override
@@ -225,9 +335,9 @@ public final class MainActivity extends Activity {
     private String getInstalledVersionName() {
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return pi.versionName != null ? pi.versionName : "21.0.0";
+            return pi.versionName != null ? pi.versionName : "25.0.0";
         } catch (Exception e) {
-            return "21.0.0";
+            return "25.0.0";
         }
     }
 
@@ -237,7 +347,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 28) return pi.getLongVersionCode();
             return pi.versionCode;
         } catch (Exception e) {
-            return 21000L;
+            return 25000L;
         }
     }
 
@@ -358,8 +468,65 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setKeepScreenOn(final boolean enabled) {
+            mainHandler.post(() -> {
+                if (enabled) {
+                    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean hasNotificationPermission() {
+            if (Build.VERSION.SDK_INT < 33) return true;
+            return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @JavascriptInterface
+        public void requestNotificationPermission() {
+            mainHandler.post(MainActivity.this::requestPostNotificationsIfNeeded);
+        }
+
+        @JavascriptInterface
+        public void showNativeNotification(final String title, final String body, final String roomId,
+                                           final boolean isCall, final String callId, final String callMode) {
+            if (isCall) {
+                QuantroNotificationHelper.showCallNotification(MainActivity.this, title, callMode, roomId, callId);
+            } else {
+                QuantroNotificationHelper.showMessageNotification(MainActivity.this, title, body, roomId);
+            }
+        }
+
+        @JavascriptInterface
+        public void cancelNativeNotification(final String tag) {
+            QuantroNotificationHelper.cancelNotificationByTag(MainActivity.this, tag);
+        }
+
+        @JavascriptInterface
+        public void startBackgroundSync() {
+            mainHandler.post(() -> {
+                try {
+                    Intent svc = new Intent(MainActivity.this, QuantroBackgroundService.class);
+                    startForegroundService(svc);
+                } catch (Exception ignored) { }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopBackgroundSync() {
+            mainHandler.post(() -> {
+                try {
+                    stopService(new Intent(MainActivity.this, QuantroBackgroundService.class));
+                } catch (Exception ignored) { }
+            });
+        }
+
+        @JavascriptInterface
         public String getNativeSecurityCapabilities() {
-            return "{\"flagSecure\":true,\"shareTarget\":true,\"tlsOnly\":true,\"apiLevel\":" + Build.VERSION.SDK_INT + ",\"version\":\"" + escapeJson(getInstalledVersionName()) + "\"}";
+            return "{\"flagSecure\":true,\"shareTarget\":true,\"tlsOnly\":true,\"nativeNotifications\":true,\"backgroundSync\":true,\"directReply\":true,\"apiLevel\":"
+                    + Build.VERSION.SDK_INT + ",\"version\":\"" + escapeJson(getInstalledVersionName()) + "\"}";
         }
 
         @JavascriptInterface
@@ -394,7 +561,6 @@ public final class MainActivity extends Activity {
                         return;
                     }
 
-                    // Re-check final redirected host
                     String finalHost = conn.getURL().getHost() != null ? conn.getURL().getHost().toLowerCase(Locale.US) : "";
                     if (!"https".equalsIgnoreCase(conn.getURL().getProtocol()) || !ALLOWED_APK_HOSTS.contains(finalHost)) {
                         emitProgressJson("{\"status\":\"error\",\"percent\":0,\"message\":\"Güvenilmeyen yönlendirme engellendi.\"}");

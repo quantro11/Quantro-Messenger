@@ -236,4 +236,81 @@ describe('Quantro v25.0 — Billing Anti-Fraud Webhook, Server Entitlements & An
     assert.ok(css.includes('var(--app-height, 100dvh)'));
     assert.ok(css.includes('.call-overlay.local-primary'));
   });
+
+  it('5. Call stability (grace window + ICE restart, never instant-drop on disconnected) & WhatsApp OS/Lock-Screen Notifications (PWA + Android)', async () => {
+    const signals = [];
+    const states = [];
+    let mockPc = null;
+    const mgr = new WebRtcCallManager({
+      sendSignal: (s) => signals.push(s),
+      onStateChange: (st, meta) => states.push({ st, reconnecting: Boolean(meta.reconnecting), reason: meta.reason }),
+      rtcFactory: () => {
+        mockPc = {
+          connectionState: 'connecting',
+          iceConnectionState: 'checking',
+          addTrack() {},
+          getSenders: () => [],
+          getTransceivers: () => [],
+          async createOffer() { return { type: 'offer', sdp: 'v=0' }; },
+          async createAnswer() { return { type: 'answer', sdp: 'v=0' }; },
+          async setLocalDescription() {},
+          async setRemoteDescription() {},
+          async addIceCandidate() {},
+          restartIce() { this._restarted = true; },
+          close() { this.connectionState = 'closed'; },
+        };
+        return mockPc;
+      },
+    });
+
+    await mgr.startCall({ myId: 'u1', myName: 'Ali', peerName: 'Veli', roomId: 'r1', mode: 'video' });
+    await mgr.handleSignal({ type: 'answer', callId: mgr.callId, fromId: 'u2', sdp: { type: 'answer', sdp: 'v=0' } }, { myId: 'u1', myName: 'Ali' });
+    assert.equal(mgr.state, 'connected');
+
+    // Simulate transient mobile Wi-Fi/4G 'disconnected' — MUST NOT hang up immediately!
+    mockPc.connectionState = 'disconnected';
+    mockPc.onconnectionstatechange();
+    assert.equal(mgr.state, 'connected', 'Transient disconnected must NOT drop an active call');
+    assert.equal(mgr.reconnecting, true);
+
+    // Recover cleanly when transport returns
+    mockPc.connectionState = 'connected';
+    mockPc.onconnectionstatechange();
+    assert.equal(mgr.state, 'connected');
+    assert.equal(mgr.reconnecting, false);
+
+    // Simulate incoming ICE-restart renegotiation offer -> must answer without dropping call
+    const beforeCount = signals.length;
+    await mgr.handleSignal({ type: 'offer', renegotiate: true, callId: mgr.callId, fromId: 'u2', sdp: { type: 'offer', sdp: 'v=0' } }, { myId: 'u1', myName: 'Ali' });
+    assert.equal(mgr.state, 'connected');
+    assert.ok(signals.slice(beforeCount).some((s) => s.type === 'answer' && s.renegotiate === true));
+
+    mgr.hangup('u1', 'Ali', false);
+
+    // Verify SW on-device E2EE decryption, peek=1, attachment push, Web Push subscribe & Android native notifications
+    const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+    const attSrc = fs.readFileSync(path.join(ROOT, 'api', 'attachments.js'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
+    const notifHelper = fs.readFileSync(path.join(ROOT, 'android', 'src', 'com', 'quantro', 'messenger', 'QuantroNotificationHelper.java'), 'utf8');
+    const bgSvc = fs.readFileSync(path.join(ROOT, 'android', 'src', 'com', 'quantro', 'messenger', 'QuantroBackgroundService.java'), 'utf8');
+    const manifest = fs.readFileSync(path.join(ROOT, 'android', 'AndroidManifest.xml'), 'utf8');
+
+    assert.ok(swSrc.includes('decryptMessage'));
+    assert.ok(swSrc.includes('peek=1'));
+    assert.ok(swSrc.includes("action: 'reply'"));
+    assert.ok(swSrc.includes("action: 'mark-read'"));
+    assert.ok(swSrc.includes("payload.type === 'call_ended'"));
+    assert.ok(attSrc.includes('notifyRoomMembersPush'));
+    assert.ok(appSrc.includes('ensureWebPushSubscription'));
+    assert.ok(appSrc.includes('pushManager.subscribe'));
+    assert.ok(appSrc.includes('shouldKeepAlive'));
+    assert.ok(appSrc.includes('acquireCallWakeLock'));
+    assert.ok(appSrc.includes('showNativeNotification'));
+    assert.ok(notifHelper.includes('MessagingStyle'));
+    assert.ok(notifHelper.includes('RemoteInput'));
+    assert.ok(notifHelper.includes('setFullScreenIntent'));
+    assert.ok(bgSvc.includes('FOREGROUND_SERVICE_TYPE_DATA_SYNC'));
+    assert.ok(manifest.includes('FOREGROUND_SERVICE_DATA_SYNC'));
+    assert.ok(manifest.includes('USE_FULL_SCREEN_INTENT'));
+  });
 });

@@ -1,6 +1,6 @@
 {
-  "latest_version": "24.0.0",
-  "version_code": 24000,
+  "latest_version": "25.0.0",
+  "version_code": 25000,
   "release_date": "2026-12-16",
   "channel": "stable",
   "min_supported_version": "10.0.0",
@@ -8,13 +8,13 @@
   "landing_url": "/tanitim/",
   "github_release_url": "https://github.com/quantro11/Quantro-Messenger/releases",
   "apk": {
-    "filename": "quantro-messenger-v24.0.0.apk",
-    "url": "/downloads/quantro-messenger-v24.0.0.apk",
+    "filename": "quantro-messenger-v25.0.0.apk",
+    "url": "/downloads/quantro-messenger-v25.0.0.apk",
     "latest_url": "/downloads/quantro-messenger-latest.apk",
     "package_id": "com.quantro.messenger",
-    "size_bytes": 54081,
-    "size_label": "52.8 KB",
-    "sha256": "7133f17349ea83411b6219a579c7809a234be543e470d24be71c23296cffc906",
+    "size_bytes": 66369,
+    "size_label": "64.8 KB",
+    "sha256": "4dcbdc88e98e6727aad0d2efa81613ec789de30acb045f95db7004b9a054d4d9",
     "min_android": "Android 8.0+ (API 26)",
     "target_android": "Android 14 (API 34)",
     "signed_schemes": [
@@ -23,10 +23,23 @@
     ]
   },
   "web": {
-    "version": "24.0.0",
-    "sw_cache": "quantro-messenger-v24.0.0"
+    "version": "25.0.0",
+    "sw_cache": "quantro-messenger-v25.0.0"
   },
   "releases": [
+    {
+      "version": "25.0.0",
+      "version_code": 25000,
+      "date": "2026-12-16",
+      "title": "Kesintisiz HD 1080p Aramalar, WhatsApp Kilit Ekranı & Arka Plan Bildirim Motoru + Saf Arayüz",
+      "highlights": [
+        "Aramaların kendi kendine kapanma sorunu kalıcı olarak giderildi: geçici ağ kopmalarında 16 sn yeniden bağlanma penceresi, otomatik ICE Restart, sinyal tekrar deneme ve arama sırasında ekran uyanık tutma (Wake Lock)",
+        "WhatsApp kalitesinde kilit ekranı, ana ekran ve uygulama dışı bildirimler: Service Worker cihaz içi E2EE şifre çözme (ML-KEM-768 / RSA-4096), gerçek gönderici ve mesaj/medya önizlemesi, Hızlı Yanıtla, Okundu ve Cevapla/Reddet",
+        "Android Yerel Bildirim & Arka Plan Servisi (v25 APK): Android Notification.MessagingStyle, RemoteInput doğrudan yanıtlama, kilit ekranı tam ekran gelen arama uyandırma ve uygulama kapalıyken arka plan senkronizasyonu",
+        "HD 1080p görüntülü arama (2.5 Mbps), 4.5 Mbps net ekran paylaşımı, 6 gerçek zamanlı stüdyo arka plan efekti, donanım aynalama düzeltici ve dokunmatik kendi görüntünü büyütme",
+        "Sesli mesaj gönderimi 5 katmanda onarıldı (private chat-attachments bucket + satır içi E2EE yedek), ekran kilidi (100dvh) ve ferah WhatsApp mesaj barı"
+      ]
+    },
     {
       "version": "24.0.0",
       "version_code": 24000,
@@ -116,8 +129,8 @@
     }
   ],
   "ota": {
-    "version": "24.0.0",
-    "build_id": "v24.0.0-f414f9db",
+    "version": "25.0.0",
+    "build_id": "v25.0.0-df4615a7",
     "requires_apk_update": false
   }
 }

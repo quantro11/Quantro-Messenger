@@ -73,8 +73,21 @@ export default async function handler(req, res) {
 
       const nextCursor = hasMore && messages?.length ? messages[0].created_at : null;
 
+      const isPeek = String(req.query?.peek || '') === '1';
+
       // For older page fetches (beforeCursor set), skip redundant mark_read / ticks overhead
       if (beforeCursor) {
+        return res.status(200).json({
+          ok: true,
+          messages: messages || [],
+          has_more: hasMore,
+          next_cursor: nextCursor,
+        });
+      }
+
+      // Peek mode (Service Worker lock-screen E2EE preview): mark delivered (✓✓) ONLY, never mark_read!
+      if (isPeek) {
+        callSupabaseRpc('mark_delivered', { p_room_id: roomId }, token).catch(() => null);
         return res.status(200).json({
           ok: true,
           messages: messages || [],
@@ -162,6 +175,7 @@ export default async function handler(req, res) {
         token,
         eventType: 'message',
         senderName: session.name || 'Quantro',
+        messageId: saved?.id || null,
       }).catch(() => {});
 
       return res.status(200).json({ ok: true, message: saved });

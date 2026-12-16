@@ -2230,11 +2230,25 @@ export function createWhatsAppSettingsController(ctx) {
         return;
       }
       case 'enable-push': {
-        if (typeof Notification === 'undefined') { toast('Bu tarayıcı masaüstü bildirimlerini desteklemiyor.', true); return; }
+        if (typeof ctx.enableWebPush === 'function') {
+          const res = await ctx.enableWebPush({ promptIfDefault: true, sendTest: true });
+          if (res?.ok) {
+            await ctx.saveDbSettings({ notifications_enabled: true });
+            toast(res.nativeAndroid
+              ? 'Android kilit ekranı ve arka plan bildirimleri etkinleştirildi'
+              : 'Kilit ekranı ve arka plan push bildirimleri etkinleştirildi');
+            return;
+          }
+          if (res?.reason === 'denied') {
+            toast('Bildirim izni tarayıcı ayarlarından engellenmiş. Lütfen izin verin.', true);
+            return;
+          }
+        }
+        if (typeof Notification === 'undefined') { toast('Bu tarayıcı bildirimleri desteklemiyor.', true); return; }
         const perm = await Notification.requestPermission();
         if (perm === 'granted') {
           await ctx.saveDbSettings({ notifications_enabled: true });
-          toast('Bildirim izni verildi ✓');
+          toast('Bildirim izni verildi');
         } else {
           toast('Bildirim izni reddedildi.', true);
         }

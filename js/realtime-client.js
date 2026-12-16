@@ -24,6 +24,7 @@ export class HighScaleRealtimeClient {
     onHeartbeat,
     onFallbackPoll,
     onTransportChange,
+    shouldKeepAlive,
   }) {
     this.getStreamUrl = getStreamUrl;
     this.getWsUrl = getWsUrl || (() => null);
@@ -33,6 +34,7 @@ export class HighScaleRealtimeClient {
     this.onHeartbeat = onHeartbeat || (() => {});
     this.onFallbackPoll = onFallbackPoll || (() => {});
     this.onTransportChange = onTransportChange || (() => {});
+    this.shouldKeepAlive = shouldKeepAlive || (() => false);
 
     this.es = null;
     this.ws = null;
@@ -84,9 +86,14 @@ export class HighScaleRealtimeClient {
     }
   }
 
+  _canConnectNow() {
+    if (typeof document === 'undefined' || !document.hidden) return true;
+    try { return Boolean(this.shouldKeepAlive()); } catch { return false; }
+  }
+
   _tryAcquireLeadership() {
     if (!this.running || this.isLeader) return;
-    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!this._canConnectNow()) return;
 
     if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
       navigator.locks.request(LEADER_LOCK_NAME, { ifAvailable: true }, (lock) => {
@@ -121,7 +128,7 @@ export class HighScaleRealtimeClient {
     if (typeof document !== 'undefined' && !this._onVisibility) {
       this._onVisibility = () => {
         if (!this.running) return;
-        if (document.hidden) {
+        if (document.hidden && !this._canConnectNow()) {
           this._releaseLeadership();
         } else {
           this.reconnectAttempt = 0;
@@ -131,7 +138,7 @@ export class HighScaleRealtimeClient {
       document.addEventListener('visibilitychange', this._onVisibility);
     }
 
-    if (typeof document === 'undefined' || !document.hidden) {
+    if (this._canConnectNow()) {
       this._tryAcquireLeadership();
     }
   }
@@ -140,11 +147,11 @@ export class HighScaleRealtimeClient {
     if (!this.running) return;
     if (this.isLeader) {
       this._closeStream();
-      if (typeof document === 'undefined' || !document.hidden) {
+      if (this._canConnectNow()) {
         this.reconnectAttempt = 0;
         this._connect();
       }
-    } else if (typeof document === 'undefined' || !document.hidden) {
+    } else if (this._canConnectNow()) {
       this._tryAcquireLeadership();
     }
   }
@@ -187,12 +194,12 @@ export class HighScaleRealtimeClient {
 
   _scheduleReconnect() {
     if (!this.running || !this.isLeader) return;
-    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!this._canConnectNow()) return;
     const delay = computeJitteredDelay(this.reconnectAttempt);
     this.reconnectAttempt = Math.min(this.reconnectAttempt + 1, 8);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      if (this.running && this.isLeader && (typeof document === 'undefined' || !document.hidden)) {
+      if (this.running && this.isLeader && this._canConnectNow()) {
         this._connect();
       }
     }, delay);

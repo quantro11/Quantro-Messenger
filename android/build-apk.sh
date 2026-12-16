@@ -17,8 +17,8 @@ elif [ -d "/usr/lib/jvm/java-17-openjdk-amd64" ]; then
   export PATH="${JAVA_HOME}/bin:${PATH}"
 fi
 
-VERSION_NAME="${QUANTRO_APK_VERSION:-24.0.0}"
-VERSION_CODE="${QUANTRO_APK_CODE:-24000}"
+VERSION_NAME="${QUANTRO_APK_VERSION:-25.0.0}"
+VERSION_CODE="${QUANTRO_APK_CODE:-25000}"
 
 BUILD_DIR="${SCRIPT_DIR}/build"
 GEN_DIR="${BUILD_DIR}/gen"

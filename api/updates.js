@@ -32,8 +32,8 @@ const OTA_CORE_ASSETS = [
 ];
 
 const FALLBACK_MANIFEST = Object.freeze({
-  latest_version: '24.0.0',
-  version_code: 24000,
+  latest_version: '25.0.0',
+  version_code: 25000,
   release_date: '2026-12-16',
   channel: 'stable',
   min_supported_version: '10.0.0',
@@ -42,28 +42,39 @@ const FALLBACK_MANIFEST = Object.freeze({
   landing_url: 'https://quantro-messenger-site.vercel.app',
   github_release_url: 'https://github.com/quantro11/Quantro-Messenger/releases',
   ota: {
-    version: '24.0.0',
-    build_id: 'v24.0.0',
+    version: '25.0.0',
+    build_id: 'v25.0.0',
     requires_apk_update: false,
     assets: OTA_CORE_ASSETS,
   },
   apk: {
-    filename: 'quantro-messenger-v24.0.0.apk',
-    url: '/downloads/quantro-messenger-v24.0.0.apk',
+    filename: 'quantro-messenger-v25.0.0.apk',
+    url: '/downloads/quantro-messenger-v25.0.0.apk',
     latest_url: '/downloads/quantro-messenger-latest.apk',
     package_id: 'com.quantro.messenger',
-    size_bytes: 54081,
-    size_label: '52.8 KB',
+    size_bytes: 58000,
+    size_label: '56.6 KB',
     sha256: '7133f17349ea83411b6219a579c7809a234be543e470d24be71c23296cffc906',
     min_android: 'Android 8.0+ (API 26)',
     target_android: 'Android 14 (API 34)',
     signed_schemes: ['APK Signature v2', 'APK Signature v3'],
   },
   web: {
-    version: '24.0.0',
-    sw_cache: 'quantro-messenger-v24.0.0',
+    version: '25.0.0',
+    sw_cache: 'quantro-messenger-v25.0.0',
   },
   releases: [
+    {
+      version: '25.0.0',
+      version_code: 25000,
+      date: '2026-12-16',
+      title: 'Kesintisiz HD 1080p Aramalar, WhatsApp Kilit Ekranı & Arka Plan Bildirim Motoru + Saf Arayüz',
+      highlights: [
+        'Geçici ağ kopmalarında otomatik ICE Restart + 16 sn yeniden bağlanma koruması ve ekran uyanık tutma',
+        'Service Worker cihaz içi E2EE çözme + Android MessagingStyle/RemoteInput kilit ekranı ve arka plan bildirimleri',
+        'HD 1080p görüntülü arama, 4.5 Mbps ekran paylaşımı, 6 arka plan efekti, sesli mesaj onarımı ve ferah arayüz',
+      ],
+    },
     {
       version: '24.0.0',
       version_code: 24000,

@@ -18,9 +18,20 @@ export const CALL_STATES = {
 };
 
 const DEFAULT_ICE_SERVERS = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
+  {
+    urls: [
+      'stun:stun.l.google.com:19302',
+      'stun:stun1.l.google.com:19302',
+      'stun:stun2.l.google.com:19302',
+      'stun:stun3.l.google.com:19302',
+      'stun:stun.cloudflare.com:3478',
+    ],
+  },
 ];
+
+const DISCONNECT_GRACE_MS = 16_000;
+const ICE_RESTART_DELAY_MS = 2_500;
+const MAX_ICE_RESTART_ATTEMPTS = 2;
 
 export const CALL_QUALITY_PROFILES = Object.freeze({
   camera_hd: { maxBitrate: 2_500_000, maxFramerate: 30, contentHint: 'motion', degradationPreference: 'maintain-resolution' },
@@ -28,7 +39,7 @@ export const CALL_QUALITY_PROFILES = Object.freeze({
   screen_hd: { maxBitrate: 4_500_000, maxFramerate: 30, contentHint: 'detail', degradationPreference: 'maintain-resolution' },
 });
 
-export function createSignalPayload(type, { callId, roomId = null, fromId, fromName, mode = 'audio', sdp = null, candidate = null }) {
+export function createSignalPayload(type, { callId, roomId = null, fromId, fromName, mode = 'audio', sdp = null, candidate = null, renegotiate = false }) {
   return {
     type, // 'offer' | 'answer' | 'ice' | 'hangup' | 'reject'
     callId,
@@ -38,6 +49,7 @@ export function createSignalPayload(type, { callId, roomId = null, fromId, fromN
     mode,
     sdp,
     candidate,
+    ...(renegotiate ? { renegotiate: true } : {}),
     sentAt: new Date().toISOString(),
   };
 }
@@ -76,6 +88,13 @@ export class WebRtcCallManager {
     this.screenSharing = false;
     this.effectsPipeline = new VideoEffectsPipeline();
     this.startedAt = null;
+    this.isInitiator = false;
+    this.reconnecting = false;
+    this._myId = null;
+    this._myName = '';
+    this._disconnectTimer = null;
+    this._iceRestartTimer = null;
+    this._iceRestartAttempts = 0;
   }
 
   setIceConfig({ iceServers = DEFAULT_ICE_SERVERS, hasTurn = false, protectIp = false, lowData = false } = {}) {
@@ -98,9 +117,68 @@ export class WebRtcCallManager {
       screenSharing: this.screenSharing,
       videoEffect: this.videoEffect,
       hardwareUnflip: this.hardwareUnflip,
+      reconnecting: this.reconnecting,
       startedAt: this.startedAt,
       ...meta,
     });
+  }
+
+  _clearReconnectTimers() {
+    if (this._disconnectTimer) { clearTimeout(this._disconnectTimer); this._disconnectTimer = null; }
+    if (this._iceRestartTimer) { clearTimeout(this._iceRestartTimer); this._iceRestartTimer = null; }
+  }
+
+  async _attemptIceRestart() {
+    if (!this.pc || !this.callId || this.state === CALL_STATES.IDLE) return;
+    if (this._iceRestartAttempts >= MAX_ICE_RESTART_ATTEMPTS) return;
+    this._iceRestartAttempts += 1;
+    try {
+      if (typeof this.pc.restartIce === 'function') this.pc.restartIce();
+      if (this.isInitiator && typeof this.pc.createOffer === 'function') {
+        const offer = await this.pc.createOffer({ iceRestart: true });
+        await this.pc.setLocalDescription(offer);
+        this.sendSignal(createSignalPayload('offer', {
+          callId: this.callId,
+          roomId: this.roomId,
+          fromId: this._myId,
+          fromName: this._myName,
+          mode: this.mode,
+          sdp: offer,
+          renegotiate: true,
+        }));
+      }
+    } catch { /* wait for grace timer or peer renegotiation */ }
+  }
+
+  _handleTransientDisconnect(isFailed = false) {
+    if (!this.pc || this.state === CALL_STATES.IDLE) return;
+    this.reconnecting = true;
+    this._setState(this.state, { reconnecting: true });
+
+    if (isFailed && this._iceRestartAttempts < MAX_ICE_RESTART_ATTEMPTS) {
+      this._attemptIceRestart().catch(() => {});
+    } else if (!this._iceRestartTimer && this._iceRestartAttempts < MAX_ICE_RESTART_ATTEMPTS) {
+      this._iceRestartTimer = setTimeout(() => {
+        this._iceRestartTimer = null;
+        const cs = this.pc?.connectionState;
+        const ics = this.pc?.iceConnectionState;
+        if (cs === 'disconnected' || cs === 'failed' || ics === 'disconnected' || ics === 'failed') {
+          this._attemptIceRestart().catch(() => {});
+        }
+      }, ICE_RESTART_DELAY_MS);
+    }
+
+    if (!this._disconnectTimer) {
+      this._disconnectTimer = setTimeout(() => {
+        this._disconnectTimer = null;
+        const cs = this.pc?.connectionState;
+        const ics = this.pc?.iceConnectionState;
+        const recovered = cs === 'connected' || ics === 'connected' || ics === 'completed';
+        if (!recovered && this.state !== CALL_STATES.IDLE) {
+          this.hangup(this._myId, this._myName, false, 'connection_lost');
+        }
+      }, DISCONNECT_GRACE_MS);
+    }
   }
 
   _buildCameraConstraints(facing) {
@@ -205,12 +283,22 @@ export class WebRtcCallManager {
   }
 
   _initPeerConnection(myId, myName) {
-    const cfg = { iceServers: this.iceServers };
+    this._myId = myId;
+    this._myName = myName;
+    const cfg = {
+      iceServers: this.iceServers,
+      iceCandidatePoolSize: 4,
+      bundlePolicy: 'max-bundle',
+      rtcpMuxPolicy: 'require',
+    };
     if (this.protectIp && this.hasTurn) {
       cfg.iceTransportPolicy = 'relay';
     }
     this.pc = this.rtcFactory(cfg);
     this.remoteDescSet = false;
+    this.reconnecting = false;
+    this._iceRestartAttempts = 0;
+    this._clearReconnectTimers();
     this.remoteStream = typeof MediaStream !== 'undefined' ? new MediaStream() : null;
 
     this.pc.onicecandidate = (ev) => {
@@ -237,14 +325,41 @@ export class WebRtcCallManager {
       }
     };
 
+    const onTransportHealthy = () => {
+      this._clearReconnectTimers();
+      this._iceRestartAttempts = 0;
+      const wasReconnecting = this.reconnecting;
+      this.reconnecting = false;
+      if (!this.startedAt) this.startedAt = Date.now();
+      this._tuneVideoSenderQuality(this.screenSharing ? 'screen_hd' : (this.lowData ? 'camera_low' : 'camera_hd'));
+      if (this.state !== CALL_STATES.CONNECTED || wasReconnecting) {
+        this._setState(CALL_STATES.CONNECTED, { reconnecting: false });
+      }
+    };
+
     this.pc.onconnectionstatechange = () => {
       const s = this.pc?.connectionState;
       if (s === 'connected') {
-        this.startedAt = Date.now();
-        this._tuneVideoSenderQuality(this.screenSharing ? 'screen_hd' : (this.lowData ? 'camera_low' : 'camera_hd'));
-        this._setState(CALL_STATES.CONNECTED);
-      } else if (s === 'failed' || s === 'disconnected' || s === 'closed') {
-        this.hangup(myId, myName, false);
+        onTransportHealthy();
+      } else if (s === 'disconnected') {
+        // Transient network hiccup / Wi-Fi↔4G switch: NEVER drop immediately!
+        this._handleTransientDisconnect(false);
+      } else if (s === 'failed') {
+        // Attempt automatic ICE restart before ever dropping the call
+        this._handleTransientDisconnect(true);
+      } else if (s === 'closed' && this.state !== CALL_STATES.IDLE) {
+        this.hangup(myId, myName, false, 'closed');
+      }
+    };
+
+    this.pc.oniceconnectionstatechange = () => {
+      const ics = this.pc?.iceConnectionState;
+      if (ics === 'connected' || ics === 'completed') {
+        onTransportHealthy();
+      } else if (ics === 'disconnected') {
+        this._handleTransientDisconnect(false);
+      } else if (ics === 'failed') {
+        this._handleTransientDisconnect(true);
       }
     };
 
@@ -297,6 +412,8 @@ export class WebRtcCallManager {
     this.screenSharing = false;
     this.videoEffect = 'none';
     this.hardwareUnflip = false;
+    this.isInitiator = true;
+    this.reconnecting = false;
     this.pendingCandidates = [];
 
     this.localStream = await this._acquireMedia(mode);
@@ -332,11 +449,32 @@ export class WebRtcCallManager {
     if (!signal || String(signal.fromId) === String(myId)) return;
 
     if (signal.type === 'offer') {
+      // Seamless ICE-restart renegotiation on an active call without dropping media
+      if (signal.renegotiate && signal.callId === this.callId && this.pc) {
+        try {
+          await this.pc.setRemoteDescription(signal.sdp);
+          this.remoteDescSet = true;
+          await this._flushPendingCandidates();
+          const answer = await this.pc.createAnswer();
+          await this.pc.setLocalDescription(answer);
+          this.sendSignal(createSignalPayload('answer', {
+            callId: this.callId,
+            roomId: this.roomId,
+            fromId: myId,
+            fromName: myName,
+            mode: this.mode,
+            sdp: answer,
+            renegotiate: true,
+          }));
+        } catch { /* ignore transient glare */ }
+        return;
+      }
       if (this.state !== CALL_STATES.IDLE) return;
       this.callId = signal.callId;
       this.roomId = signal.roomId || this.roomId;
       this.mode = signal.mode || 'audio';
       this.peerName = signal.fromName || 'Gelen Arama';
+      this.isInitiator = false;
       this.pendingOffer = signal.sdp;
       this.pendingCandidates = [];
       this._setState(CALL_STATES.RINGING, { incoming: true });
@@ -347,9 +485,9 @@ export class WebRtcCallManager {
       await this.pc.setRemoteDescription(signal.sdp);
       this.remoteDescSet = true;
       await this._flushPendingCandidates();
-      this.startedAt = Date.now();
-      await this._tuneVideoSenderQuality(this.lowData ? 'camera_low' : 'camera_hd');
-      this._setState(CALL_STATES.CONNECTED);
+      if (!this.startedAt) this.startedAt = Date.now();
+      await this._tuneVideoSenderQuality(this.screenSharing ? 'screen_hd' : (this.lowData ? 'camera_low' : 'camera_hd'));
+      this._setState(CALL_STATES.CONNECTED, { reconnecting: false });
       return;
     }
 
@@ -528,7 +666,7 @@ export class WebRtcCallManager {
     }
   }
 
-  hangup(myId, myName, notifyPeer = true) {
+  hangup(myId, myName, notifyPeer = true, reason = 'local_hangup') {
     if (notifyPeer && this.callId) {
       this.sendSignal(createSignalPayload(this.state === CALL_STATES.RINGING ? 'reject' : 'hangup', {
         callId: this.callId,
@@ -539,10 +677,14 @@ export class WebRtcCallManager {
       }));
     }
     this._cleanup();
-    this._setState(CALL_STATES.IDLE);
+    this._setState(CALL_STATES.IDLE, { reason });
   }
 
   _cleanup() {
+    this._clearReconnectTimers();
+    this._iceRestartAttempts = 0;
+    this.reconnecting = false;
+    this.isInitiator = false;
     this.effectsPipeline.stop();
     if (this.pc) {
       try { this.pc.close(); } catch { /* noop */ }
