@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: quantro-auto-release
+  cancel-in-progress: false
+
 jobs:
   build-and-sync-release:
     runs-on: ubuntu-latest
