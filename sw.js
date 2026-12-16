@@ -1,9 +1,12 @@
-const CACHE_NAME = 'quantro-messenger-v23.0.0';
+const CACHE_NAME = 'quantro-messenger-v24.0.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/css/styles.css',
   '/js/quantum-rsa.js',
+  '/js/ml-kem-768.js',
+  '/js/billing-admin.js',
+  '/js/observability.js',
   '/js/storage.js',
   '/js/webrtc-call.js',
   '/js/api-client.js',

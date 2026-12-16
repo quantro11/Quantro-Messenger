@@ -74,6 +74,11 @@ import {
 import { createWhatsAppSettingsController } from './wp-settings.js';
 import { checkForAppUpdates, checkPwaServiceWorkerUpdate } from './app-updater.js';
 import {
+  recordCryptoTiming,
+  recordObservabilityError,
+  recordTransportState,
+} from './observability.js';
+import {
   BUILTIN_STICKER_PACKS,
   buildStickerPayload,
   importWhatsAppStickerFiles,
@@ -404,8 +409,9 @@ async function encryptOutgoingText(plaintext, roomId, replyMeta = null) {
     bodyToEncrypt = JSON.stringify({ __qrsa_type: 'reply', text: plaintext, reply: safeReply });
   }
 
+  const t0 = performance.now();
   const ratchet = await getRoomRatchet(roomId);
-  const { wire } = await encryptMessage({
+  const { wire, envelope } = await encryptMessage({
     plaintext: bodyToEncrypt,
     roomId,
     senderId: state.user.id,
@@ -416,9 +422,32 @@ async function encryptOutgoingText(plaintext, roomId, replyMeta = null) {
     bb84Session: state.qrsa.bb84Session,
     ratchetSession: ratchet,
   });
+  recordCryptoTiming('encrypt', performance.now() - t0, { postQuantum: Boolean(envelope?.pqc) });
   state.qrsa.lastWireSample = wire;
   updateQuantumStatusPill();
   return wire;
+}
+
+async function publishMyPrekeyBundle() {
+  if (state.demoMode || !state.user || !state.qrsa.identity?.publicBundle) return;
+  try {
+    await apiFetch('/api/rooms', {
+      method: 'POST',
+      body: { action: 'publish_prekey_bundle', bundle: state.qrsa.identity.publicBundle },
+    });
+  } catch { /* non-fatal if pre-v24 schema */ }
+}
+
+async function fetchRoomPrekeyBundles(roomId) {
+  if (state.demoMode || !state.user || !roomId) return;
+  try {
+    const res = await apiFetch(`/api/rooms?resource=prekeys&room_id=${encodeURIComponent(roomId)}`);
+    for (const row of (res.bundles || [])) {
+      if (row?.user_id && row?.bundle_json && String(row.user_id) !== String(state.user.id)) {
+        await handleIncomingPublicKey(row.user_id, row.bundle_json);
+      }
+    }
+  } catch { /* non-fatal */ }
 }
 
 async function decryptIncomingMessage(m) {
@@ -431,16 +460,19 @@ async function decryptIncomingMessage(m) {
   if (!isEncryptedWire(m.content)) return { encrypted: false, plaintext: m.content, verified: false, mode: 'plaintext' };
   if (!state.qrsa.identity && identityReadyPromise) await identityReadyPromise;
   try {
+    const t0 = performance.now();
     const ratchet = await getRoomRatchet(m.room_id);
     const res = await decryptMessage({
       wire: m.content, roomId: m.room_id, senderId: m.sender_id,
       myUserId: state.user.id, myIdentity: state.qrsa.identity, peerBundles: state.qrsa.peerBundles,
       ratchetSession: ratchet,
     });
+    recordCryptoTiming('decrypt', performance.now() - t0, { postQuantum: Boolean(res.postQuantum) });
     state.qrsa.messageMeta[m.id] = res;
     if (res.dhRatcheted) updateQuantumStatusPill();
     return res;
   } catch (err) {
+    recordObservabilityError('decrypt_failed');
     return { encrypted: true, plaintext: 'Bu mesaj bu cihazda çözülemedi', verified: false, mode: 'locked', error: err.message };
   }
 }
@@ -849,6 +881,8 @@ function handleIncomingCallSignals(signals) {
   }
 }
 
+let dynamicWsGatewayUrl = null;
+
 function startRealtimeStream() {
   if (state.demoMode || !state.user) {
     stopRealtimeStream();
@@ -856,6 +890,7 @@ function startRealtimeStream() {
   }
   if (!realtimeClient) {
     realtimeClient = new HighScaleRealtimeClient({
+      getWsUrl: () => dynamicWsGatewayUrl,
       getStreamUrl: () => {
         if (state.demoMode || !state.user) return null;
         const qs = new URLSearchParams({ mode: 'stream' });
@@ -863,6 +898,7 @@ function startRealtimeStream() {
         if (sseCursor) qs.set('since', sseCursor);
         return `/api/realtime?${qs.toString()}`;
       },
+      onTransportChange: (mode) => recordTransportState(mode),
       onTyping: (d) => {
         if (!d?.room_id || d.room_id === state.activeRoom?.room_id) renderTypingUsers(d?.users || []);
       },
@@ -984,6 +1020,15 @@ async function enterMainScreen() {
       }).catch(() => {});
     }
     apiFetch('/api/rooms?resource=lists').then((r) => { state.contactLists = r.lists || []; renderListFilterRow(); }).catch(() => {});
+    apiFetch('/api/realtime', { method: 'POST', body: { action: 'ice_config' } })
+      .then((cfg) => {
+        if (cfg?.wsUrl && !dynamicWsGatewayUrl) {
+          dynamicWsGatewayUrl = cfg.wsUrl;
+          startRealtimeStream();
+        }
+      })
+      .catch(() => {});
+    publishMyPrekeyBundle().catch(() => {});
     startBffSyncPolling();
   } else if (deepRoomId) {
     const match = state.rooms.find((r) => r.room_id === deepRoomId);
@@ -3007,7 +3052,10 @@ async function openRoom(room) {
   applyWallpaper(); cancelReply(); cancelEdit(); renderPinnedBar();
   syncShieldedRoomUi(room);
   if (msgInputEl) msgInputEl.value = state.draftsByRoom[room.room_id] || '';
-  if (!state.demoMode) startRealtimeStream();
+  if (!state.demoMode) {
+    fetchRoomPrekeyBundles(room.room_id).catch(() => {});
+    startRealtimeStream();
+  }
   await loadMessages(false);
 }
 
@@ -3668,25 +3716,29 @@ async function openQuantumInspector() {
   const ratchet = state.activeRoom ? state.qrsa.ratchets[state.activeRoom.room_id] : null;
   const outboxCount = (await listOfflineMessages()).length;
 
+  const hasPqKey = Boolean(state.qrsa.identity?.pqKeyPair?.publicKey?.length === 1184);
+  const peerHasPq = Boolean(peerBundle?.pqPublicKey?.length === 1184);
+
   body.innerHTML = `
     <div class="q-card">
-      <div class="q-card-title"><span>Uçtan Uca Şifreleme</span><span class="q-pill">Aktif</span></div>
+      <div class="q-card-title"><span>Gerçek Post-Kuantum Hibrit E2EE</span><span class="q-pill">${hasPqKey ? 'ML-KEM-768 Aktif' : 'RSA'}</span></div>
       <div class="q-stat-grid">
-        <div class="q-stat"><div class="q-stat-label">Anahtar &amp; PFS</div><div class="q-stat-val">RSA-${state.qrsa.identity.publicBundle.modulusLength} · #${ratchet ? ratchet.step : 0}</div></div>
-        <div class="q-stat"><div class="q-stat-label">Oturum</div><div class="q-stat-val">HttpOnly AES-GCM</div></div>
-        <div class="q-stat"><div class="q-stat-label">Entropi Kaynağı</div><div class="q-stat-val">${escapeHtml(state.qrsa.qrngSource)}</div></div>
-        <div class="q-stat"><div class="q-stat-label">Kuyruk / 2FA</div><div class="q-stat-val">${outboxCount} bekleyen · ${state.otpVerified ? 'Doğrulandı' : 'Standart'}</div></div>
+        <div class="q-stat"><div class="q-stat-label">NIST FIPS 203 KEM</div><div class="q-stat-val">${hasPqKey ? 'ML-KEM-768 (1184B)' : 'Hazırlanıyor'}</div></div>
+        <div class="q-stat"><div class="q-stat-label">Klasik + PFS</div><div class="q-stat-val">RSA-${state.qrsa.identity.publicBundle.modulusLength} · #${ratchet ? ratchet.step : 0}</div></div>
+        <div class="q-stat"><div class="q-stat-label">Karşı Taraf PQC</div><div class="q-stat-val">${peerHasPq ? 'ML-KEM-768 Doğrulandı ✓' : (peerBundle ? 'RSA-4096' : 'PreKey Bekleniyor')}</div></div>
+        <div class="q-stat"><div class="q-stat-label">Oturum / Kuyruk</div><div class="q-stat-val">HttpOnly GCM · ${outboxCount} bekleyen</div></div>
       </div>
     </div>
     <div class="q-card">
-      <div class="q-card-title"><span>Kanal Bütünlüğü (BB84)</span><span class="q-pill ${bb84?.eveDetected ? 'warn' : ''}">${bb84?.eveDetected ? 'Anomali Tespit Edildi' : 'Kanal Güvenli'}</span></div>
+      <div class="q-card-title"><span>BB84 Kanal Simülatörü (Eğitim / Test)</span><span class="q-pill ${bb84?.eveDetected ? 'warn' : ''}">${bb84?.eveDetected ? 'Eve Simülasyonu' : 'Temiz Simülasyon'}</span></div>
       <div class="q-stat-grid">
         <div class="q-stat"><div class="q-stat-label">Kübit / Elek</div><div class="q-stat-val">${bb84?.numQubits || 128} / ${bb84?.siftedLength || 0}</div></div>
-        <div class="q-stat"><div class="q-stat-label">QBER</div><div class="q-stat-val">${((bb84?.qber || 0) * 100).toFixed(2)}%</div></div>
+        <div class="q-stat"><div class="q-stat-label">QBER (Eğitim)</div><div class="q-stat-val">${((bb84?.qber || 0) * 100).toFixed(2)}%</div></div>
       </div>
+      <p class="hint" style="margin:6px 0 0; font-size:11.5px;">Not: Gerçek şifrelemeyi üstteki <strong>NIST FIPS 203 ML-KEM-768 + RSA-4096 + AES-256-GCM</strong> sağlar; BB84 paneli etkileşimli eğitim simülatörüdür.</p>
       <div style="display:flex; gap:8px; margin-top:10px;">
-        <button type="button" class="btn btn-primary" style="margin-top:0; padding:10px;" data-action="run-bb84" data-arg="clean">Yeni BB84</button>
-        <button type="button" class="btn btn-secondary" style="margin-top:0; padding:10px;" data-action="run-bb84" data-arg="eve">Eve Saldırı Testi</button>
+        <button type="button" class="btn btn-primary" style="margin-top:0; padding:10px;" data-action="run-bb84" data-arg="clean">Temiz Simülasyon</button>
+        <button type="button" class="btn btn-secondary" style="margin-top:0; padding:10px;" data-action="run-bb84" data-arg="eve">Eve Müdahale Testi</button>
       </div>
     </div>
     <div class="q-card">
@@ -4787,6 +4839,12 @@ function setupEventDelegation() {
         const raw = document.getElementById('inv-redeem-input')?.value || '';
         return redeemEphemeralInvite(raw);
       }
+      case 'guest-join-invite': {
+        const tok = new URLSearchParams(window.location.search).get('invite') || '';
+        await handleStartDemoMode();
+        if (tok) await redeemEphemeralInvite(tok);
+        return;
+      }
       case 'qa-pin': {
         const r = state.rooms.find((x) => x.room_id === state.quickActionRoomId); if (!r) return;
         closeOverlay('room-quick-actions-overlay');
@@ -5695,6 +5753,7 @@ if (typeof window !== 'undefined') {
     let lastTelemetryAt = 0;
     const reportClientTelemetry = (kind, rawMsg) => {
       try {
+        recordObservabilityError(kind);
         const msg = String(rawMsg || 'Unexpected error').slice(0, 220);
         console.warn('[Quantro Telemetry]', JSON.stringify({ ts: new Date().toISOString(), type: kind, msg }));
         const now = Date.now();
@@ -5741,6 +5800,10 @@ if (typeof window !== 'undefined') {
     });
     setupEventDelegation();
     attachUniversalModalFocusTraps();
+    const pendingGuestInvite = new URLSearchParams(window.location.search).get('invite');
+    if (pendingGuestInvite && pendingGuestInvite.startsWith('QINV1.')) {
+      document.getElementById('guest-invite-banner')?.classList.remove('hidden');
+    }
     tryAutoRestoreSession();
     setTimeout(async () => {
       try {

@@ -8,6 +8,7 @@ import {
   validateUuid,
 } from './_security.js';
 import { callSupabaseRpc, getSupabaseConfig, querySupabaseTable } from './_supabase.js';
+import { notifyRoomMembersPush } from './_push-sender.js';
 import { ensureFreshDbSession } from './auth.js';
 
 export default async function handler(req, res) {
@@ -152,6 +153,14 @@ export default async function handler(req, res) {
           single: true,
         }, token);
       }
+
+      // Non-blocking background Web Push wake for offline room members (zero plaintext leak)
+      notifyRoomMembersPush({
+        roomId,
+        token,
+        eventType: 'message',
+        senderName: session.name || 'Quantro',
+      }).catch(() => {});
 
       return res.status(200).json({ ok: true, message: saved });
     }

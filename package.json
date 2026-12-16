@@ -14,7 +14,7 @@
     "check": "npm test"
   },
   "devDependencies": {
-    "pg": "^8.13.1"
+    "esbuild": "^0.28.2"
   },
   "keywords": [
     "quantro",
@@ -33,5 +33,11 @@
   "license": "MIT",
   "engines": {
     "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@noble/post-quantum": "^0.8.0",
+    "pg": "^8.13.1",
+    "web-push": "^4.0.0",
+    "ws": "^8.23.2"
   }
 }

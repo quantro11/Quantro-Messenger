@@ -6,6 +6,7 @@ import {
   validateUuid,
 } from './_security.js';
 import { callSupabaseRpc, getSupabaseConfig } from './_supabase.js';
+import { notifyRoomMembersPush } from './_push-sender.js';
 import { ensureFreshDbSession } from './auth.js';
 
 const VALID_SIGNAL_TYPES = new Set(['offer', 'answer', 'ice', 'hangup', 'reject', 'ringing']);
@@ -28,7 +29,8 @@ export function buildIceConfig() {
       hasTurn = true;
     }
   }
-  return { iceServers, hasTurn };
+  const wsUrl = (process.env.WS_GATEWAY_URL || '').trim() || null;
+  return { iceServers, hasTurn, wsUrl };
 }
 
 function writeSseEvent(res, event, data) {
@@ -109,6 +111,15 @@ export default async function handler(req, res) {
           p_signal_type: signalType,
           p_payload: payload,
         }, session.sbAccess);
+        if (signalType === 'offer') {
+          notifyRoomMembersPush({
+            roomId,
+            token: session.sbAccess,
+            eventType: 'call',
+            senderName: session.name || 'Quantro',
+            callMode: payload?.mode === 'video' ? 'video' : 'audio',
+          }).catch(() => {});
+        }
         return res.status(200).json({ ok: true, signal: saved });
       }
 

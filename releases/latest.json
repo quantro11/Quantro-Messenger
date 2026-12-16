@@ -1,6 +1,6 @@
 {
-  "latest_version": "23.0.0",
-  "version_code": 23000,
+  "latest_version": "24.0.0",
+  "version_code": 24000,
   "release_date": "2026-12-16",
   "channel": "stable",
   "min_supported_version": "10.0.0",
@@ -8,13 +8,13 @@
   "landing_url": "/tanitim/",
   "github_release_url": "https://github.com/quantro11/Quantro-Messenger/releases",
   "apk": {
-    "filename": "quantro-messenger-v23.0.0.apk",
-    "url": "/downloads/quantro-messenger-v23.0.0.apk",
+    "filename": "quantro-messenger-v24.0.0.apk",
+    "url": "/downloads/quantro-messenger-v24.0.0.apk",
     "latest_url": "/downloads/quantro-messenger-latest.apk",
     "package_id": "com.quantro.messenger",
     "size_bytes": 54081,
     "size_label": "52.8 KB",
-    "sha256": "f9c70e2766f1102f09ff4262080f6156fe6a2ff911b2b4214331263d4a6b9b8b",
+    "sha256": "7133f17349ea83411b6219a579c7809a234be543e470d24be71c23296cffc906",
     "min_android": "Android 8.0+ (API 26)",
     "target_android": "Android 14 (API 34)",
     "signed_schemes": [
@@ -23,10 +23,23 @@
     ]
   },
   "web": {
-    "version": "23.0.0",
-    "sw_cache": "quantro-messenger-v23.0.0"
+    "version": "24.0.0",
+    "sw_cache": "quantro-messenger-v24.0.0"
   },
   "releases": [
+    {
+      "version": "24.0.0",
+      "version_code": 24000,
+      "date": "2026-12-16",
+      "title": "Sovereign Post-Kuantum (Gerçek NIST FIPS 203 ML-KEM-768), Arka Plan Push, WebSocket & Kurumsal Admin Paneli",
+      "highlights": [
+        "Gerçek NIST FIPS 203 ML-KEM-768 (1184B pk / 1088B ct) + RSA-OAEP-4096 + ECDH P-256 hibrit post-kuantum E2EE (sıfır CDN, 30.8 KB)",
+        "Çevrimdışı PreKey Bundle sunucusu: karşı taraf çevrimdışı olsa bile ilk mesajdan itibaren tam ML-KEM-768 E2EE",
+        "Gerçek arka plan VAPID Web Push gönderici (mesaj + gelen arama uyandırma) ve 50K+ bağlantılı kalıcı WebSocket Gateway",
+        "Tek komut Docker Sovereign On-Premise paketi (PostgreSQL 16 + Redis 7 + WS Gateway + coturn TLS TURN röle)",
+        "Quantro Pro / Vault Teams / Sovereign lisanslama, Kurumsal Yönetim Paneli (koltuk iptali + anında oturum sonlandırma + KVKK JSON rapor), SLA metrikleri ve Android Share Sheet"
+      ]
+    },
     {
       "version": "23.0.0",
       "version_code": 23000,
@@ -103,8 +116,8 @@
     }
   ],
   "ota": {
-    "version": "23.0.0",
-    "build_id": "v23.0.0-61264721",
+    "version": "24.0.0",
+    "build_id": "v24.0.0-f414f9db",
     "requires_apk_update": false
   }
 }

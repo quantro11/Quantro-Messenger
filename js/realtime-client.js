@@ -17,20 +17,27 @@ export function computeJitteredDelay(attempt = 0, baseMs = 1500, maxMs = 30_000,
 export class HighScaleRealtimeClient {
   constructor({
     getStreamUrl,
+    getWsUrl,
     onRooms,
     onTyping,
     onCallSignals,
     onHeartbeat,
     onFallbackPoll,
+    onTransportChange,
   }) {
     this.getStreamUrl = getStreamUrl;
+    this.getWsUrl = getWsUrl || (() => null);
     this.onRooms = onRooms || (() => {});
     this.onTyping = onTyping || (() => {});
     this.onCallSignals = onCallSignals || (() => {});
     this.onHeartbeat = onHeartbeat || (() => {});
     this.onFallbackPoll = onFallbackPoll || (() => {});
+    this.onTransportChange = onTransportChange || (() => {});
 
     this.es = null;
+    this.ws = null;
+    this.wsPingTimer = null;
+    this.activeTransport = 'idle';
     this.running = false;
     this.isLeader = false;
     this._releaseLockFn = null;
@@ -156,10 +163,26 @@ export class HighScaleRealtimeClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.wsPingTimer) {
+      clearInterval(this.wsPingTimer);
+      this.wsPingTimer = null;
+    }
+    if (this.ws) {
+      try { this.ws.close(); } catch { /* ignore */ }
+      this.ws = null;
+    }
     if (this.es) {
       try { this.es.close(); } catch { /* ignore */ }
       this.es = null;
     }
+    this.activeTransport = 'idle';
+  }
+
+  sendWsFrame(frame) {
+    if (this.ws && this.ws.readyState === 1) {
+      try { this.ws.send(JSON.stringify(frame)); return true; } catch { return false; }
+    }
+    return false;
   }
 
   _scheduleReconnect() {
@@ -178,6 +201,44 @@ export class HighScaleRealtimeClient {
   _connect() {
     this._closeStream();
     if (!this.isLeader) return;
+
+    // Priority 1: Persistent WebSocket Gateway (zero serverless polling overhead!)
+    const wsUrl = this.getWsUrl();
+    if (wsUrl && typeof WebSocket !== 'undefined' && /^wss?:\/\//i.test(wsUrl)) {
+      try {
+        const ws = new WebSocket(wsUrl);
+        this.ws = ws;
+        ws.onopen = () => {
+          this.reconnectAttempt = 0;
+          this.activeTransport = 'websocket';
+          this.onTransportChange('websocket');
+          this.wsPingTimer = setInterval(() => this.sendWsFrame({ type: 'ping' }), 25_000);
+        };
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'rooms') { this.onRooms(msg.payload); this._broadcast('rooms', msg.payload); }
+            else if (msg.type === 'typing') { this.onTyping(msg.payload); this._broadcast('typing', msg.payload); }
+            else if (msg.type === 'call') { this.onCallSignals(msg.payload); this._broadcast('call', msg.payload); }
+            else if (msg.type === 'room_refresh') { this.onFallbackPoll(); }
+            else if (msg.type === 'heartbeat') { this.onHeartbeat(msg); }
+          } catch { /* ignore */ }
+        };
+        ws.onclose = () => {
+          if (this.ws === ws) {
+            this._closeStream();
+            this._scheduleReconnect();
+          }
+        };
+        ws.onerror = () => {
+          try { ws.close(); } catch { /* ignore */ }
+        };
+        return;
+      } catch {
+        /* fall through to SSE */
+      }
+    }
+
     if (typeof EventSource === 'undefined') {
       this.onFallbackPoll();
       this._scheduleReconnect();
@@ -188,7 +249,11 @@ export class HighScaleRealtimeClient {
     try {
       const es = new EventSource(url, { withCredentials: true });
       this.es = es;
-      es.onopen = () => { this.reconnectAttempt = 0; };
+      es.onopen = () => {
+        this.reconnectAttempt = 0;
+        this.activeTransport = 'sse';
+        this.onTransportChange('sse');
+      };
       es.addEventListener('rooms', (ev) => {
         try {
           const data = JSON.parse(ev.data);

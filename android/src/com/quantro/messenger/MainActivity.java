@@ -358,6 +358,11 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String getNativeSecurityCapabilities() {
+            return "{\"flagSecure\":true,\"shareTarget\":true,\"tlsOnly\":true,\"apiLevel\":" + Build.VERSION.SDK_INT + ",\"version\":\"" + escapeJson(getInstalledVersionName()) + "\"}";
+        }
+
+        @JavascriptInterface
         public void downloadAndInstallApk(final String rawUrl, final String expectedSha256, final String targetVersion) {
             cancelRequested.set(false);
             downloadExecutor.execute(() -> {

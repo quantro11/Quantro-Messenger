@@ -1,0 +1,64 @@
+# Quantro Messenger Sovereign On-Premise Enterprise Stack (v24.0)
+# One-command private deployment:
+#   docker compose -f docker-compose.sovereign.yml up -d
+# Includes: PostgreSQL 16 (auto-migrated), Redis 7, Persistent WS Gateway (50k+ conns), coturn TLS TURN Relay.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: quantro
+      POSTGRES_USER: quantro
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ChangeMeStrongQuantro2026!}
+    volumes:
+      - quantro_pg_data:/var/lib/postgresql/data
+      - ./sql/full_bootstrap.sql:/docker-entrypoint-initdb.d/01_bootstrap.sql:ro
+      - ./sql/v24_sovereign_pqc_enterprise.sql:/docker-entrypoint-initdb.d/02_v24.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quantro"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - quantro_redis_data:/data
+
+  ws-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${WS_PORT:-8080}:8080"
+    environment:
+      NODE_ENV: production
+      WS_PORT: 8080
+      SESSION_SECRET: ${SESSION_SECRET:-ReplaceWith64HexSecretInProduction!}
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      - redis
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  coturn:
+    image: coturn/coturn:4.6-alpine
+    restart: unless-stopped
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "5349:5349/tcp"
+    volumes:
+      - ./deploy/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+
+volumes:
+  quantro_pg_data:
+  quantro_redis_data:

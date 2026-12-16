@@ -1,5 +1,6 @@
 import { applySecurityHeaders, checkRateLimitDistributed, isTrustedOrigin, parseJsonBody } from './_security.js';
 import { callSupabaseRpc, getSupabaseConfig } from './_supabase.js';
+import { dispatchPushToSubscription, isWebPushDispatcherReady } from './_push-sender.js';
 import { ensureFreshDbSession } from './auth.js';
 
 export default async function handler(req, res) {
@@ -22,6 +23,7 @@ export default async function handler(req, res) {
       ok: true,
       webPushConfigured: Boolean(vapidPublicKey),
       vapidFullyConfigured: vapidReady,
+      backgroundDispatcherActive: isWebPushDispatcherReady(),
       vapidPublicKey,
       supportedEvents: ['message', 'call', 'key_exchange'],
     });
@@ -34,6 +36,24 @@ export default async function handler(req, res) {
     } catch (err) {
       return res.status(400).json({ ok: false, error: err.message });
     }
+    if (body.action === 'test_push' && body.subscription?.endpoint) {
+      const result = await dispatchPushToSubscription(
+        {
+          endpoint: body.subscription.endpoint,
+          p256dh: body.subscription.keys?.p256dh,
+          auth_key: body.subscription.keys?.auth,
+        },
+        {
+          title: 'Quantro Messenger · Arka Plan Push Aktif',
+          body: 'Kilitli ekran bildirim ve gelen arama uyandırma hattınız doğrulandı ✓',
+          tag: 'quantro-push-test',
+          url: '/',
+        },
+        { urgency: 'high', ttl: 60 },
+      );
+      return res.status(200).json({ ok: true, dispatched: Boolean(result.ok), detail: result });
+    }
+
     const sub = body.subscription;
     if (!sub || typeof sub.endpoint !== 'string' || !sub.endpoint.startsWith('https://')) {
       return res.status(400).json({ ok: false, error: 'Valid HTTPS PushSubscription endpoint required' });

@@ -65,6 +65,12 @@ export default async function handler(req, res) {
         const data = await callSupabaseRpc('list_room_members', { p_room_id: roomId }, token);
         return res.status(200).json({ ok: true, members: data || [] });
       }
+      if (resource === 'prekeys') {
+        const roomId = validateUuid(req.query?.room_id);
+        if (!roomId) return res.status(400).json({ ok: false, error: 'Geçersiz room_id' });
+        const data = await callSupabaseRpc('get_room_prekey_bundles', { p_room_id: roomId }, token);
+        return res.status(200).json({ ok: true, bundles: data || [] });
+      }
       return res.status(400).json({ ok: false, error: 'Geçersiz resource' });
     }
 
@@ -79,6 +85,30 @@ export default async function handler(req, res) {
     if (action === 'touch_presence') {
       await callSupabaseRpc('touch_presence', {}, token);
       return res.status(200).json({ ok: true });
+    }
+
+    if (action === 'publish_prekey_bundle') {
+      const bundle = body.bundle;
+      if (!bundle || typeof bundle !== 'object' || !bundle.encJwk || !bundle.signJwk || typeof bundle.fingerprint !== 'string') {
+        return res.status(400).json({ ok: false, error: 'Geçersiz PreKey paketi' });
+      }
+      const compactBundle = {
+        v: Number(bundle.v || 1),
+        alg: String(bundle.alg || 'RSA-OAEP-4096+ML-KEM-768+RSA-PSS-2048').slice(0, 120),
+        pqAlg: String(bundle.pqAlg || 'ML-KEM-768').slice(0, 64),
+        pqPubB64: typeof bundle.pqPubB64 === 'string' ? bundle.pqPubB64.slice(0, 2400) : null,
+        modulusLength: Number(bundle.modulusLength || 4096),
+        encJwk: bundle.encJwk,
+        signJwk: bundle.signJwk,
+        fingerprint: String(bundle.fingerprint).slice(0, 128),
+      };
+      await callSupabaseRpc('publish_my_prekey_bundle', {
+        p_alg: compactBundle.alg,
+        p_pq_alg: compactBundle.pqAlg,
+        p_fingerprint: compactBundle.fingerprint,
+        p_bundle_json: compactBundle,
+      }, token);
+      return res.status(200).json({ ok: true, pq_alg: compactBundle.pqAlg });
     }
 
     if (action === 'direct') {

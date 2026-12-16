@@ -33,6 +33,12 @@ import {
   getInstalledVersionInfo,
   isAndroidNativeBridge,
 } from './app-updater.js';
+import {
+  QUANTRO_PLANS,
+  buildKvkkComplianceReportJson,
+  getPlanEntitlements,
+} from './billing-admin.js';
+import { getSlaSnapshot } from './observability.js';
 import { mergeQuickTemplates, normalizeTemplateCommand } from './pro-features.js';
 
 /**
@@ -89,7 +95,7 @@ const ICONS = {
 };
 
 export const WP_SETTINGS_CATEGORIES = [
-  { id: 'subscriptions', title: 'Abonelikler', sub: 'Premium avantajlarını keşfedin', keywords: 'pro ultra plan fatura premium rozet', icon: 'subscriptions' },
+  { id: 'subscriptions', title: 'Pro, Teams & Kurumsal Yönetim', sub: 'Planlar, koltuk lisansı, KVKK denetim & Admin Console', keywords: 'pro teams sovereign kurumsal admin yonetim plan fatura koltuk kvkk audit', icon: 'subscriptions' },
   { id: 'devices', title: 'Bağlı cihazlar', sub: "Quantro'yu başka cihazlarda da kullanın", keywords: 'qr cihaz bagla oturum cikis web masaustu', icon: 'devices' },
   { id: 'account', title: 'Hesap', sub: 'Güvenlik bildirimleri, numara değiştirme', keywords: 'guvenlik bildirimi passkey gecis anahtari eposta iki adimli pin 2fa numara degistir hesap bilgisi talep et sil', icon: 'account' },
   { id: 'privacy', title: 'Gizlilik', sub: 'Engellenmiş hesaplar, süreli mesajlar', keywords: 'son gorulme cevrimici profil fotografi hakkimda durum okundu bilgisi sureli mesaj gruplar canli konum aramalar sessize al engellenmis uygulama kilidi sohbet kilidi gelismis ip koruma baglanti onizleme gizlilik kontrolu', icon: 'privacy' },
@@ -112,7 +118,8 @@ export const WP_SEARCH_INDEX = [
   { label: 'Profil & @Kullanıcı Adı Düzenle', parent: 'Profil', route: 'profile_edit', keywords: 'profil ad kullanici adi username hakkimda bio avatar fotograf' },
   { label: 'Profil QR Kodum', parent: 'Profil', route: 'profile_qr', keywords: 'qr kod paylas tara' },
   { label: 'Hesap Ekle / Değiştir', parent: 'Profil', route: 'account:add_account', keywords: 'coklu hesap ekle degistir' },
-  { label: 'Quantro Pro / Ultra Planları', parent: 'Abonelikler', route: 'subscriptions', keywords: 'pro ultra abonelik premium' },
+  { label: 'Quantro Pro, Teams & Kurumsal Yönetim', parent: 'Abonelikler', route: 'subscriptions', keywords: 'pro teams sovereign admin kurumsal koltuk abonelik kvkk' },
+  { label: 'Sistem Sağlığı, ML-KEM-768 & SLA Metrikleri', parent: 'Yardım ve geri bildirim', route: 'help:sla', keywords: 'sla metrik gecikme ml-kem post kuantum websocket saglik performans' },
   { label: 'Cihaz Bağla (QR / Eşleştirme Kodu)', parent: 'Bağlı cihazlar', route: 'devices', keywords: 'cihaz bagla kod qr oturum' },
   { label: 'Güvenlik Bildirimleri', parent: 'Hesap', route: 'account:security_notifications', keywords: 'guvenlik kodu degisimi safety number' },
   { label: 'Geçiş Anahtarları (Passkeys)', parent: 'Hesap', route: 'account:passkeys', keywords: 'passkey webauthn parmak izi yuz tanima' },
@@ -163,6 +170,7 @@ export function createWhatsAppSettingsController(ctx) {
   let activeListEditId = null;
   let activeTransferOffer = null;
   let lastTransferBundle = '';
+  let cachedOrgData = null;
   let cachedUpdateState = null;
   let updateDownloadCtrl = null;
   let updateProgress = null;
@@ -442,33 +450,125 @@ export function createWhatsAppSettingsController(ctx) {
       return;
     }
 
-    // ---- 1. ABONELİKLER ----
+    // ---- 1. ABONELİKLER & KURUMSAL YÖNETİM (ADMIN CONSOLE) ----
     if (route === 'subscriptions') {
-      setDetailTitle('Abonelikler');
+      setDetailTitle('Pro, Teams & Kurumsal Yönetim');
       const curPlan = u.subscription_plan || 'free';
-      const plans = [
-        { id: 'free', name: 'Quantro Ücretsiz', price: '₺0 / ay', perks: ['RSA-4096 + Double Ratchet E2EE', 'Zero-Trust HttpOnly Oturum', '3 MB Şifreli Medya Eki', 'Sınırsız Birebir & Grup Sohbet'] },
-        { id: 'pro', name: 'Quantro Pro', price: '₺79 / ay', badge: 'Popüler', perks: ['Tüm Ücretsiz Özellikler', '6 Özel Uygulama Simgesi & AMOLED Tema', 'Şifreli .qbackup Bulut Arşivi', 'Öncelikli QRNG Kuantum Entropi Havuzu', 'Pro Profil Rozeti'] },
-        { id: 'ultra', name: 'Quantro Ultra Quantum', price: '₺199 / ay', badge: 'Maksimum', perks: ['Tüm Pro Özellikler', 'Çoklu Cihaz Sınırsız Bağlama', 'Gelişmiş Güvenlik Denetim Raporları', 'HD Şifreli Medya & Öncelikli Destek', 'Ultra Kuantum Rozeti'] },
-      ];
+      const activePlanObj = getPlanEntitlements(curPlan);
+      if (!ctx.isDemoMode() && !cachedOrgData) {
+        try {
+          cachedOrgData = await ctx.apiFetch('/api/settings', { method: 'POST', body: { action: 'get_billing_org' } });
+        } catch {
+          cachedOrgData = { organization: null, members: [], audits: [], payment_providers: { stripe: false, iyzico: false } };
+        }
+      } else if (ctx.isDemoMode() && !cachedOrgData) {
+        cachedOrgData = {
+          organization: {
+            id: 'demo-org-1',
+            name: 'Quantro Hukuk & Ar-Ge (Demo)',
+            plan_tier: 'teams',
+            seat_limit: 25,
+            enforce_shield_mode: true,
+            watermark_prefix: 'QUANTRO KURUMSAL',
+            kvkk_retention_days: 365,
+          },
+          members: [
+            { user_id: u.id, display_name: u.display_name || 'Siz', phone: '+905550000001', role: 'owner', status: 'active' },
+            { user_id: 'demo-peer-ada', display_name: 'Ada Yılmaz', phone: '+905550000002', role: 'member', status: 'active' },
+          ],
+          audits: [
+            { event_type: 'org_created', target_label: 'Quantro Hukuk & Ar-Ge (Demo)', created_at: new Date().toISOString() },
+          ],
+          payment_providers: { stripe: false, iyzico: false },
+        };
+      }
+      const org = cachedOrgData?.organization || null;
+      const members = cachedOrgData?.members || [];
+      const audits = cachedOrgData?.audits || [];
+
       box.innerHTML = `
         <div class="wp-info-banner">
-          <strong>Mevcut Planınız:</strong> ${esc(plans.find((p) => p.id === curPlan)?.name || 'Ücretsiz')}
-          <div class="wp-t-sub">Temel uçtan uca şifreleme ve gizlilik özellikleri Quantro'da her zaman ücretsizdir.</div>
+          <strong>Aktif Plan: ${esc(activePlanObj.name)}</strong> (${activePlanObj.maxFileMb >= 1024 ? `${(activePlanObj.maxFileMb / 1024).toFixed(0)} GB` : `${activePlanObj.maxFileMb} MB`} E2EE dosya · ${activePlanObj.maxWorkspaces} çalışma alanı)
+          <div class="wp-t-sub">NIST FIPS 203 ML-KEM-768 + RSA-4096 uçtan uca şifreleme tüm planlarda standarttır.</div>
         </div>
-        ${plans.map((p) => `
+
+        <div class="wp-section-cap">Planlar & Lisanslama (Bireysel · KOBİ · On-Premise)</div>
+        ${QUANTRO_PLANS.map((p) => `
           <div class="wp-plan-card ${curPlan === p.id ? 'active' : ''}">
             <div class="wp-plan-head">
               <div>
-                <div class="wp-plan-name">${esc(p.name)} ${p.badge ? `<span class="wp-plan-badge">${esc(p.badge)}</span>` : ''}</div>
-                <div class="wp-plan-price">${esc(p.price)}</div>
+                <div class="wp-plan-name">${esc(p.name)} <span class="wp-plan-badge">${esc(p.badge)}</span></div>
+                <div class="wp-plan-price">${esc(p.priceTr)} <span style="font-size:11px;opacity:.75;">${esc(p.period)} · ${esc(p.priceUsd)}</span></div>
               </div>
-              <button type="button" class="wp-pill-btn ${curPlan === p.id ? 'active' : ''}" data-wp-action="set-plan" data-arg="${p.id}">
-                ${curPlan === p.id ? 'Aktif Plan ✓' : 'Seç'}
+              <button type="button" class="wp-pill-btn ${curPlan === p.id ? 'active' : ''}" data-wp-action="checkout-plan" data-arg="${p.id}">
+                ${curPlan === p.id ? 'Aktif ✓' : (p.id === 'sovereign' ? 'On-Premise' : 'Geç')}
               </button>
             </div>
-            <ul class="wp-perk-list">${p.perks.map((k) => `<li>✓ ${esc(k)}</li>`).join('')}</ul>
-          </div>`).join('')}`;
+            <ul class="wp-perk-list">${p.features.map((k) => `<li>✓ ${esc(k)}</li>`).join('')}</ul>
+          </div>`).join('')}
+
+        <div class="wp-section-cap" style="margin-top:18px;">Kurumsal Yönetim Paneli (Admin Console)</div>
+        ${!org ? `
+          <div class="q-card">
+            <div class="q-card-title"><span>Kurum / Ekip Çalışma Alanı Oluştur</span></div>
+            <p class="hint">Hukuk bürosu, klinik, finans veya Ar-Ge ekibiniz için koltuk yönetimi, zorunlu Kalkanlı Oda (FLAG_SECURE) ve KVKK denetim kaydını başlatın.</p>
+            <label class="field-label" for="wp-org-name-in">Kurum Adı</label>
+            <input type="text" id="wp-org-name-in" maxlength="60" placeholder="Örn: Yılmaz Hukuk Bürosu / Sağlık Kliniği">
+            <button type="button" class="btn btn-primary" data-wp-action="org-create">Kurumu Oluştur (Vault Teams)</button>
+          </div>
+        ` : `
+          <div class="q-card">
+            <div class="q-card-title"><span>🏢 ${esc(org.name)}</span><span class="wp-badge ok">${esc(String(org.plan_tier || 'teams').toUpperCase())} · ${members.filter((m) => m.status === 'active').length}/${org.seat_limit} Koltuk</span></div>
+            <label class="wp-toggle-row" style="margin-top:8px;">
+              <div class="wp-toggle-text">
+                <div class="wp-t-title">🛡️ Zorunlu Kalkanlı Oda (FLAG_SECURE)</div>
+                <div class="wp-t-sub">Tüm ekip üyelerinde ekran görüntüsü engeli ve kurumsal filigranı zorunlu kılar.</div>
+              </div>
+              <input type="checkbox" id="wp-org-shield-chk" class="wp-switch" ${org.enforce_shield_mode ? 'checked' : ''}>
+            </label>
+            <div style="display:flex; gap:8px; margin-top:8px;">
+              <div style="flex:1;">
+                <label class="field-label" for="wp-org-wm-in">Kurumsal Filigran Öneki</label>
+                <input type="text" id="wp-org-wm-in" maxlength="48" value="${esc(org.watermark_prefix || 'QUANTRO KURUMSAL')}">
+              </div>
+              <div style="width:120px;">
+                <label class="field-label" for="wp-org-kvkk-in">KVKK (Gün)</label>
+                <input type="number" id="wp-org-kvkk-in" min="7" max="3650" value="${Number(org.kvkk_retention_days || 365)}">
+              </div>
+            </div>
+            <button type="button" class="btn btn-secondary" style="margin-top:10px;" data-wp-action="org-save-policy" data-arg="${esc(org.id)}">Kurumsal Politikayı Kaydet</button>
+          </div>
+
+          <div class="q-card" style="margin-top:10px;">
+            <div class="q-card-title"><span>Ekip Koltukları & Anında Oturum İptali</span></div>
+            <div style="display:flex; gap:8px; margin:8px 0;">
+              <input type="tel" id="wp-org-member-phone" placeholder="Üye telefonu: 5xx xxx xx xx" style="flex:1;">
+              <button type="button" class="wp-pill-btn active" data-wp-action="org-add-member" data-arg="${esc(org.id)}">+ Ekle</button>
+            </div>
+            ${members.map((m) => `
+              <div class="wp-device-row">
+                <div>
+                  <div class="wp-t-title">${esc(m.display_name || m.phone)} <span class="wp-badge ${m.status === 'active' ? 'ok' : ''}">${m.role === 'owner' ? 'Sahip' : (m.status === 'active' ? 'Aktif' : 'İptal')}</span></div>
+                  <div class="wp-t-sub mono">${esc(m.phone || '')}</div>
+                </div>
+                ${m.role !== 'owner' && m.status === 'active'
+                  ? `<button type="button" class="wp-pill-btn danger" data-wp-action="org-revoke-member" data-arg="${esc(org.id)}|${esc(m.phone)}">Yetki & Oturum İptal</button>`
+                  : ''}
+              </div>`).join('')}
+          </div>
+
+          <div class="q-card" style="margin-top:10px;">
+            <div class="q-card-title"><span>KVKK / GDPR Denetim Kaydı (Sıfır Düz Metin)</span><button type="button" class="wp-pill-btn" data-wp-action="org-export-kvkk">JSON Rapor İndir</button></div>
+            ${audits.length ? audits.slice(0, 8).map((a) => `
+              <div class="wp-device-row">
+                <div>
+                  <div class="wp-t-title mono" style="font-size:12px;">${esc(a.event_type)}</div>
+                  <div class="wp-t-sub">${esc(a.target_label || '')}</div>
+                </div>
+                <span class="mono" style="font-size:11px; color:var(--muted);">${fmtDate(a.created_at)}</span>
+              </div>`).join('') : '<p class="hint">Henüz denetim kaydı yok.</p>'}
+          </div>
+        `}`;
       return;
     }
 
@@ -1441,8 +1541,32 @@ export function createWhatsAppSettingsController(ctx) {
         ${subRowHtml('Kötüye Kullanım / İhlal Bildir', 'Spam, taciz veya güvenlik ihlali raporla', 'help:report')}
         ${subRowHtml('Koşullar ve KVKK Gizlilik İlkesi', '6698 sayılı KVKK Aydınlatma Metni & Kullanım Koşulları', 'help:terms')}
         ${subRowHtml('Güvenlik Denetim Günlüğü', 'Hesabınızdaki giriş, cihaz ve kilit olayları (Audit Log)', 'help:audit', 'Canlı')}
-        ${subRowHtml('Uygulama güncellemeleri', 'Yeni sürüm denetle ve uygulama içi OTA güncelle', 'updates', 'v23.0')}
-        ${subRowHtml('Uygulama bilgisi', 'Quantro Messenger v21.0.0 · Sistem durumu', 'help:info')}`;
+        ${subRowHtml('📊 Sistem Sağlığı, ML-KEM-768 & SLA Metrikleri', 'Canlı şifreleme gecikmesi, WebSocket/SSE hattı ve hata oranı', 'help:sla', 'SLA')}
+        ${subRowHtml('Uygulama güncellemeleri', 'Yeni sürüm denetle ve uygulama içi OTA güncelle', 'updates', 'v24.0')}
+        ${subRowHtml('Uygulama bilgisi', 'Quantro Messenger v24.0.0 · Sovereign Post-Kuantum', 'help:info')}`;
+      return;
+    }
+
+    if (route === 'help:sla') {
+      setDetailTitle('Sistem Sağlığı & SLA Metrikleri');
+      const sla = getSlaSnapshot();
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>Gerçek NIST FIPS 203 ML-KEM-768 + Zero-Trust Gözlemlenebilirlik</strong>
+          <div class="wp-t-sub">Tüm performans ve SLA ölçümleri kişisel veri veya mesaj içeriği olmadan yerelde hesaplanır.</div>
+        </div>
+        <div class="q-card">
+          <div class="q-card-title"><span>Canlı Kriptografi & İletim Telemetrisi</span><span class="wp-badge ok">${esc(sla.transport.toUpperCase())}</span></div>
+          <div class="wp-device-row"><div class="wp-t-title">Post-Kuantum (ML-KEM-768) İşlenen Mesaj</div><span class="mono">${sla.pqMessagesCount}</span></div>
+          <div class="wp-device-row"><div class="wp-t-title">Şifreleme Gecikmesi (p50 / p95)</div><span class="mono">${sla.encryptP50Ms} ms / ${sla.encryptP95Ms} ms</span></div>
+          <div class="wp-device-row"><div class="wp-t-title">Şifre Çözme Gecikmesi (p50 / p95)</div><span class="mono">${sla.decryptP50Ms} ms / ${sla.decryptP95Ms} ms</span></div>
+          <div class="wp-device-row"><div class="wp-t-title">Yeniden Bağlanma / İstemci Hatası</div><span class="mono">${sla.reconnects} / ${sla.errors}</span></div>
+          <div class="wp-device-row"><div class="wp-t-title">Oturum Çalışma Süresi</div><span class="mono">${sla.uptimeSec} sn</span></div>
+        </div>
+        <div class="q-card" style="margin-top:10px;">
+          <div class="q-card-title"><span>On-Premise Sovereign Stack Hazır</span></div>
+          <p class="hint" style="margin:0;">Kurum içi barındırma için repodaki <code>docker-compose.sovereign.yml</code> ile PostgreSQL 16 + Redis 7 + Kalıcı WebSocket Gateway (50K+ bağlantı) + <code>coturn</code> TLS TURN sunucusu tek komutla ayağa kalkar.</p>
+        </div>`;
       return;
     }
 
@@ -2294,6 +2418,125 @@ export function createWhatsAppSettingsController(ctx) {
           }
           await renderRoute('updates');
         }
+        return;
+      }
+      case 'checkout-plan': {
+        const tier = arg || 'pro';
+        if (tier === 'sovereign') {
+          toast('On-Premise Sovereign Docker kurulum paketi repoda hazırdır (docker-compose.sovereign.yml).');
+          return;
+        }
+        try {
+          if (!ctx.isDemoMode()) {
+            const res = await ctx.apiFetch('/api/settings', { method: 'POST', body: { action: 'create_checkout', plan_tier: tier, seats: tier === 'teams' ? 5 : 1 } });
+            if (res.mode === 'stripe' && res.checkout_url) {
+              window.open(res.checkout_url, '_blank', 'noopener,noreferrer');
+              return;
+            }
+          }
+          await ctx.setSubscriptionPlan(tier);
+          toast(`${getPlanEntitlements(tier).name} etkinleştirildi ✓`);
+          await renderRoute('subscriptions');
+        } catch (err) {
+          toast(err?.message || 'Plan güncellenemedi.', true);
+        }
+        return;
+      }
+      case 'org-create': {
+        const name = document.getElementById('wp-org-name-in')?.value.trim() || '';
+        if (name.length < 2) { toast('En az 2 karakterli bir kurum adı girin.', true); return; }
+        try {
+          if (ctx.isDemoMode()) {
+            cachedOrgData = {
+              organization: { id: 'demo-org-' + Date.now(), name, plan_tier: 'teams', seat_limit: 25, enforce_shield_mode: true, watermark_prefix: name.toUpperCase().slice(0, 24), kvkk_retention_days: 365 },
+              members: [{ user_id: ctx.getUser()?.id, display_name: ctx.getUser()?.display_name || 'Siz', phone: '+905550000001', role: 'owner', status: 'active' }],
+              audits: [{ event_type: 'org_created', target_label: name, created_at: new Date().toISOString() }],
+            };
+          } else {
+            await ctx.apiFetch('/api/settings', { method: 'POST', body: { action: 'org_create', name, plan_tier: 'teams' } });
+            cachedOrgData = null;
+          }
+          toast('Kurumsal çalışma alanı oluşturuldu ✓');
+          await renderRoute('subscriptions');
+        } catch (err) {
+          toast(err?.message || 'Kurum oluşturulamadı.', true);
+        }
+        return;
+      }
+      case 'org-save-policy': {
+        const enforce = Boolean(document.getElementById('wp-org-shield-chk')?.checked);
+        const wm = document.getElementById('wp-org-wm-in')?.value.trim() || 'QUANTRO KURUMSAL';
+        const days = Number(document.getElementById('wp-org-kvkk-in')?.value || 365);
+        try {
+          if (ctx.isDemoMode() && cachedOrgData?.organization) {
+            cachedOrgData.organization = { ...cachedOrgData.organization, enforce_shield_mode: enforce, watermark_prefix: wm, kvkk_retention_days: days };
+            cachedOrgData.audits.unshift({ event_type: 'policy_updated', target_label: wm, created_at: new Date().toISOString() });
+          } else {
+            await ctx.apiFetch('/api/settings', { method: 'POST', body: { action: 'org_update_policy', org_id: arg, enforce_shield_mode: enforce, watermark_prefix: wm, kvkk_retention_days: days } });
+            cachedOrgData = null;
+          }
+          if (enforce) await ctx.patchPrefs({ global_screen_shield: true });
+          toast('Kurumsal güvenlik ve KVKK politikası kaydedildi ✓');
+          await renderRoute('subscriptions');
+        } catch (err) {
+          toast(err?.message || 'Politika kaydedilemedi.', true);
+        }
+        return;
+      }
+      case 'org-add-member': {
+        const rawPhone = document.getElementById('wp-org-member-phone')?.value.trim() || '';
+        const digits = rawPhone.replace(/\D/g, '');
+        const phone = digits.length === 10 && digits.startsWith('5') ? `+90${digits}` : (digits.length === 11 && digits.startsWith('05') ? `+9${digits}` : (digits.length === 12 && digits.startsWith('905') ? `+${digits}` : rawPhone));
+        if (!/^\+905\d{9}$/.test(phone)) { toast('Geçerli bir GSM numarası girin (5xx xxx xx xx).', true); return; }
+        try {
+          if (ctx.isDemoMode() && cachedOrgData) {
+            cachedOrgData.members.push({ user_id: 'u-' + Date.now(), display_name: `Üye ${phone.slice(-4)}`, phone, role: 'member', status: 'active' });
+            cachedOrgData.audits.unshift({ event_type: 'member_added', target_label: phone, created_at: new Date().toISOString() });
+          } else {
+            await ctx.apiFetch('/api/settings', { method: 'POST', body: { action: 'org_add_member', org_id: arg, phone } });
+            cachedOrgData = null;
+          }
+          toast('Ekip üyesi koltuğa eklendi ✓');
+          await renderRoute('subscriptions');
+        } catch (err) {
+          toast(err?.message || 'Üye eklenemedi.', true);
+        }
+        return;
+      }
+      case 'org-revoke-member': {
+        const [orgId, phone] = String(arg || '').split('|');
+        try {
+          if (ctx.isDemoMode() && cachedOrgData) {
+            const m = cachedOrgData.members.find((x) => x.phone === phone);
+            if (m) m.status = 'revoked';
+            cachedOrgData.audits.unshift({ event_type: 'member_revoked_and_sessions_wiped', target_label: phone, created_at: new Date().toISOString() });
+          } else {
+            await ctx.apiFetch('/api/settings', { method: 'POST', body: { action: 'org_revoke_member', org_id: orgId, phone } });
+            cachedOrgData = null;
+          }
+          toast('Üyenin kurumsal yetkisi ve tüm aktif oturumları anında iptal edildi ✓');
+          await renderRoute('subscriptions');
+        } catch (err) {
+          toast(err?.message || 'İptal işlemi başarısız.', true);
+        }
+        return;
+      }
+      case 'org-export-kvkk': {
+        const json = buildKvkkComplianceReportJson({
+          organization: cachedOrgData?.organization || null,
+          members: cachedOrgData?.members || [],
+          audits: cachedOrgData?.audits || [],
+          exportedBy: ctx.getUser()?.display_name || 'Kurum Yöneticisi',
+        });
+        const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `quantro-kvkk-audit-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        toast('KVKK / GDPR uyumluluk raporu indirildi ✓');
         return;
       }
       default: break;

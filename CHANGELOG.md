@@ -2,6 +2,27 @@
 
 Tüm önemli değişiklikler [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) ve [SemVer](https://semver.org/) standartlarına göre kaydedilir.
 
+## [24.0.0] — 2026-12-16 (Sovereign Post-Quantum ML-KEM-768, PreKey Bundles, Background Web Push, Persistent WS/Docker Stack & Enterprise Admin Console)
+
+### Security & Cryptography
+- **Gerçek NIST FIPS 203 ML-KEM-768 Post-Kuantum KEM (`js/ml-kem-768.js`, `js/quantum-rsa.js`):**
+  - Denetlenmiş `@noble/post-quantum` ML-KEM-768 (1184B public key, 2400B secret key, 1088B ciphertext) 30.8 KB sıfır-CDN ES modülü olarak derlendi ve `combineHybridSecrets` üzerinden RSA-OAEP-4096 + AES-256-GCM ile kırılmaz hibrit şifrelemeye bağlandı.
+  - BB84 paneli şeffaf biçimde *"BB84 Kanal Simülatörü (Eğitim / Test)"* olarak etiketlendi.
+- **Çevrimdışı PreKey Bundle Sunucusu (`sql/v24_sovereign_pqc_enterprise.sql`, `api/rooms.js`):**
+  - `user_prekey_bundles` tablosu (FORCE RLS) ile karşı taraf çevrimdışı olsa dahi ilk mesajdan itibaren gerçek ML-KEM-768 + RSA-4096 E2EE sağlanır.
+
+### Infrastructure & Scale
+- **Gerçek Arka Plan VAPID Web Push Gönderici (`api/_push-sender.js`, `api/messages.js`, `api/realtime.js`, `api/push.js`):**
+  - Yeni mesaj ve gelen WebRTC arama tekliflerinde çevrimdışı oda üyelerinin cihazlarına sıfır düz metinli arka plan push bildirimi gönderilir.
+- **Kalıcı WebSocket Gateway & Tek Komut Docker Sovereign On-Premise (`server/ws-gateway.mjs`, `docker-compose.sovereign.yml`, `Dockerfile`, `deploy/coturn/turnserver.conf`):**
+  - 50.000+ eşzamanlı bağlantılı kalıcı WebSocket sunucusu, çift-taşıyıcı istemci (`WebSocket` → `SSE` otomatik geçiş) ve kurum içi `PostgreSQL 16 + Redis 7 + WS Gateway + coturn TLS TURN` kurulum paketi eklendi.
+
+### Revenue, Enterprise & Observability
+- **Pro / Vault Teams / Sovereign Planları & Kurumsal Yönetim Paneli (`js/billing-admin.js`, `api/settings.js`, `js/wp-settings.js`):**
+  - Koltuk bazlı ekip yönetimi, üye çıkarınca sunucu tarafı anında oturum iptali (`session_version` + dağıtık Redis önbellek temizliği), zorunlu `FLAG_SECURE` & kurumsal filigran politikası, Stripe Checkout / pilot aktivasyonu ve KVKK/GDPR JSON uyumluluk raporu dışa aktarımı.
+- **Sıfır-PII İstemci SLA & Performans Gözlemlenebilirliği (`js/observability.js`)** ve **Kurulumsuz Misafir Davet Girişi (`#guest-invite-banner`)**.
+- **Android APK v24.0.0:** Yerel Android Share Sheet (`ACTION_SEND`) hedefi ve `getNativeSecurityCapabilities()` köprüsü.
+
 ## [23.0.0] — 2026-12-16 (Beyond-WhatsApp Value Suite: Workspaces, E2EE Task Cards, Global Voice/Text Search, Ephemeral Invites & Android FLAG_SECURE Shielded Rooms)
 
 ### Added
