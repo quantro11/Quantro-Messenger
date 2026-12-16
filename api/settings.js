@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   applySecurityHeaders,
   buildSetCookieHeader,
@@ -179,7 +180,15 @@ export default async function handler(req, res) {
     if (action === 'set_subscription') {
       const plan = String(body.plan || '').trim().toLowerCase();
       if (!VALID_PLANS.has(plan)) return res.status(400).json({ ok: false, error: 'Geçersiz plan' });
-      const data = await callSupabaseRpc('set_subscription_plan', { p_plan: plan }, token);
+      // Security: Never allow client-side self-upgrade to paid plans without a verified webhook payment.
+      if (plan !== 'free') {
+        return res.status(402).json({
+          ok: false,
+          code: 'payment_required',
+          error: 'Ücretli planlar (Pro / Vault Teams) yalnızca doğrulanmış ödeme oturumu ve imzalı webhook ile etkinleştirilebilir.',
+        });
+      }
+      const data = await callSupabaseRpc('set_subscription_plan', { p_plan: 'free' }, token);
       return res.status(200).json({ ok: true, user: data });
     }
 
@@ -329,38 +338,137 @@ export default async function handler(req, res) {
     }
 
     if (action === 'get_billing_org') {
-      const overview = await callSupabaseRpc('get_my_organization_overview', {}, token).catch(() => ({
-        organization: null,
-        members: [],
-        audits: [],
-      }));
+      const [overview, transactions] = await Promise.all([
+        callSupabaseRpc('get_my_organization_overview', {}, token).catch(() => ({
+          organization: null,
+          members: [],
+          audits: [],
+        })),
+        callSupabaseRpc('get_my_billing_transactions', {}, token).catch(() => []),
+      ]);
+      const stripeReady = Boolean((process.env.STRIPE_SECRET_KEY || '').trim() && (process.env.STRIPE_PRICE_PRO || process.env.STRIPE_PRICE_TEAMS));
+      const paddleReady = Boolean((process.env.PADDLE_API_KEY || '').trim() && (process.env.PADDLE_PRICE_PRO || process.env.PADDLE_PRICE_TEAMS));
+      const iyzicoReady = Boolean((process.env.IYZICO_API_KEY || '').trim() && (process.env.IYZICO_SECRET_KEY || '').trim());
       return res.status(200).json({
         ok: true,
         payment_providers: {
-          stripe: Boolean((process.env.STRIPE_SECRET_KEY || '').trim()),
-          iyzico: Boolean((process.env.IYZICO_API_KEY || '').trim()),
+          stripe: stripeReady,
+          paddle: paddleReady,
+          iyzico: iyzicoReady,
+          any_live: stripeReady || paddleReady || iyzicoReady,
         },
         organization: overview?.organization || null,
         members: Array.isArray(overview?.members) ? overview.members : [],
         audits: Array.isArray(overview?.audits) ? overview.audits : [],
+        transactions: Array.isArray(transactions) ? transactions : [],
       });
     }
 
     if (action === 'create_checkout') {
-      const planTier = VALID_PLANS.has(body.plan_tier) ? body.plan_tier : 'pro';
+      const planTier = VALID_PLANS.has(body.plan_tier) && body.plan_tier !== 'free' ? body.plan_tier : 'pro';
+      const seats = Math.max(1, Math.min(250, Number(body.seats || (planTier === 'teams' ? 5 : 1)) || 1));
+      const preferred = String(body.provider || '').trim().toLowerCase();
+
+      // 1. iyzico Checkout Form (Turkey native TRY billing — IYZWSv2 HMAC-SHA256)
+      const iyzKey = (process.env.IYZICO_API_KEY || '').trim();
+      const iyzSecret = (process.env.IYZICO_SECRET_KEY || '').trim();
+      if (iyzKey && iyzSecret && (!preferred || preferred === 'iyzico')) {
+        const iyzBase = (process.env.IYZICO_BASE_URL || 'https://api.iyzipay.com').replace(/\/+$/, '');
+        const uriPath = '/payment/iyzipos/checkoutform/initialize/auth/ecom';
+        const priceTry = planTier === 'teams' ? String(290 * seats) : '149';
+        const iyzPayload = {
+          locale: 'tr',
+          conversationId: session.uid,
+          price: priceTry,
+          paidPrice: priceTry,
+          currency: 'TRY',
+          basketId: `QTR-${planTier.toUpperCase()}-${Date.now()}`,
+          paymentGroup: 'SUBSCRIPTION',
+          callbackUrl: 'https://quantro-messenger.vercel.app/api/billing-webhook',
+          buyer: {
+            id: session.uid,
+            name: String(session.name || 'Quantro').slice(0, 40),
+            surname: 'Kullanici',
+            gsmNumber: session.phone || '+905000000000',
+            email: `${session.uid.slice(0, 8)}@users.quantro-messenger.app`,
+            identityNumber: '11111111111',
+            registrationAddress: 'Turkiye',
+            ip: String(req.headers?.['x-forwarded-for'] || '127.0.0.1').split(',')[0].trim(),
+            city: 'Istanbul',
+            country: 'Turkey',
+          },
+          shippingAddress: { contactName: String(session.name || 'Quantro'), city: 'Istanbul', country: 'Turkey', address: 'Dijital Hizmet' },
+          billingAddress: { contactName: String(session.name || 'Quantro'), city: 'Istanbul', country: 'Turkey', address: 'Dijital Hizmet' },
+          basketItems: [{
+            id: `quantro_${planTier}`,
+            name: planTier === 'teams' ? `Quantro Vault Teams (${seats} Koltuk)` : 'Quantro Pro (Aylik)',
+            category1: 'Yazilim',
+            itemType: 'VIRTUAL',
+            price: priceTry,
+          }],
+        };
+        const rawJson = JSON.stringify(iyzPayload);
+        const rnd = crypto.randomBytes(8).toString('hex');
+        const sig = crypto.createHmac('sha256', iyzSecret).update(`${rnd}${uriPath}${rawJson}`, 'utf8').digest('hex');
+        const authB64 = Buffer.from(`apiKey:${iyzKey}&randomKey:${rnd}&signature:${sig}`, 'utf8').toString('base64');
+        const resp = await fetch(`${iyzBase}${uriPath}`, {
+          method: 'POST',
+          headers: {
+            Authorization: `IYZWSv2 ${authB64}`,
+            'x-iyzi-rnd': rnd,
+            'Content-Type': 'application/json',
+          },
+          body: rawJson,
+        });
+        const iyzData = await resp.json().catch(() => ({}));
+        if (resp.ok && iyzData.status === 'success' && iyzData.paymentPageUrl) {
+          return res.status(200).json({ ok: true, mode: 'iyzico', checkout_url: iyzData.paymentPageUrl, plan_tier: planTier });
+        }
+      }
+
+      // 2. Paddle Billing (Global + TR Merchant of Record)
+      const paddleKey = (process.env.PADDLE_API_KEY || '').trim();
+      const paddlePrices = {
+        pro: (process.env.PADDLE_PRICE_PRO || '').trim(),
+        teams: (process.env.PADDLE_PRICE_TEAMS || '').trim(),
+      };
+      if (paddleKey && paddlePrices[planTier] && (!preferred || preferred === 'paddle')) {
+        const paddleBase = (process.env.PADDLE_BASE_URL || 'https://api.paddle.com').replace(/\/+$/, '');
+        const resp = await fetch(`${paddleBase}/transactions`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${paddleKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            items: [{ price_id: paddlePrices[planTier], quantity: seats }],
+            custom_data: { user_id: session.uid, plan_tier: planTier, seats },
+          }),
+        });
+        const pData = await resp.json().catch(() => ({}));
+        const url = pData?.data?.checkout?.url;
+        if (resp.ok && url) {
+          return res.status(200).json({ ok: true, mode: 'paddle', checkout_url: url, plan_tier: planTier });
+        }
+      }
+
+      // 3. Stripe Checkout
       const stripeKey = (process.env.STRIPE_SECRET_KEY || '').trim();
-      const priceMap = {
+      const stripePrices = {
         pro: (process.env.STRIPE_PRICE_PRO || '').trim(),
         teams: (process.env.STRIPE_PRICE_TEAMS || '').trim(),
       };
-      if (stripeKey && priceMap[planTier]) {
+      if (stripeKey && stripePrices[planTier] && (!preferred || preferred === 'stripe')) {
         const form = new URLSearchParams({
           mode: 'subscription',
-          'line_items[0][price]': priceMap[planTier],
-          'line_items[0][quantity]': String(Math.max(1, Math.min(250, Number(body.seats || 1)))),
+          'line_items[0][price]': stripePrices[planTier],
+          'line_items[0][quantity]': String(seats),
           success_url: 'https://quantro-messenger.vercel.app/?billing=success',
           cancel_url: 'https://quantro-messenger.vercel.app/?billing=cancel',
           client_reference_id: session.uid,
+          'metadata[user_id]': session.uid,
+          'metadata[plan_tier]': planTier,
+          'metadata[seats]': String(seats),
         });
         const resp = await fetch('https://api.stripe.com/v1/checkout/sessions', {
           method: 'POST',
@@ -375,11 +483,14 @@ export default async function handler(req, res) {
           return res.status(200).json({ ok: true, mode: 'stripe', checkout_url: stripeData.url, plan_tier: planTier });
         }
       }
-      return res.status(200).json({
-        ok: true,
-        mode: 'pilot_sandbox',
+
+      // Honest fail-closed response: never grant paid plans without real configured billing!
+      return res.status(503).json({
+        ok: false,
+        mode: 'unconfigured',
+        can_charge: false,
         plan_tier: planTier,
-        message: `${planTier.toUpperCase()} pilot lisansı etkinleştirildi.`,
+        error: 'Canlı ödeme sağlayıcısı henüz yapılandırılmadı. Tahsilat için Vercel ortamına iyzico, Paddle veya Stripe API + Webhook anahtarlarını ekleyin.',
       });
     }
 

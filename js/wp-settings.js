@@ -176,6 +176,7 @@ export function createWhatsAppSettingsController(ctx) {
   let updateProgress = null;
   let swUpdateWaiting = false;
   let hasPendingUpdate = false;
+  let advancedSettingsOpen = false;
 
   if (typeof window !== 'undefined') {
     window.addEventListener('quantro-update-status', (ev) => {
@@ -293,8 +294,12 @@ export function createWhatsAppSettingsController(ctx) {
           <button type="button" class="theme-quick-btn ${curTheme === 'system' ? 'active' : ''}" data-wp-action="set-theme-quick" data-arg="system" aria-pressed="${curTheme === 'system'}">${ICONS.monitor}<span>Sistem</span></button>
         </div>
       </div>
-      <div class="wp-set-list">
-        ${WP_SETTINGS_CATEGORIES.map((c) => {
+      ${(() => {
+        const ADVANCED_IDS = new Set(['subscriptions', 'lists', 'quantum', 'accessibility', 'invite', 'contacts']);
+        const coreCats = WP_SETTINGS_CATEGORIES.filter((c) => !ADVANCED_IDS.has(c.id));
+        const advCats = WP_SETTINGS_CATEGORIES.filter((c) => ADVANCED_IDS.has(c.id));
+        const showAdv = advancedSettingsOpen || Boolean(prefs.pro_workspace_mode);
+        const renderCatRow = (c) => {
           const showUpdateBadge = c.id === 'updates' && hasPendingUpdate;
           const rowSub = c.id === 'language'
             ? langLabel()
@@ -308,8 +313,31 @@ export function createWhatsAppSettingsController(ctx) {
             </div>
             ${showUpdateBadge ? '<span class="wp-update-badge-row"><span class="wp-update-pill-tag">Yeni</span><span class="wp-green-dot" aria-label="Yeni güncelleme var"></span></span>' : ''}
           </div>`;
-        }).join('')}
+        };
+        return `
+      <div class="wp-set-list">
+        ${coreCats.map(renderCatRow).join('')}
       </div>
+      <div class="wp-adv-toggle-wrap" style="padding:4px 12px 0;">
+        <button type="button" class="wp-pill-btn" style="width:100%; justify-content:space-between; display:flex; align-items:center; padding:10px 14px;" data-wp-action="toggle-advanced-settings" aria-expanded="${showAdv}">
+          <span>İş, Kurumsal ve Gelişmiş Araçlar (${advCats.length})</span>
+          <span>${showAdv ? 'Gizle' : 'Göster'}</span>
+        </button>
+      </div>
+      ${showAdv ? `
+      <div style="padding:8px 14px 2px;">
+        <label class="wp-toggle-row" style="padding:8px 2px;">
+          <div class="wp-toggle-text">
+            <div class="wp-t-title">Çalışma Alanı Çubuğu (İş / Aile / Kişisel)</div>
+            <div class="wp-t-sub">Sohbet listesi üstünde alan filtrelerini açar (varsayılan sade görünüm için kapalıdır).</div>
+          </div>
+          <input type="checkbox" class="wp-switch" data-wp-change="toggle-pref" data-arg="pro_workspace_mode" ${prefs.pro_workspace_mode ? 'checked' : ''}>
+        </label>
+      </div>
+      <div class="wp-set-list">
+        ${advCats.map(renderCatRow).join('')}
+      </div>` : ''}`;
+      })()}
       <div class="wp-footer-brand">
         <strong>Quantro Messenger</strong>
         <span>Uçtan uca şifreli iletişim</span>
@@ -503,11 +531,20 @@ export function createWhatsAppSettingsController(ctx) {
       const org = cachedOrgData?.organization || null;
       const members = cachedOrgData?.members || [];
       const audits = cachedOrgData?.audits || [];
+      const transactions = cachedOrgData?.transactions || [];
+      const providers = cachedOrgData?.payment_providers || {};
+      const liveBillingReady = Boolean(providers.any_live || providers.iyzico || providers.paddle || providers.stripe);
+      const activeProviderNames = [
+        providers.iyzico ? 'iyzico' : null,
+        providers.paddle ? 'Paddle' : null,
+        providers.stripe ? 'Stripe' : null,
+      ].filter(Boolean).join(' · ');
 
       box.innerHTML = `
         <div class="wp-info-banner">
           <strong>Aktif Plan: ${esc(activePlanObj.name)}</strong> (${activePlanObj.maxFileMb >= 1024 ? `${(activePlanObj.maxFileMb / 1024).toFixed(0)} GB` : `${activePlanObj.maxFileMb} MB`} E2EE dosya · ${activePlanObj.maxWorkspaces} çalışma alanı)
           <div class="wp-t-sub">NIST FIPS 203 ML-KEM-768 + RSA-4096 uçtan uca şifreleme tüm planlarda standarttır.</div>
+          <div class="wp-t-sub" style="margin-top:6px;">Ödeme Altyapısı: <strong>${liveBillingReady ? `Canlı Tahsilat Aktif (${esc(activeProviderNames)})` : 'Canlı Tahsilat Beklemede (iyzico / Paddle / Stripe anahtarları bekleniyor)'}</strong></div>
         </div>
 
         <div class="wp-section-cap">Planlar & Lisanslama (Bireysel · KOBİ · On-Premise)</div>
@@ -519,11 +556,21 @@ export function createWhatsAppSettingsController(ctx) {
                 <div class="wp-plan-price">${esc(p.priceTr)} <span style="font-size:11px;opacity:.75;">${esc(p.period)} · ${esc(p.priceUsd)}</span></div>
               </div>
               <button type="button" class="wp-pill-btn ${curPlan === p.id ? 'active' : ''}" data-wp-action="checkout-plan" data-arg="${p.id}">
-                ${curPlan === p.id ? 'Aktif ✓' : (p.id === 'sovereign' ? 'On-Premise' : 'Geç')}
+                ${curPlan === p.id ? 'Aktif' : (p.id === 'sovereign' ? 'On-Premise' : (p.id === 'free' ? 'Ücretsiz Plan' : (liveBillingReady ? 'Öde & Geç' : 'Ödeme Bekliyor')))}
               </button>
             </div>
             <ul class="wp-perk-list">${p.features.map((k) => `<li>✓ ${esc(k)}</li>`).join('')}</ul>
           </div>`).join('')}
+
+        ${transactions.length ? `
+          <div class="wp-section-cap">Doğrulanmış Ödeme Makbuzları</div>
+          <div class="q-card">
+            ${transactions.slice(0, 8).map((tx) => `
+              <div class="wp-device-row" style="padding:6px 0;">
+                <div class="wp-t-sub">${esc(String(tx.provider || '').toUpperCase())} · ${esc(String(tx.plan_tier || '').toUpperCase())} (${Number(tx.seats || 1)} koltuk) · ${esc(tx.status)}</div>
+                <span class="mono" style="font-size:11px; color:var(--muted);">${(Number(tx.amount_minor || 0) / 100).toFixed(2)} ${esc(tx.currency || 'TRY')}</span>
+              </div>`).join('')}
+          </div>` : ''}
 
         <div class="wp-section-cap" style="margin-top:18px;">Kurumsal Yönetim Paneli (Admin Console)</div>
         ${!org ? `
@@ -2462,6 +2509,11 @@ export function createWhatsAppSettingsController(ctx) {
         }
         return;
       }
+      case 'toggle-advanced-settings': {
+        advancedSettingsOpen = !advancedSettingsOpen;
+        renderRootList();
+        return;
+      }
       case 'checkout-plan': {
         const tier = arg || 'pro';
         if (tier === 'sovereign') {
@@ -2469,18 +2521,27 @@ export function createWhatsAppSettingsController(ctx) {
           return;
         }
         try {
-          if (!ctx.isDemoMode()) {
-            const res = await ctx.apiFetch('/api/settings', { method: 'POST', body: { action: 'create_checkout', plan_tier: tier, seats: tier === 'teams' ? 5 : 1 } });
-            if (res.mode === 'stripe' && res.checkout_url) {
-              window.open(res.checkout_url, '_blank', 'noopener,noreferrer');
-              return;
-            }
+          if (tier === 'free') {
+            await ctx.setSubscriptionPlan('free');
+            toast('Ücretsiz plana geçildi.');
+            await renderRoute('subscriptions');
+            return;
           }
-          await ctx.setSubscriptionPlan(tier);
-          toast(`${getPlanEntitlements(tier).name} etkinleştirildi ✓`);
-          await renderRoute('subscriptions');
+          if (ctx.isDemoMode()) {
+            await ctx.setSubscriptionPlan(tier);
+            toast(`${getPlanEntitlements(tier).name} (Demo önizleme) etkinleştirildi`);
+            await renderRoute('subscriptions');
+            return;
+          }
+          const res = await ctx.apiFetch('/api/settings', { method: 'POST', body: { action: 'create_checkout', plan_tier: tier, seats: tier === 'teams' ? 5 : 1 } });
+          if (res?.checkout_url) {
+            window.open(res.checkout_url, '_blank', 'noopener,noreferrer');
+            toast(`${String(res.mode || 'Ödeme').toUpperCase()} güvenli ödeme sayfası açılıyor...`);
+            return;
+          }
+          toast(res?.error || 'Canlı ödeme sağlayıcısı henüz yapılandırılmadı.', true);
         } catch (err) {
-          toast(err?.message || 'Plan güncellenemedi.', true);
+          toast(err?.message || 'Canlı ödeme başlatılamadı (iyzico/Paddle/Stripe anahtarları gerekli).', true);
         }
         return;
       }
@@ -2593,6 +2654,9 @@ export function createWhatsAppSettingsController(ctx) {
       if (arg === 'enter_to_send_db') { await ctx.saveDbSettings({ enter_to_send: checked }); return; }
       if (arg === 'reduce_motion_db') { await ctx.saveDbSettings({ reduce_motion: checked }); return; }
       await ctx.patchPrefs({ [arg]: checked });
+      if (arg === 'pro_workspace_mode') {
+        ctx.refreshRoomList?.();
+      }
       if (arg === 'global_screen_shield') {
         try {
           if (typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.setScreenShield === 'function') {

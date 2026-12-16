@@ -90,7 +90,16 @@ export default function handler(req, res) {
       kvkk_legal_notices: true,
       in_app_updater: true,
       android_apk_distribution: true,
-      billing_configured: Boolean(process.env.STRIPE_SECRET_KEY || process.env.IYZICO_API_KEY),
+      stripe_configured: Boolean((process.env.STRIPE_SECRET_KEY || '').trim() && (process.env.STRIPE_PRICE_PRO || process.env.STRIPE_PRICE_TEAMS)),
+      paddle_configured: Boolean((process.env.PADDLE_API_KEY || '').trim() && (process.env.PADDLE_PRICE_PRO || process.env.PADDLE_PRICE_TEAMS)),
+      iyzico_configured: Boolean((process.env.IYZICO_API_KEY || '').trim() && (process.env.IYZICO_SECRET_KEY || '').trim()),
+      billing_webhook_configured: Boolean((process.env.STRIPE_WEBHOOK_SECRET || process.env.PADDLE_WEBHOOK_SECRET || process.env.IYZICO_SECRET_KEY || '').trim()),
+      r2_large_upload_configured: Boolean((process.env.R2_ENDPOINT || '').trim() && (process.env.R2_BUCKET || '').trim() && (process.env.R2_ACCESS_KEY_ID || '').trim() && (process.env.R2_SECRET_ACCESS_KEY || '').trim()),
+      billing_configured: Boolean(
+        ((process.env.STRIPE_SECRET_KEY || '').trim() && (process.env.STRIPE_PRICE_PRO || process.env.STRIPE_PRICE_TEAMS))
+        || ((process.env.PADDLE_API_KEY || '').trim() && (process.env.PADDLE_PRICE_PRO || process.env.PADDLE_PRICE_TEAMS))
+        || ((process.env.IYZICO_API_KEY || '').trim() && (process.env.IYZICO_SECRET_KEY || '').trim())
+      ),
     },
     security: {
       zero_trust_auth: 'AES-256-GCM Encrypted HttpOnly + Secure + SameSite=Strict Cookie (365d sliding)',

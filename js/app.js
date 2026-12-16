@@ -1108,15 +1108,15 @@ function summarizeDecryptedPlaintext(rawText) {
   if (rawText.startsWith('{"__qrsa_type"')) {
     try {
       const obj = JSON.parse(rawText);
-      if (obj.__qrsa_type === 'sticker') return `🎨 Çıkartma${obj.name ? ` · ${obj.name}` : ''}`;
-      if (obj.__qrsa_type === 'task_card') return `📋 Görev: ${obj.title || ''}`;
-      if (obj.__qrsa_type === 'task_toggle') return '✅ Görev maddesi güncellendi';
-      if (obj.__qrsa_type === 'poll') return `📊 Anket: ${obj.question || ''}`;
-      if (obj.__qrsa_type === 'contact') return `👤 Kişi: ${obj.name || ''}`;
-      if (obj.__qrsa_type === 'location') return `📍 Konum: ${obj.label || 'Paylaşıldı'}`;
-      if (obj.__qrsa_type === 'view_once') return '🔒 Tek seferlik mesaj';
+      if (obj.__qrsa_type === 'sticker') return `Çıkartma${obj.name ? ` · ${obj.name}` : ''}`;
+      if (obj.__qrsa_type === 'task_card') return `Görev: ${obj.title || ''}`;
+      if (obj.__qrsa_type === 'task_toggle') return 'Görev maddesi güncellendi';
+      if (obj.__qrsa_type === 'poll') return `Anket: ${obj.question || ''}`;
+      if (obj.__qrsa_type === 'contact') return `Kişi: ${obj.name || ''}`;
+      if (obj.__qrsa_type === 'location') return `Konum: ${obj.label || 'Paylaşıldı'}`;
+      if (obj.__qrsa_type === 'view_once') return 'Tek seferlik mesaj';
       if (obj.__qrsa_type === 'attachment' || obj.__qrsa_type === 'attachment_chunked') {
-        return obj.caption ? `📎 ${obj.caption}` : '📎 Şifreli medya';
+        return obj.caption ? `${obj.caption}` : 'Şifreli medya';
       }
       if (obj.__qrsa_type === 'timed' || obj.__qrsa_type === 'reply') return String(obj.text || '');
     } catch { /* fallback below */ }
@@ -1125,13 +1125,13 @@ function summarizeDecryptedPlaintext(rawText) {
 }
 
 function getRoomPreviewText(r) {
-  const ATT_LABEL = { image: '📷 Fotoğraf', video: '🎬 Video', audio: '🎤 Sesli mesaj', file: '📎 Dosya' };
-  if (r.last_attachment_type) return ATT_LABEL[r.last_attachment_type] || '📎 Dosya eki';
+  const ATT_LABEL = { image: 'Fotoğraf', video: 'Video', audio: 'Sesli mesaj', file: 'Dosya' };
+  if (r.last_attachment_type) return ATT_LABEL[r.last_attachment_type] || 'Dosya eki';
   if (!r.last_message) return 'Henüz mesaj yok';
   const cacheKey = `${r.last_at || ''}|${String(r.last_message).slice(0, 48)}`;
   const cached = state.decryptedRoomPreviews?.[r.room_id];
   if (cached && cached.key === cacheKey && cached.text) return cached.text;
-  if (isEncryptedWire(r.last_message)) return '🔒 Yeni mesaj';
+  if (isEncryptedWire(r.last_message)) return 'Şifreli mesaj';
   if (isKeyExchangeWire(r.last_message)) return 'Güvenlik anahtarı doğrulandı';
   return summarizeDecryptedPlaintext(r.last_message);
 }
@@ -1535,11 +1535,23 @@ function persistWpPrefsPatch(patch) {
 function renderWorkspaceBar() {
   const bar = document.getElementById('workspace-switcher-bar');
   if (!bar) return;
+  const enabled = Boolean(state.wpPrefs?.pro_workspace_mode);
+  if (!enabled) {
+    if (state.activeWorkspace && state.activeWorkspace !== 'all') {
+      state.activeWorkspace = 'all';
+    }
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+  bar.classList.remove('hidden');
   const active = state.activeWorkspace || 'all';
   const mutedMap = state.wpPrefs?.muted_workspaces || {};
-  bar.innerHTML = WORKSPACE_PROFILES.map((ws) => {
+  // Render only concrete workspaces (İş / Aile / Kişisel) — clicking active pill resets to all rooms (zero duplicate "Tümü" bar).
+  const concreteProfiles = WORKSPACE_PROFILES.filter((ws) => ws.id !== 'all');
+  bar.innerHTML = concreteProfiles.map((ws) => {
     const isAct = active === ws.id;
-    const isMuted = ws.id !== 'all' && Boolean(mutedMap[ws.id]);
+    const isMuted = Boolean(mutedMap[ws.id]);
     return `<button type="button" class="ws-pill ${isAct ? 'active' : ''}${isMuted ? ' muted' : ''}" role="tab" aria-selected="${isAct ? 'true' : 'false'}" data-action="select-workspace" data-arg="${escapeHtml(ws.id)}" title="${escapeHtml(ws.label)} çalışma alanı${isMuted ? ' (Sessiz)' : ''}">
       <span>${escapeHtml(ws.label)}</span>${isMuted ? '<span class="ws-mute-dot" aria-label="Sessiz"></span>' : ''}
     </button>`;
@@ -1791,6 +1803,7 @@ async function generateEphemeralInvite() {
   const alias = document.getElementById('inv-alias-input')?.value.trim() || state.user?.display_name || 'Quantro Kullanıcısı';
   const ttlSec = Number(document.getElementById('inv-ttl-select')?.value || 3600);
   const oneTime = Boolean(document.getElementById('inv-onetime-check')?.checked);
+  const shielded = Boolean(document.getElementById('inv-shielded-check')?.checked);
   const resBox = document.getElementById('inv-result-box');
   try {
     let data;
@@ -1798,9 +1811,10 @@ async function generateEphemeralInvite() {
       const demoTok = `QINV1.demo_${Date.now().toString(36)}.sealed.token`;
       data = {
         invite_token: demoTok,
-        invite_url: `${window.location.origin}/?invite=${demoTok}`,
+        invite_url: `${window.location.origin}/?invite=${demoTok}${shielded ? '&shield=1' : ''}`,
         alias,
         one_time: oneTime,
+        shielded,
         expires_at: new Date(Date.now() + ttlSec * 1000).toISOString(),
       };
     } else {
@@ -1808,6 +1822,10 @@ async function generateEphemeralInvite() {
         method: 'POST',
         body: { action: 'create_invite', alias, ttl_sec: ttlSec, one_time: oneTime },
       });
+      if (shielded && data?.invite_url && !data.invite_url.includes('shield=1')) {
+        data.invite_url = `${data.invite_url}${data.invite_url.includes('?') ? '&' : '?'}shield=1`;
+      }
+      data.shielded = shielded;
     }
     state.lastCreatedInvite = data;
     if (resBox) {
@@ -1829,6 +1847,8 @@ async function generateEphemeralInvite() {
 
 async function redeemEphemeralInvite(rawInput) {
   const token = extractInviteTokenFromInput(rawInput);
+  const wantsShield = /[?&]shield=1\b/i.test(String(rawInput || ''))
+    || new URLSearchParams(window.location.search).get('shield') === '1';
   if (!token) {
     showError('nc-error', 'Geçerli bir QINV1 davet bağlantısı yapıştırın.');
     return;
@@ -1837,20 +1857,28 @@ async function redeemEphemeralInvite(rawInput) {
     if (state.demoMode) {
       closeOverlay('new-chat-overlay');
       const id = 'demo-invite-' + Date.now().toString(36);
-      const room = { room_id: id, room_name: 'Anonim Kuantum Davetli', is_direct: true, other_id: 'demo-inv', other_name: 'Anonim Kuantum Davetli', last_at: new Date().toISOString() };
+      const room = { room_id: id, room_name: wantsShield ? 'Kalkanlı Misafir Odası' : 'Anonim Misafir', is_direct: true, other_id: 'demo-inv', other_name: wantsShield ? 'Kalkanlı Misafir Odası' : 'Anonim Misafir', last_at: new Date().toISOString() };
       state.rooms.unshift(room);
       state.demoMessages[id] = [];
+      if (wantsShield) {
+        persistWpPrefsPatch({ shielded_rooms: { ...(state.wpPrefs?.shielded_rooms || {}), [id]: true } });
+      }
       renderRoomList();
       openRoom(room);
-      showAppToast('Numarasız anonim davet ile sohbet açıldı ✓');
+      showAppToast(wantsShield ? 'Kalkanlı misafir odası açıldı (ekran görüntüsü engeli aktif)' : 'Numarasız anonim davet ile sohbet açıldı');
       return;
     }
     const r = await apiFetch('/api/rooms', { method: 'POST', body: { action: 'redeem_invite', invite_token: token } });
     closeOverlay('new-chat-overlay');
+    if (wantsShield && r.room?.room_id) {
+      persistWpPrefsPatch({ shielded_rooms: { ...(state.wpPrefs?.shielded_rooms || {}), [r.room.room_id]: true } });
+    }
     await loadRooms();
     const found = state.rooms.find((x) => x.room_id === r.room?.room_id);
     if (found) openRoom(found);
-    showAppToast(`${r.invited_by || 'Davetli'} ile numarasız şifreli sohbet başlatıldı ✓`);
+    showAppToast(wantsShield
+      ? `${r.invited_by || 'Davetli'} ile kalkanlı misafir odası açıldı`
+      : `${r.invited_by || 'Davetli'} ile numarasız şifreli sohbet başlatıldı`);
   } catch (err) {
     showError('nc-error', err?.message || 'Davet bağlantısı kullanılamadı.');
   }
@@ -3772,7 +3800,7 @@ function initWhatsAppSettings() {
       patchPrefs: patchWpPrefs,
       saveDbSettings: saveSettings,
       applyPreferences: () => { applyUserPreferences(); applyWallpaper(); applyLanguage(); },
-      refreshRoomList: () => { renderListFilterRow(); renderRoomList(); },
+      refreshRoomList: () => { renderWorkspaceBar(); renderListFilterRow(); renderRoomList(); },
       setDefaultTtl: (sec) => { state.disappearingTtlSec = sec; updateQuantumStatusPill(); },
       openInspector: () => openQuantumInspector(),
       openAvatarViewer: (opts) => openAvatarViewer(opts),
@@ -4764,7 +4792,8 @@ function setupEventDelegation() {
         document.getElementById('shield-privacy-curtain')?.classList.add('hidden');
         return;
       case 'select-workspace': {
-        state.activeWorkspace = arg || 'all';
+        const targetWs = arg || 'all';
+        state.activeWorkspace = (state.activeWorkspace === targetWs) ? 'all' : targetWs;
         renderWorkspaceBar();
         renderRoomList();
         return;
