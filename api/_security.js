@@ -313,6 +313,28 @@ export function validatePhone(raw) {
   return clean;
 }
 
+export function validateUniversalTarget(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!s || s.length < 3 || s.length > 128) return null;
+  if (/[<>`"'\\;\x00-\x1f]/.test(s)) return null;
+  if (/^google:[a-zA-Z0-9._-]{8,64}$/.test(s)) return s;
+  if (s.includes('@') && !s.startsWith('@')) {
+    return validateEmail(s);
+  }
+  if (s.startsWith('@')) {
+    const handle = s.slice(1).toLowerCase();
+    return /^[a-z0-9_]{3,24}$/.test(handle) ? `@${handle}` : null;
+  }
+  const digits = s.replace(/\D/g, '');
+  if (/^905\d{9}$/.test(digits)) return `+${digits}`;
+  if (/^05\d{9}$/.test(digits)) return `+90${digits.slice(1)}`;
+  if (/^5\d{9}$/.test(digits)) return `+90${digits}`;
+  const plainHandle = s.toLowerCase();
+  if (/^[a-z0-9_]{3,24}$/.test(plainHandle)) return `@${plainHandle}`;
+  return null;
+}
+
 export function validateSessionIdentifier(raw) {
   const clean = String(raw || '').trim();
   if (/^\+905\d{9}$/.test(clean)) return clean;
@@ -509,7 +531,7 @@ export function signOAuthStateToken(payload, nowSec = Math.floor(Date.now() / 10
     nonce: String(payload.nonce || ''),
     verifier: String(payload.verifier || ''),
     client: (payload.client === 'android_native' || payload.client === 'android_tab' || payload.client === 'android') ? payload.client : 'web',
-    mode: payload.mode === 'reset_password' ? 'reset_password' : 'login',
+    mode: (payload.mode === 'reset_password' || payload.mode === 'link_google') ? payload.mode : 'login',
     returnTo: String(payload.returnTo || '/'),
     iat: nowSec,
     exp: nowSec + OAUTH_STATE_TTL_SEC,

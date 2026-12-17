@@ -157,15 +157,12 @@
         </div>
 
         <label class="field-label" for="auth-id">Telefon Numarası</label>
-        <div style="display:flex; gap:8px;">
-          <div class="input-prefix-wrap" style="flex:1;">
-            <span class="input-prefix">+90</span>
-            <input type="tel" id="auth-id" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
-          </div>
-          <button type="button" class="subtle-pill-btn" id="otp-req-btn" data-action="request-otp" title="SMS ile 6 haneli doğrulama kodu">SMS Kodu</button>
+        <div class="input-prefix-wrap">
+          <span class="input-prefix">+90</span>
+          <input type="tel" id="auth-id" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
         </div>
 
-        <label class="field-label" for="auth-email">Kurtarma E-postası (Şifre sıfırlama için önerilir)</label>
+        <label class="field-label" for="auth-email">E-posta Adresi (Şifre sıfırlama için önerilir)</label>
         <input type="email" id="auth-email" placeholder="ornek@gmail.com" maxlength="120" autocomplete="email">
 
         <label class="field-label" for="auth-password">Hesap Şifresi</label>
@@ -173,11 +170,6 @@
 
         <label class="field-label" for="auth-about">Hakkımda (isteğe bağlı)</label>
         <input type="text" id="auth-about" placeholder="Müsait" maxlength="140">
-
-        <div id="otp-box" class="hidden" style="margin-top:10px;">
-          <label class="field-label" for="auth-otp">6 Haneli SMS Doğrulama Kodu <span id="otp-preview-hint" class="mono" style="color:var(--cyan);"></span></label>
-          <input type="text" id="auth-otp" placeholder="6 haneli doğrulama kodu" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
-        </div>
 
         <div class="remember-device-note">
           <svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px;stroke:var(--cyan);margin-top:1px;"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
@@ -187,16 +179,13 @@
         <button type="button" class="btn btn-primary" id="auth-submit" data-action="register">Kayıt Ol ve Başla</button>
       </div>
 
-      <!-- TAB 2: KAYITLI HESAP (TELEFON + ŞİFRE İLE GÜVENLİ GİRİŞ) -->
+      <!-- TAB 2: KAYITLI HESAP (TELEFON VEYA E-POSTA + ŞİFRE İLE GÜVENLİ GİRİŞ) -->
       <div id="auth-pane-signin" class="hidden">
         <h1 class="title" style="margin-top:4px;">Tekrar hoş geldin</h1>
-        <p class="subtitle">Kayıtlı telefon numaranı ve hesap şifreni gir — sohbetlerin güvenle yüklensin.</p>
+        <p class="subtitle">Kayıtlı telefon numaranı veya e-posta adresini ve şifreni gir.</p>
 
-        <label class="field-label" for="signin-phone">Telefon Numarası</label>
-        <div class="input-prefix-wrap">
-          <span class="input-prefix">+90</span>
-          <input type="tel" id="signin-phone" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
-        </div>
+        <label class="field-label" for="signin-phone">Telefon Numarası veya E-posta</label>
+        <input type="text" id="signin-phone" placeholder="5xx xxx xx xx veya ornek@gmail.com" autocomplete="username">
 
         <label class="field-label" for="signin-password">Hesap Şifresi</label>
         <input type="password" id="signin-password" placeholder="Hesap şifren" maxlength="128" autocomplete="current-password">
@@ -206,15 +195,23 @@
 
         <div id="auth-reset-pane" class="reset-pane-card hidden">
           <div class="reset-pane-title">Şifre Sıfırlama</div>
-          <p class="reset-pane-sub">Hesap sahipliğini doğrula ve yeni şifreni belirle.</p>
+          <p class="reset-pane-sub">E-posta doğrulama kodu veya Google hesabınla şifreni güvenle yenile.</p>
 
           <div class="reset-channel-tabs" role="tablist" aria-label="Doğrulama yöntemi">
-            <button type="button" id="reset-ch-google" class="reset-ch-btn active" role="tab" aria-selected="true" data-action="set-reset-channel" data-arg="google">Google ile</button>
-            <button type="button" id="reset-ch-email" class="reset-ch-btn" role="tab" aria-selected="false" data-action="set-reset-channel" data-arg="email">E-posta</button>
-            <button type="button" id="reset-ch-sms" class="reset-ch-btn" role="tab" aria-selected="false" data-action="set-reset-channel" data-arg="sms">SMS</button>
+            <button type="button" id="reset-ch-email" class="reset-ch-btn active" role="tab" aria-selected="true" data-action="set-reset-channel" data-arg="email">E-posta Kodu</button>
+            <button type="button" id="reset-ch-google" class="reset-ch-btn" role="tab" aria-selected="false" data-action="set-reset-channel" data-arg="google">Google ile Doğrula</button>
           </div>
 
-          <div id="reset-google-wrap">
+          <div id="reset-email-wrap">
+            <div id="reset-email-provider-note" class="reset-provider-note hidden">E-posta kod servisi henüz aktif değil. Hemen sıfırlamak için "Google ile Doğrula" sekmesini kullanabilirsin.</div>
+            <label class="field-label" for="reset-email">Kayıtlı E-posta Adresi</label>
+            <div style="display:flex; gap:8px;">
+              <input type="email" id="reset-email" style="flex:1;" placeholder="ornek@gmail.com" maxlength="120" autocomplete="email">
+              <button type="button" class="subtle-pill-btn" id="reset-otp-btn" data-action="request-reset-otp">Kod Gönder</button>
+            </div>
+          </div>
+
+          <div id="reset-google-wrap" class="hidden">
             <div id="reset-google-verified" class="reset-verified-pill hidden">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
               <span id="reset-google-verified-text">Google hesabı doğrulandı</span>
@@ -231,31 +228,10 @@
             <div class="reset-provider-note">Hesabına bağlı Gmail adresini Google üzerinden doğrulayıp anında yeni şifre belirleyebilirsin.</div>
           </div>
 
-          <div id="reset-email-wrap" class="hidden">
-            <div id="reset-email-provider-note" class="reset-provider-note hidden">E-posta doğrulama kodu servisi şu an kapalı. Hemen sıfırlamak için "Google ile" sekmesini kullanabilirsin.</div>
-            <label class="field-label" for="reset-email">Kayıtlı E-posta Adresi</label>
-            <div style="display:flex; gap:8px;">
-              <input type="email" id="reset-email" style="flex:1;" placeholder="ornek@gmail.com" maxlength="120" autocomplete="email">
-              <button type="button" class="subtle-pill-btn" id="reset-otp-btn" data-action="request-reset-otp">Kod Gönder</button>
-            </div>
-          </div>
-
-          <div id="reset-phone-wrap" class="hidden">
-            <div id="reset-sms-provider-note" class="reset-provider-note hidden">SMS doğrulama servisi şu an kapalı. Hemen sıfırlamak için "Google ile" sekmesini kullanabilirsin.</div>
-            <label class="field-label" for="reset-phone">Kayıtlı Telefon Numarası</label>
-            <div style="display:flex; gap:8px;">
-              <div class="input-prefix-wrap" style="flex:1;">
-                <span class="input-prefix">+90</span>
-                <input type="tel" id="reset-phone" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
-              </div>
-              <button type="button" class="subtle-pill-btn" id="reset-sms-otp-btn" data-action="request-reset-otp">SMS Gönder</button>
-            </div>
-          </div>
-
           <div id="reset-sms-status" class="reset-sms-status hidden" role="status" aria-live="polite"></div>
 
-          <div id="reset-otp-field-wrap" class="hidden">
-            <label class="field-label" for="reset-otp">6 Haneli Doğrulama Kodu <span id="reset-otp-hint" class="mono" style="color:var(--cyan);"></span></label>
+          <div id="reset-otp-field-wrap">
+            <label class="field-label" for="reset-otp">6 Haneli E-posta Doğrulama Kodu <span id="reset-otp-hint" class="mono" style="color:var(--cyan);"></span></label>
             <input type="text" id="reset-otp" placeholder="Gelen 6 haneli kod" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
           </div>
 
@@ -806,23 +782,23 @@
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-title" data-i18n="newChatTitle">Yeni sohbet</div>
-    <div class="sheet-sub" data-i18n="newChatSubtitle">Bir telefon numarasıyla sohbet başlat ya da grup kur.</div>
+    <div class="sheet-sub">@kullanıcıadı, telefon numarası veya e-posta ile tek yerden sohbet başlat.</div>
     <div class="seg" role="tablist" aria-label="Sohbet türü">
       <button type="button" id="nc-tab-direct" class="active" role="tab" aria-selected="true" data-action="nc-mode" data-arg="direct" data-i18n="tabPerson">Kişi</button>
       <button type="button" id="nc-tab-group" role="tab" aria-selected="false" data-action="nc-mode" data-arg="group" data-i18n="tabGroup">Grup</button>
       <button type="button" id="nc-tab-invite" role="tab" aria-selected="false" data-action="nc-mode" data-arg="invite">Davet Linki</button>
     </div>
     <div id="nc-pane-direct">
-      <label class="field-label" for="nc-phone" data-i18n="fieldPhone">Telefon numarası</label>
-      <input type="tel" id="nc-phone" placeholder="5xx xxx xx xx" inputmode="numeric">
+      <label class="field-label" for="nc-phone">@Kullanıcı adı, telefon veya e-posta</label>
+      <input type="text" id="nc-phone" placeholder="@kullaniciadi, 5xx xxx xx xx veya ad@gmail.com" autocomplete="off">
       <button type="button" class="btn btn-primary" id="nc-direct-submit" data-action="start-direct" data-i18n="startChatBtn">Sohbeti Başlat</button>
       <button type="button" class="link-btn" data-action="start-self-chat">Kendime mesaj gönder (Kişisel notlarım)</button>
     </div>
     <div id="nc-pane-group" class="hidden">
       <label class="field-label" for="nc-group-name" data-i18n="groupNameLabel">Grup adı</label>
       <input type="text" id="nc-group-name" placeholder="Örn: Proje Ekibi" maxlength="40">
-      <label class="field-label" for="nc-group-phones" data-i18n="phonesLabel">Telefon numaraları</label>
-      <input type="text" id="nc-group-phones" placeholder="Virgülle ayır: 5xx..., 5yy...">
+      <label class="field-label" for="nc-group-phones">Üyeler (@kullanıcıadı, telefon veya e-posta)</label>
+      <input type="text" id="nc-group-phones" placeholder="Virgülle ayır: @ali, 5xx..., ad@gmail.com">
       <button type="button" class="btn btn-primary" id="nc-group-submit" data-action="start-group" data-i18n="createGroupBtn">Grubu Oluştur</button>
     </div>
     <div id="nc-pane-invite" class="hidden">
@@ -891,9 +867,9 @@
     </div>
     <div class="field-label" style="margin-top:16px;" data-i18n="membersLabel">Üyeler</div>
     <div id="group-members-list" style="max-height:220px; overflow-y:auto; margin-top:4px;"></div>
-    <label class="field-label" for="group-add-phone" data-i18n="addMemberLabel">Üye ekle (telefon numarası)</label>
+    <label class="field-label" for="group-add-phone">Üye ekle (@kullanıcıadı, telefon veya e-posta)</label>
     <div style="display:flex; gap:8px;">
-      <input type="tel" id="group-add-phone" placeholder="5xx xxx xx xx" inputmode="numeric" style="flex:1;">
+      <input type="text" id="group-add-phone" placeholder="@kullaniciadi, 5xx... veya ad@gmail.com" autocomplete="off" style="flex:1;">
       <button type="button" class="icon-btn" aria-label="Üye ekle" data-action="add-member">
         <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </button>

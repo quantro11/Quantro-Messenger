@@ -121,6 +121,7 @@ export const WP_SEARCH_INDEX = [
   { label: 'Quantro Pro, Teams & Kurumsal Yönetim', parent: 'Abonelikler', route: 'subscriptions', keywords: 'pro teams sovereign admin kurumsal koltuk abonelik kvkk' },
   { label: 'Sistem Sağlığı, ML-KEM-768 & SLA Metrikleri', parent: 'Yardım ve geri bildirim', route: 'help:sla', keywords: 'sla metrik gecikme ml-kem post kuantum websocket saglik performans' },
   { label: 'Cihaz Bağla (QR / Eşleştirme Kodu)', parent: 'Bağlı cihazlar', route: 'devices', keywords: 'cihaz bagla kod qr oturum' },
+  { label: 'Bağlı Giriş Yöntemleri (Google ↔ Telefon)', parent: 'Hesap', route: 'account:linked_identities', keywords: 'google gmail telefon bagla birlestir tek hesap kimlik' },
   { label: 'Güvenlik Bildirimleri', parent: 'Hesap', route: 'account:security_notifications', keywords: 'guvenlik kodu degisimi safety number' },
   { label: 'Geçiş Anahtarları (Passkeys)', parent: 'Hesap', route: 'account:passkeys', keywords: 'passkey webauthn parmak izi yuz tanima' },
   { label: 'E-posta Adresi (Kurtarma)', parent: 'Hesap', route: 'account:email', keywords: 'eposta mail kurtarma' },
@@ -687,18 +688,52 @@ export function createWhatsAppSettingsController(ctx) {
     // ---- 3. HESAP VE TÜM ALT DALLARI ----
     if (route === 'account') {
       setDetailTitle('Hesap');
+      const linkedPhone = u.phone_number || (/^\+905\d{9}$/.test(u.identifier || '') ? u.identifier : '');
+      const linkedGoogle = u.google_email || '';
+      const linkedSummary = linkedPhone && linkedGoogle
+        ? 'Google ve Telefon tek hesapta bağlı'
+        : (linkedGoogle ? `Google bağlı (${linkedGoogle}) · Telefon ekle` : (linkedPhone ? `Telefon bağlı (${linkedPhone}) · Google bağla` : 'Giriş yöntemlerini bağla'));
       box.innerHTML = `
+        ${subRowHtml('Bağlı giriş yöntemleri', esc(linkedSummary), 'account:linked_identities', linkedPhone && linkedGoogle ? 'Birleşik' : '')}
         ${subRowHtml('Hesap şifresi', 'Giriş şifreni belirle veya değiştir (scrypt korumalı)', 'account:password')}
         ${subRowHtml('Güvenlik bildirimleri', prefs.security_notifications ? 'Açık — RSA-4096 kod değişiminde uyar' : 'Kapalı', 'account:security_notifications')}
         ${subRowHtml('Geçiş anahtarları (Passkeys)', `${(prefs.passkeys || []).length} kayıtlı anahtar`, 'account:passkeys')}
-        ${subRowHtml('E-posta adresi', u.recovery_email || 'Henüz eklenmedi', 'account:email')}
+        ${subRowHtml('E-posta adresi', u.recovery_email || u.google_email || 'Henüz eklenmedi', 'account:email')}
         ${subRowHtml('İki adımlı doğrulama', (prefs.two_step_enabled || u.two_step_pin_hash) ? 'Açık (6 haneli PIN korumalı)' : 'Kapalı', 'account:two_step', (prefs.two_step_enabled || u.two_step_pin_hash) ? 'Aktif' : '')}
-        ${subRowHtml('Numara değiştir', esc(u.identifier || ''), 'account:change_number')}
+        ${subRowHtml('Numara değiştir', esc(linkedPhone || (u.username ? '@' + u.username : 'Henüz eklenmedi')), 'account:change_number')}
         ${subRowHtml('Hesap bilgilerini talep et', 'KVKK / GDPR hesap & denetim raporu indir', 'account:export_info')}
         ${subRowHtml('Hesap ekle', 'Çoklu hesap ekle veya hızlı geçiş yap', 'account:add_account')}
         ${subRowHtml('Hesabımı sil', 'Hesabı ve tüm mesajları kalıcı olarak sil', 'account:delete_account')}
         <div style="margin-top:20px;">
           <button type="button" class="btn btn-secondary" data-wp-action="logout">Bu Cihazdan Çıkış Yap</button>
+        </div>`;
+      return;
+    }
+
+    if (route === 'account:linked_identities') {
+      setDetailTitle('Bağlı giriş yöntemleri');
+      const linkedPhone = u.phone_number || (/^\+905\d{9}$/.test(u.identifier || '') ? u.identifier : '');
+      const linkedGoogle = u.google_email || '';
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>Tek hesap, çift giriş — sıfır karışıklık</strong>
+          <div class="wp-t-sub">Telefonunu ve Google hesabını aynı kimliğe bağladığında hangi yöntemle girersen gir aynı sohbetlerin açılır; arkadaşların seni @${esc(u.username || 'kullaniciadi')}, telefon veya e-posta ile bulabilir.</div>
+        </div>
+        <div class="wp-card" style="margin-bottom:12px;">
+          <div class="wp-t-title" style="margin-bottom:4px;">Google Hesabı (Gmail)</div>
+          <div class="wp-t-sub" style="margin-bottom:10px;">${linkedGoogle ? `${esc(linkedGoogle)} bu hesaba bağlı.` : 'Henüz bağlı değil. Google hesabını bağlarsan varsa eski Google sohbetlerin de bu hesapta birleşir.'}</div>
+          <button type="button" class="btn ${linkedGoogle ? 'btn-secondary' : 'btn-primary'}" data-wp-action="link-google-account">${linkedGoogle ? 'Farklı Google Hesabı Bağla' : 'Google Hesabını Bağla'}</button>
+        </div>
+        <div class="wp-card">
+          <div class="wp-t-title" style="margin-bottom:4px;">Telefon Numarası</div>
+          <div class="wp-t-sub" style="margin-bottom:10px;">${linkedPhone ? `${esc(linkedPhone)} bu hesaba bağlı.` : 'Telefon numaranı bağlarsan numaranı bilen kişiler doğrudan bu hesabına mesaj atabilir.'}</div>
+          <label class="field-label" for="wp-link-phone">Telefon Numarası (+90 5xx...)</label>
+          <input type="tel" id="wp-link-phone" placeholder="5xx xxx xx xx" value="${esc(linkedPhone ? linkedPhone.replace(/^\+90/, '') : '')}" inputmode="numeric">
+          <div id="wp-link-merge-wrap" class="hidden" style="margin-top:8px;">
+            <label class="field-label" for="wp-link-merge-pass">Bu numaradaki eski hesabın şifresi (birleştirme onayı)</label>
+            <input type="password" id="wp-link-merge-pass" placeholder="Eski telefon hesabının şifresi" autocomplete="current-password">
+          </div>
+          <button type="button" class="btn btn-primary" style="margin-top:10px;" data-wp-action="link-phone-account">${linkedPhone ? 'Telefon Numarasını Güncelle' : 'Telefon Numarasını Bağla'}</button>
         </div>`;
       return;
     }
@@ -2180,6 +2215,37 @@ export function createWhatsAppSettingsController(ctx) {
           toast('Veriler ECDH kanalıyla doğrulandı ve cihaza aktarıldı.');
           return renderRoute('chats:transfer');
         } catch { toast('Şifre çözme başarısız — eşleştirme kodu veya paket bozuk.', true); return; }
+      }
+      case 'link-google-account': {
+        if (ctx.isDemoMode()) return toast('Demo modunda hesap bağlanamaz.', true);
+        if (typeof ctx.linkGoogleAccount === 'function') {
+          return ctx.linkGoogleAccount();
+        }
+        return toast('Google bağlama akışı başlatılamadı.', true);
+      }
+      case 'link-phone-account': {
+        if (ctx.isDemoMode()) return toast('Demo modunda telefon bağlanamaz.', true);
+        const raw = document.getElementById('wp-link-phone')?.value.trim() || '';
+        const phone = ctx.normalizePhone(raw);
+        if (!phone) return toast('Geçerli bir telefon numarası gir (5xx xxx xx xx).', true);
+        const mergePass = document.getElementById('wp-link-merge-pass')?.value || '';
+        try {
+          const res = await ctx.apiFetch('/api/auth', {
+            method: 'POST',
+            body: { action: 'link_phone', phone, ...(mergePass ? { merge_password: mergePass } : {}) },
+          });
+          if (res?.user && typeof ctx.mergeUserState === 'function') {
+            ctx.mergeUserState(res.user);
+          }
+          toast(res?.merged ? 'Eski telefon hesabın mevcut hesabınla birleştirildi!' : 'Telefon numaran hesabına bağlandı.');
+          return renderRoute('account:linked_identities');
+        } catch (err) {
+          if (err?.code === 'PHONE_MERGE_PASSWORD_REQUIRED') {
+            document.getElementById('wp-link-merge-wrap')?.classList.remove('hidden');
+            document.getElementById('wp-link-merge-pass')?.focus();
+          }
+          return toast(err.message || 'Telefon bağlanamadı.', true);
+        }
       }
       case 'save-account-password': {
         const curPass = document.getElementById('wp-cur-pass')?.value || '';

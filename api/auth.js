@@ -201,7 +201,7 @@ async function handleGoogleOAuthStart(req, res, isHttps) {
   const rawClient = String(req.query?.client || '').trim().toLowerCase();
   const clientKind = rawClient === 'android_tab' ? 'android_tab' : (rawClient === 'android' ? 'android' : 'web');
   const rawMode = String(req.query?.mode || '').trim().toLowerCase();
-  const oauthMode = rawMode === 'reset_password' ? 'reset_password' : 'login';
+  const oauthMode = (rawMode === 'reset_password' || rawMode === 'link_google') ? rawMode : 'login';
   const statePrefix = clientKind === 'android_tab' ? 'at.' : (clientKind === 'android' ? 'an.' : 'wb.');
   const state = statePrefix + randomBytes(22).toString('base64url');
   const nonce = randomBytes(20).toString('base64url');
@@ -294,6 +294,31 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
         return redirectTo(res, `/?reset_grant=${encodeURIComponent(resetGrant)}&reset_email=${encodeURIComponent(verified.email)}&client=android`);
       }
       return redirectTo(res, `/?reset_grant=${encodeURIComponent(resetGrant)}&reset_email=${encodeURIComponent(verified.email)}`);
+    }
+
+    // Link verified Google account to currently logged-in user (auto-merges duplicate Google-only row safely)
+    if (saved.mode === 'link_google') {
+      const activeSession = await ensureFreshDbSession(req, res);
+      if (!activeSession) {
+        return failRedirect('link_session_required');
+      }
+      if (dbCfg.configured && activeSession.sbAccess) {
+        try {
+          await callSupabaseRpc('link_google_to_my_account', {
+            p_google_sub: verified.sub,
+            p_email: verified.email,
+          }, activeSession.sbAccess);
+        } catch (linkErr) {
+          logSecurityEvent('google_link_failed', { reason: String(linkErr?.message || '').slice(0, 80), ip: getClientIp(req) });
+          return failRedirect('google_db_error');
+        }
+      }
+      res.setHeader('Set-Cookie', clearOAuth);
+      logSecurityEvent('google_account_linked', { client: saved.client || 'web', ip: getClientIp(req) });
+      if (saved.client === 'android_tab') {
+        return redirectTo(res, `quantro://oauth?linked=google_ok&email=${encodeURIComponent(verified.email)}`);
+      }
+      return redirectTo(res, `/?linked=google_ok&email=${encodeURIComponent(verified.email)}`);
     }
 
     const googleIdentifier = `google:${verified.sub}`;
@@ -851,6 +876,121 @@ export default async function handler(req, res) {
     });
   }
 
+  // Native Android Credential Manager: Link verified Google identity to currently authenticated account
+  if (action === 'google_native_link') {
+    const clearOAuth = buildClearOAuthStateCookieHeader(isHttps);
+    const session = await ensureFreshDbSession(req, res);
+    if (!session) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      return res.status(401).json({ ok: false, error: 'Hesap bağlamak için oturum açık olmalıdır.' });
+    }
+    const cfg = getGoogleOAuthConfig(req);
+    if (!cfg.configured) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      return res.status(503).json({ ok: false, error: 'Google doğrulama sunucuda yapılandırılmamış.' });
+    }
+    const idToken = typeof body.id_token === 'string' ? body.id_token.trim() : '';
+    const cookies = parseCookies(req.headers?.cookie || '');
+    const saved = verifyOAuthStateToken(cookies[OAUTH_STATE_COOKIE_NAME]);
+    if (!idToken || !saved || saved.state !== 'native_id_token' || !saved.nonce) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      return res.status(401).json({ ok: false, error: 'Google doğrulama oturumu zaman aşımına uğradı. Tekrar deneyin.' });
+    }
+    const verified = await verifyGoogleIdTokenCryptographically(idToken, {
+      expectedAud: cfg.clientId,
+      expectedNonce: saved.nonce,
+    });
+    if (!verified.valid) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      return res.status(401).json({ ok: false, error: 'Google kimlik doğrulaması başarısız oldu.' });
+    }
+    let updatedUser = { id: session.uid, identifier: session.phone, display_name: session.name, google_email: verified.email };
+    if (dbCfg.configured && session.sbAccess) {
+      try {
+        updatedUser = await callSupabaseRpc('link_google_to_my_account', {
+          p_google_sub: verified.sub,
+          p_email: verified.email,
+        }, session.sbAccess);
+      } catch (err) {
+        res.setHeader('Set-Cookie', clearOAuth);
+        return res.status(502).json({ ok: false, error: err.message || 'Google hesabı bağlanamadı.' });
+      }
+    }
+    res.setHeader('Set-Cookie', clearOAuth);
+    logSecurityEvent('google_account_linked', { client: 'android_native', ip: getClientIp(req) });
+    return res.status(200).json({ ok: true, linked: true, email: verified.email, user: sanitizeUserRow(updatedUser) });
+  }
+
+  // Link Phone Number to currently authenticated account (with scrypt-verified safe merge if duplicate phone account exists)
+  if (action === 'link_phone') {
+    const session = await ensureFreshDbSession(req, res);
+    if (!session) return res.status(401).json({ ok: false, error: 'Telefon bağlamak için oturum açık olmalıdır.' });
+    const phone = validatePhone(body.phone);
+    if (!phone) return res.status(400).json({ ok: false, error: 'Geçersiz telefon numarası formatı (+905xxxxxxxxx).' });
+
+    const mergePassword = typeof body.merge_password === 'string' ? body.merge_password : '';
+    if (!dbCfg.configured) {
+      const existingDup = localRegisteredPhones.has(phone) && session.phone !== phone;
+      if (existingDup) {
+        const storedHash = localPasswordHashes.get(phone);
+        if (!mergePassword) {
+          return res.status(409).json({
+            ok: false,
+            code: 'PHONE_MERGE_PASSWORD_REQUIRED',
+            error: 'Bu numara başka bir Quantro hesabında kayıtlı. İki hesabını tek hesapta birleştirmek için o telefon hesabının şifresini gir.',
+          });
+        }
+        if (storedHash && !verifyAccountPassword(mergePassword, storedHash)) {
+          return res.status(401).json({ ok: false, error: 'Birleştirilecek telefon hesabının şifresi hatalı.' });
+        }
+      }
+      localRegisteredPhones.add(phone);
+      return res.status(200).json({
+        ok: true,
+        linked: true,
+        merged: existingDup,
+        phone_number: phone,
+        user: { id: session.uid, identifier: session.phone, phone_number: phone, display_name: session.name },
+      });
+    }
+
+    try {
+      const updated = await callSupabaseRpc('link_phone_to_my_account', { p_phone: phone }, session.sbAccess);
+      logSecurityEvent('phone_account_linked', { merged: false, ip: getClientIp(req) });
+      return res.status(200).json({ ok: true, linked: true, merged: false, phone_number: phone, user: sanitizeUserRow(updated) });
+    } catch (err) {
+      if (!String(err?.message || '').includes('phone_already_in_use')) {
+        return res.status(502).json({ ok: false, error: err.message || 'Telefon numarası bağlanamadı.' });
+      }
+      if (!mergePassword) {
+        return res.status(409).json({
+          ok: false,
+          code: 'PHONE_MERGE_PASSWORD_REQUIRED',
+          error: 'Bu numara başka bir Quantro hesabında kayıtlı. İki hesabını tek hesapta birleştirmek için o telefon hesabının şifresini gir.',
+        });
+      }
+      // Verify ownership of the duplicate phone account via scrypt password BEFORE merging!
+      const challenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: phone }, session.sbAccess);
+      if (!challenge?.exists || !challenge?.has_password || !verifyAccountPassword(mergePassword, challenge.password_hash)) {
+        return res.status(401).json({ ok: false, error: 'Diğer telefon hesabının şifresi hatalı. Hesap birleştirme iptal edildi.' });
+      }
+      const mergedUser = await callSupabaseRpc('merge_phone_account_into_me', { p_phone: phone }, session.sbAccess);
+      const nextSv = Number(mergedUser?.session_version || (Number(session.sv || 1) + 1));
+      const freshToken = signSessionToken({
+        uid: mergedUser?.id || session.uid,
+        phone: mergedUser?.identifier || session.phone,
+        name: mergedUser?.display_name || session.name,
+        otp: true,
+        sv: nextSv,
+        sbAccess: session.sbAccess,
+        sbRefresh: session.sbRefresh,
+      });
+      res.setHeader('Set-Cookie', buildSetCookieHeader(freshToken, isHttps));
+      logSecurityEvent('phone_account_linked', { merged: true, ip: getClientIp(req) });
+      return res.status(200).json({ ok: true, linked: true, merged: true, phone_number: phone, user: sanitizeUserRow(mergedUser) });
+    }
+  }
+
   // Single-use 90s AES-256-GCM handoff redemption for Android APK Chrome -> WebView Google OAuth return
   if (action === 'redeem_oauth_handoff') {
     const parsed = verifyOAuthHandoffToken(body.token);
@@ -1151,10 +1291,13 @@ export default async function handler(req, res) {
 
   // Authenticated sign-in for existing registered users (enforces scrypt password or single-use SMS OTP + fail-closed challenge)
   if (action === 'login_phone') {
-    const phone = validatePhone(body.phone);
-    if (!phone) return res.status(400).json({ ok: false, error: 'Geçersiz telefon numarası formatı (+905xxxxxxxxx)' });
+    const rawLoginId = String(body.identifier || body.phone || body.email || '').trim();
+    const phone = validatePhone(rawLoginId);
+    const emailLogin = !phone ? validateEmail(rawLoginId) : null;
+    const loginKey = phone || emailLogin;
+    if (!loginKey) return res.status(400).json({ ok: false, error: 'Geçerli telefon numarası (+905xxxxxxxxx) veya e-posta adresi girin.' });
 
-    const lock = await checkAccountLockoutDistributed(phone);
+    const lock = await checkAccountLockoutDistributed(loginKey);
     if (lock.locked) {
       res.setHeader('Retry-After', String(lock.retryAfterSec));
       return res.status(429).json({
@@ -1190,23 +1333,24 @@ export default async function handler(req, res) {
       if (verifiedOtpCheck && !(await consumeVerifiedOtpSingleUse(verifiedOtpCheck, null))) {
         return res.status(401).json({ ok: false, code: 'OTP_REPLAYED', error: 'Bu doğrulama kodu daha önce kullanıldı.' });
       }
-      const storedLocalHash = localPasswordHashes.get(phone);
+      const resolvedLocalPhone = phone || (emailLogin ? localEmailToPhone.get(emailLogin) : null) || loginKey;
+      const storedLocalHash = localPasswordHashes.get(resolvedLocalPhone);
       if (storedLocalHash && !otpVerified) {
         if (!suppliedPassword) {
           return res.status(401).json({ ok: false, code: 'PASSWORD_REQUIRED', error: 'Bu hesap şifre korumalıdır. Lütfen hesap şifrenizi girin.' });
         }
         if (!verifyAccountPassword(suppliedPassword, storedLocalHash)) {
-          await recordAccountFailureDistributed(phone);
-          return res.status(401).json({ ok: false, code: 'INVALID_PASSWORD', error: 'Telefon numarası veya şifre hatalı.' });
+          await recordAccountFailureDistributed(loginKey);
+          return res.status(401).json({ ok: false, code: 'INVALID_PASSWORD', error: 'Telefon/e-posta veya şifre hatalı.' });
         }
       }
-      await clearAccountFailuresDistributed(phone);
-      const token = signSessionToken({ uid: 'local-test-uid', phone, name: 'Kayıtlı Kullanıcı', otp: otpVerified, sv: getLocalSessionVersion(phone) });
+      await clearAccountFailuresDistributed(loginKey);
+      const token = signSessionToken({ uid: 'local-test-uid', phone: resolvedLocalPhone, name: 'Kayıtlı Kullanıcı', otp: otpVerified, sv: getLocalSessionVersion(resolvedLocalPhone) });
       res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
       return res.status(200).json({
         ok: true,
         authenticated: true,
-        user: { id: 'local-test-uid', display_name: 'Kayıtlı Kullanıcı', identifier: phone, otp_verified: otpVerified },
+        user: { id: 'local-test-uid', display_name: 'Kayıtlı Kullanıcı', identifier: resolvedLocalPhone, otp_verified: otpVerified },
       });
     }
 
@@ -1219,27 +1363,27 @@ export default async function handler(req, res) {
       // P0 SECURITY: Fail-CLOSED on auth challenge lookup — NEVER skip password verification on DB error!
       let challenge = null;
       try {
-        challenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: phone }, sbAuth.accessToken);
+        challenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: loginKey }, sbAuth.accessToken);
       } catch (chalErr) {
-        logSecurityEvent('auth_challenge_failed_closed', { phone, ip: getClientIp(req) });
+        logSecurityEvent('auth_challenge_failed_closed', { phone: loginKey, ip: getClientIp(req) });
         return res.status(503).json({ ok: false, error: 'Kimlik doğrulama servisi geçici olarak yanıt vermedi. Lütfen tekrar deneyin.' });
       }
 
       if (!challenge?.exists) {
-        await recordAccountFailureDistributed(phone);
+        await recordAccountFailureDistributed(loginKey);
         return res.status(401).json({
           ok: false,
           code: 'INVALID_CREDENTIALS',
-          error: 'Telefon numarası veya şifre hatalı.',
+          error: 'Telefon/e-posta veya şifre hatalı.',
         });
       }
 
-      // P0 SECURITY: Block passwordless legacy takeover — accounts without a password require real SMS OTP!
+      // P0 SECURITY: Block passwordless legacy takeover — accounts without a password require email/Google recovery!
       if (!challenge.has_password && !otpVerified) {
         return res.status(401).json({
           ok: false,
           code: 'PASSWORD_REQUIRED',
-          error: 'Bu hesapta şifre tanımlı değil. Güvenlik gereği "Şifremi unuttum" bölümünden SMS ile şifre belirleyin veya Google ile giriş yapın.',
+          error: 'Bu hesapta şifre tanımlı değil. "Şifremi unuttum" bölümünden e-posta veya Google ile şifre belirleyin ya da doğrudan Google ile giriş yapın.',
         });
       }
 
@@ -1252,17 +1396,17 @@ export default async function handler(req, res) {
           });
         }
         if (!verifyAccountPassword(suppliedPassword, challenge.password_hash)) {
-          await recordAccountFailureDistributed(phone);
+          await recordAccountFailureDistributed(loginKey);
           return res.status(401).json({
             ok: false,
             code: 'INVALID_PASSWORD',
-            error: 'Telefon numarası veya şifre hatalı.',
+            error: 'Telefon/e-posta veya şifre hatalı.',
           });
         }
       }
-      await clearAccountFailuresDistributed(phone);
+      await clearAccountFailuresDistributed(loginKey);
 
-      const userRow = await callSupabaseRpc('chat_login_existing', { p_identifier: phone }, sbAuth.accessToken);
+      const userRow = await callSupabaseRpc('chat_login_existing', { p_identifier: loginKey }, sbAuth.accessToken);
 
       // If legacy account had no password yet and user supplied a valid password now, upgrade account security
       if (challenge?.exists && !challenge?.has_password && suppliedPassword.length >= 6) {

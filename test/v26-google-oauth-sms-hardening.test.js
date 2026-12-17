@@ -19,6 +19,7 @@ import otpHandler, {
 import {
   OAUTH_STATE_COOKIE_NAME,
   signOAuthStateToken,
+  validateUniversalTarget,
   verifyOAuthStateToken,
 } from '../api/_security.js';
 
@@ -241,7 +242,8 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
     assert.ok(html.includes('data-action="google-oauth"'));
     assert.ok(html.includes('id="auth-email"'));
     assert.ok(html.includes('id="reset-email"'));
-    assert.ok(html.includes('id="reset-phone"'));
+    assert.equal(html.includes('id="reset-phone"'), false, 'SMS reset phone input retired from UI');
+    assert.equal(html.includes('id="otp-req-btn"'), false, 'SMS OTP button retired from registration UI');
     assert.ok(html.includes('id="reset-otp-btn"'));
     assert.ok(html.includes('id="reset-confirm-password"'));
     assert.ok(html.includes('autocomplete="one-time-code"'));
@@ -686,5 +688,87 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       if (prevCid === undefined) delete process.env.GOOGLE_CLIENT_ID; else process.env.GOOGLE_CLIENT_ID = prevCid;
       if (prevCsec === undefined) delete process.env.GOOGLE_CLIENT_SECRET; else process.env.GOOGLE_CLIENT_SECRET = prevCsec;
     }
+  });
+
+  it('9. v27 Unified Identity: Universal Target Resolver (@user / phone / email), Safe Phone<->Google Linking & Merge, Zero SMS UI', async () => {
+    // Universal target validator accepts @username, plain username, TR phones, and emails; blocks XSS/SQLi
+    assert.equal(validateUniversalTarget('@Faruk_38'), '@faruk_38');
+    assert.equal(validateUniversalTarget('faruk_38'), '@faruk_38');
+    assert.equal(validateUniversalTarget('0533 123 45 67'), '+905331234567');
+    assert.equal(validateUniversalTarget('+905331234567'), '+905331234567');
+    assert.equal(validateUniversalTarget('Faruk@Gmail.com'), 'faruk@gmail.com');
+    assert.equal(validateUniversalTarget('<script>alert(1)</script>'), null);
+    assert.equal(validateUniversalTarget("' OR 1=1 --"), null);
+
+    // SQL v27 enforces parameterized PL/pgSQL, zero EXECUTE, zero USING(true), zero gen_random_bytes
+    const sql27 = fs.readFileSync(path.join(ROOT, 'sql', 'v27_unified_identity_and_email_only.sql'), 'utf8');
+    assert.ok(sql27.includes('FUNCTION public.resolve_chat_user_by_target'));
+    assert.ok(sql27.includes('FUNCTION public.link_google_to_my_account'));
+    assert.ok(sql27.includes('FUNCTION public.link_phone_to_my_account'));
+    assert.ok(sql27.includes('FUNCTION public.merge_phone_account_into_me'));
+    assert.equal(sql27.includes('gen_random_bytes('), false);
+    assert.equal(/USING\s*\(\s*true\s*\)/i.test(sql27), false);
+    assert.equal(/\bEXECUTE\s+['(]/i.test(sql27), false);
+
+    // Local link_phone flow: requires password to merge duplicate phone account, merges cleanly when password matches
+    const dupPhone = '+905371112233';
+    const regDup = mockRes();
+    await authHandler({
+      method: 'POST',
+      headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+      socket: { remoteAddress: '10.26.0.21' },
+      body: { action: 'register', display_name: 'Old Phone', username: 'old_ph27', phone: dupPhone, password: 'MergeSecret27!' },
+    }, regDup);
+    assert.equal(regDup.statusCode, 200);
+
+    // Login as a different account (Google-style) and attempt link_phone for dupPhone
+    const otherReg = mockRes();
+    await authHandler({
+      method: 'POST',
+      headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+      socket: { remoteAddress: '10.26.0.22' },
+      body: { action: 'register', display_name: 'Main Acc', username: 'main_acc27', phone: '+905389998877', password: 'MainSecret27!' },
+    }, otherReg);
+    assert.equal(otherReg.statusCode, 200);
+    const sessCookie = String(otherReg.headers['set-cookie'] || '').split(';')[0];
+
+    // Without merge_password -> 409 PHONE_MERGE_PASSWORD_REQUIRED (prevents silent phone hijack)
+    const needPw = mockRes();
+    await authHandler({
+      method: 'POST',
+      headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: sessCookie },
+      socket: { remoteAddress: '10.26.0.22' },
+      body: { action: 'link_phone', phone: dupPhone },
+    }, needPw);
+    assert.equal(needPw.statusCode, 409);
+    assert.equal(needPw.body.code, 'PHONE_MERGE_PASSWORD_REQUIRED');
+
+    // Wrong merge_password -> 401
+    const badPw = mockRes();
+    await authHandler({
+      method: 'POST',
+      headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: sessCookie },
+      socket: { remoteAddress: '10.26.0.22' },
+      body: { action: 'link_phone', phone: dupPhone, merge_password: 'WrongPassword!' },
+    }, badPw);
+    assert.equal(badPw.statusCode, 401);
+
+    // Correct merge_password -> 200 merged: true
+    const okMerge = mockRes();
+    await authHandler({
+      method: 'POST',
+      headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: sessCookie },
+      socket: { remoteAddress: '10.26.0.22' },
+      body: { action: 'link_phone', phone: dupPhone, merge_password: 'MergeSecret27!' },
+    }, okMerge);
+    assert.equal(okMerge.statusCode, 200);
+    assert.equal(okMerge.body.linked, true);
+    assert.equal(okMerge.body.merged, true);
+
+    // Settings UI contains Linked Identities screen
+    const wpJs = fs.readFileSync(path.join(ROOT, 'js', 'wp-settings.js'), 'utf8');
+    assert.ok(wpJs.includes("route === 'account:linked_identities'"));
+    assert.ok(wpJs.includes('data-wp-action="link-google-account"'));
+    assert.ok(wpJs.includes('data-wp-action="link-phone-account"'));
   });
 });

@@ -10,6 +10,7 @@ import {
   validateDisplayName,
   validateHexColor,
   validatePhone,
+  validateUniversalTarget,
   validateUuid,
   verifySignedInviteToken,
 } from './_security.js';
@@ -112,19 +113,19 @@ export default async function handler(req, res) {
     }
 
     if (action === 'direct') {
-      const phone = body.self ? session.phone : validatePhone(body.phone);
-      if (!phone) return res.status(400).json({ ok: false, error: 'Geçersiz telefon numarası' });
-      const data = await callSupabaseRpc('find_or_create_direct_room', { p_other_phone: phone }, token);
+      const target = body.self ? session.phone : validateUniversalTarget(body.target || body.phone);
+      if (!target) return res.status(400).json({ ok: false, error: 'Geçerli bir @kullanıcıadı, telefon numarası veya e-posta girin.' });
+      const data = await callSupabaseRpc('find_or_create_direct_room', { p_other_phone: target }, token);
       return res.status(200).json({ ok: true, room: Array.isArray(data) ? data[0] : data });
     }
 
     if (action === 'group') {
       const name = validateDisplayName(body.name);
       if (!name) return res.status(400).json({ ok: false, error: 'Geçersiz grup adı' });
-      const rawPhones = Array.isArray(body.phones) ? body.phones : [];
-      const phones = rawPhones.map(validatePhone).filter(Boolean).slice(0, 50);
-      if (!phones.length) return res.status(400).json({ ok: false, error: 'En az bir geçerli telefon numarası gerekli' });
-      const data = await callSupabaseRpc('create_group_room', { p_name: name, p_phones: phones }, token);
+      const rawTargets = Array.isArray(body.targets) ? body.targets : (Array.isArray(body.phones) ? body.phones : []);
+      const targets = rawTargets.map(validateUniversalTarget).filter(Boolean).slice(0, 50);
+      if (!targets.length) return res.status(400).json({ ok: false, error: 'En az bir geçerli @kullanıcıadı, telefon veya e-posta gerekli' });
+      const data = await callSupabaseRpc('create_group_room', { p_name: name, p_phones: targets }, token);
       return res.status(200).json({ ok: true, room: Array.isArray(data) ? data[0] : data });
     }
 
@@ -138,9 +139,9 @@ export default async function handler(req, res) {
 
     if (action === 'add_member') {
       const roomId = validateUuid(body.room_id);
-      const phone = validatePhone(body.phone);
-      if (!roomId || !phone) return res.status(400).json({ ok: false, error: 'Geçersiz parametre' });
-      const data = await callSupabaseRpc('add_room_member', { p_room_id: roomId, p_phone: phone }, token);
+      const target = validateUniversalTarget(body.target || body.phone);
+      if (!roomId || !target) return res.status(400).json({ ok: false, error: 'Geçerli bir @kullanıcıadı, telefon veya e-posta girin' });
+      const data = await callSupabaseRpc('add_room_member', { p_room_id: roomId, p_phone: target }, token);
       return res.status(200).json({ ok: true, result: Array.isArray(data) ? data[0] : data });
     }
 

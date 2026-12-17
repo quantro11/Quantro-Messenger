@@ -519,6 +519,25 @@ function updateStepper() {
 let regOtpCooldownTimer = null;
 let resetOtpCooldownTimer = null;
 
+export function normalizeUniversalTarget(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.length < 3 || s.length > 128) return null;
+  if (/[<>`"'\\;]/.test(s)) return null;
+  if (/^google:[a-zA-Z0-9._-]{8,64}$/.test(s)) return s;
+  if (s.includes('@') && !s.startsWith('@')) {
+    return /^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$/.test(s) ? s.toLowerCase() : null;
+  }
+  if (s.startsWith('@')) {
+    const h = s.slice(1).toLowerCase();
+    return /^[a-z0-9_]{3,24}$/.test(h) ? `@${h}` : null;
+  }
+  const phone = normalizeTrPhone(s);
+  if (phone) return phone;
+  const plain = s.toLowerCase();
+  if (/^[a-z0-9_]{3,24}$/.test(plain)) return `@${plain}`;
+  return null;
+}
+
 const SAVED_GOOGLE_ACCOUNTS_KEY = 'quantro_google_accounts_v1';
 
 function loadRememberedGoogleAccounts() {
@@ -667,6 +686,20 @@ if (typeof window !== 'undefined') {
     try {
       clearError('auth-error');
       if (email) rememberGoogleAccount(String(email));
+      if (state.googleAuthPurpose === 'link_google') {
+        openQuantroGoogleSheet('Google hesabınız mevcut hesabınıza bağlanıyor...', String(email || ''), true);
+        const res = await apiFetch('/api/auth', {
+          method: 'POST',
+          body: { action: 'google_native_link', id_token: String(idToken || '') },
+        });
+        if (!res?.ok) throw new Error(res?.error || 'Google hesabı bağlanamadı.');
+        if (res.user && state.user) Object.assign(state.user, res.user);
+        closeQuantroGoogleSheet();
+        state.googleAuthPurpose = 'login';
+        showAppToast('Google hesabın tek kimliğine güvenle bağlandı.');
+        if (wpSettings && typeof wpSettings.open === 'function') wpSettings.open('account:linked_identities');
+        return;
+      }
       if (state.googleAuthPurpose === 'reset_password') {
         openQuantroGoogleSheet('Google hesabınız şifre sıfırlama için doğrulanıyor...', String(email || ''), true);
         const res = await apiFetch('/api/auth', {
@@ -713,23 +746,39 @@ if (typeof window !== 'undefined') {
 }
 
 function setResetChannelUI(ch) {
-  const safe = (ch === 'email' || ch === 'sms') ? ch : 'google';
+  const safe = ch === 'google' ? 'google' : 'email';
   state.resetChannel = safe;
   state.resetOtpToken = null;
   document.getElementById('reset-ch-google')?.classList.toggle('active', safe === 'google');
   document.getElementById('reset-ch-email')?.classList.toggle('active', safe === 'email');
-  document.getElementById('reset-ch-sms')?.classList.toggle('active', safe === 'sms');
   document.getElementById('reset-ch-google')?.setAttribute('aria-selected', safe === 'google' ? 'true' : 'false');
   document.getElementById('reset-ch-email')?.setAttribute('aria-selected', safe === 'email' ? 'true' : 'false');
-  document.getElementById('reset-ch-sms')?.setAttribute('aria-selected', safe === 'sms' ? 'true' : 'false');
   document.getElementById('reset-google-wrap')?.classList.toggle('hidden', safe !== 'google');
   document.getElementById('reset-email-wrap')?.classList.toggle('hidden', safe !== 'email');
-  document.getElementById('reset-phone-wrap')?.classList.toggle('hidden', safe !== 'sms');
-  document.getElementById('reset-otp-field-wrap')?.classList.toggle('hidden', safe === 'google');
+  document.getElementById('reset-otp-field-wrap')?.classList.toggle('hidden', safe !== 'email');
   document.getElementById('reset-sms-status')?.classList.add('hidden');
   const caps = state.authCapabilities || {};
   document.getElementById('reset-email-provider-note')?.classList.toggle('hidden', caps.emailOtpConfigured !== false);
-  document.getElementById('reset-sms-provider-note')?.classList.toggle('hidden', caps.smsProviderConfigured !== false);
+}
+
+async function launchGoogleLinkFlow() {
+  state.googleAuthPurpose = 'link_google';
+  if (typeof window !== 'undefined' && window.QuantroAndroid) {
+    if (typeof window.QuantroAndroid.startNativeGoogleLink === 'function') {
+      try {
+        const nonceRes = await apiFetch('/api/auth', { method: 'POST', body: { action: 'google_native_nonce' } });
+        if (nonceRes?.ok && nonceRes?.clientId && nonceRes?.nonceHash) {
+          window.QuantroAndroid.startNativeGoogleLink(nonceRes.clientId, nonceRes.nonceHash);
+          return;
+        }
+      } catch { /* fall through */ }
+    }
+    if (typeof window.QuantroAndroid.openGoogleOAuthSheet === 'function') {
+      window.QuantroAndroid.openGoogleOAuthSheet('https://quantro-messenger.vercel.app/api/auth?action=google_start&client=android_tab&mode=link_google');
+      return;
+    }
+  }
+  window.location.assign('/api/auth?action=google_start&mode=link_google');
 }
 
 function applyGoogleResetGrantUI(resetGrant, email) {
@@ -947,16 +996,18 @@ async function handleRegister() {
 
 async function handlePhoneSignIn() {
   clearError('auth-error');
-  const rawPhone = document.getElementById('signin-phone')?.value.trim() || '';
+  const rawInput = document.getElementById('signin-phone')?.value.trim() || '';
   const password = document.getElementById('signin-password')?.value || '';
-  const phone = normalizeTrPhone(rawPhone);
+  const phone = normalizeTrPhone(rawInput);
+  const emailLogin = !phone && /^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$/.test(rawInput) ? rawInput.toLowerCase() : null;
+  const loginIdentifier = phone || emailLogin;
   const btn = document.getElementById('signin-submit');
-  if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).'); setStep(1, 'error'); return; }
+  if (!loginIdentifier) { showError('auth-error', 'Geçerli bir telefon numarası (5xx xxx xx xx) veya e-posta adresi gir.'); setStep(1, 'error'); return; }
 
   btn.disabled = true; btn.textContent = 'Giriş yapılıyor...';
   try {
     identityReadyPromise = identityReadyPromise || initQuantumIdentity(4096).catch(() => {});
-    const res = await apiFetch('/api/auth', { method: 'POST', body: { action: 'login_phone', phone, password } });
+    const res = await apiFetch('/api/auth', { method: 'POST', body: { action: 'login_phone', identifier: loginIdentifier, phone: loginIdentifier, password } });
     state.demoMode = false;
     state.user = res.user;
     state.otpVerified = !!res.user?.otp_verified;
@@ -966,7 +1017,7 @@ async function handlePhoneSignIn() {
     if (err.status === 404) {
       showError('auth-error', err.message);
       const regPhone = document.getElementById('auth-id');
-      if (regPhone) regPhone.value = rawPhone;
+      if (regPhone && phone) regPhone.value = rawInput;
       setAuthMode('register');
     } else {
       showError('auth-error', err.message || 'Giriş başarısız.');
@@ -1069,6 +1120,10 @@ async function tryAutoRestoreSession() {
   }
   if (hadGoogleOk || oauthHandoffRedeemed) {
     setTimeout(() => showAppToast('Google hesabınla güvenle giriş yapıldı.'), 500);
+    try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+  }
+  if (bootQs.get('linked') === 'google_ok') {
+    setTimeout(() => showAppToast('Google hesabın mevcut hesabına güvenle bağlandı.'), 500);
     try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
   }
 
@@ -4560,6 +4615,15 @@ function initWhatsAppSettings() {
       openInspector: () => openQuantumInspector(),
       openAvatarViewer: (opts) => openAvatarViewer(opts),
       enableWebPush: (opts) => ensureWebPushSubscription(opts),
+      linkGoogleAccount: () => launchGoogleLinkFlow(),
+      mergeUserState: (updated) => {
+        if (updated && state.user) Object.assign(state.user, updated);
+        if (state.user?.display_name) {
+          const el = document.getElementById('home-user-name');
+          if (el) el.textContent = state.user.display_name;
+        }
+        renderHeaderAvatar();
+      },
       logout: () => logout(),
       lockAppNow: () => {
         state.lockedUnlocked = false;
@@ -5476,7 +5540,6 @@ function setupEventDelegation() {
         clearError('auth-error');
         setResetChannelUI(arg);
         if (state.resetChannel === 'email') document.getElementById('reset-email')?.focus();
-        else if (state.resetChannel === 'sms') document.getElementById('reset-phone')?.focus();
         return;
       }
       case 'start-reset-google': {
@@ -5491,80 +5554,45 @@ function setupEventDelegation() {
         pane.classList.toggle('hidden');
         if (willShow) {
           const caps = state.authCapabilities || {};
-          const defaultCh = state.resetChannel || (caps.googleOAuthConfigured !== false ? 'google' : (caps.emailOtpConfigured ? 'email' : 'sms'));
+          const defaultCh = state.resetChannel || (caps.emailOtpConfigured ? 'email' : (caps.googleOAuthConfigured !== false ? 'google' : 'email'));
           setResetChannelUI(defaultCh);
-          const signinPhoneVal = document.getElementById('signin-phone')?.value.trim() || '';
-          const resetPhoneEl = document.getElementById('reset-phone');
-          if (resetPhoneEl && !resetPhoneEl.value.trim() && signinPhoneVal) resetPhoneEl.value = signinPhoneVal;
-          if (state.resetChannel === 'sms') resetPhoneEl?.focus();
-          else if (state.resetChannel === 'email') document.getElementById('reset-email')?.focus();
+          if (state.resetChannel === 'email') document.getElementById('reset-email')?.focus();
         }
         return;
       }
       case 'request-reset-otp': {
         clearError('auth-error');
-        const ch = state.resetChannel === 'sms' ? 'sms' : 'email';
         const statusEl = document.getElementById('reset-sms-status');
-        if (ch === 'email') {
-          const email = (document.getElementById('reset-email')?.value.trim() || '').toLowerCase();
-          if (!/^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$/.test(email)) {
-            showError('auth-error', 'Şifre sıfırlama kodu için geçerli e-posta adresini gir (ör. ad@gmail.com).');
-            return;
-          }
-          const btn = document.getElementById('reset-otp-btn');
-          if (btn) { btn.disabled = true; btn.textContent = '...'; }
-          try {
-            const res = await apiFetch('/api/otp', { method: 'POST', body: { action: 'request', channel: 'email', email, purpose: 'reset_password' } });
-            state.resetOtpToken = res.token;
-            const hint = document.getElementById('reset-otp-hint');
-            if (hint) hint.textContent = res.previewCode ? `(Test Kodu: ${res.previewCode})` : '';
-            if (statusEl) {
-              statusEl.textContent = `${res.maskedEmail || email} adresine 6 haneli doğrulama kodu gönderildi (spam klasörünü de kontrol edin).`;
-              statusEl.classList.remove('hidden');
-            }
-            startOtpCountdown(btn, res.cooldownSec || 60, 'Kod Gönder', 'reset');
-            document.getElementById('reset-otp')?.focus();
-            showAppToast('Doğrulama kodu e-posta adresine gönderildi.');
-          } catch (err) {
-            if (btn) { btn.disabled = false; btn.textContent = 'Kod Gönder'; }
-            if (statusEl) statusEl.classList.add('hidden');
-            showError('auth-error', err.message || 'E-posta kodu gönderilemedi.');
-          }
+        const email = (document.getElementById('reset-email')?.value.trim() || '').toLowerCase();
+        if (!/^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$/.test(email)) {
+          showError('auth-error', 'Şifre sıfırlama kodu için geçerli e-posta adresini gir (ör. ad@gmail.com).');
           return;
         }
-
-        const rawResetPhone = document.getElementById('reset-phone')?.value.trim() || document.getElementById('signin-phone')?.value.trim() || '';
-        const phone = normalizeTrPhone(rawResetPhone);
-        if (!phone) { showError('auth-error', 'Şifre sıfırlama SMS kodu için geçerli telefon numaranı gir (5xx xxx xx xx).'); return; }
-        const btn = document.getElementById('reset-sms-otp-btn') || document.getElementById('reset-otp-btn');
+        const btn = document.getElementById('reset-otp-btn');
         if (btn) { btn.disabled = true; btn.textContent = '...'; }
         try {
-          const res = await apiFetch('/api/otp', { method: 'POST', body: { action: 'request', channel: 'sms', phone, purpose: 'reset_password' } });
+          const res = await apiFetch('/api/otp', { method: 'POST', body: { action: 'request', channel: 'email', email, purpose: 'reset_password' } });
           state.resetOtpToken = res.token;
           const hint = document.getElementById('reset-otp-hint');
           if (hint) hint.textContent = res.previewCode ? `(Test Kodu: ${res.previewCode})` : '';
           if (statusEl) {
-            statusEl.textContent = res.delivery === 'sms'
-              ? `${res.maskedPhone || phone} numarasına 6 haneli SMS doğrulama kodu gönderildi.`
-              : `Doğrulama kodu oluşturuldu (${res.maskedPhone || phone}).`;
+            statusEl.textContent = `${res.maskedEmail || email} adresine 6 haneli doğrulama kodu gönderildi (spam klasörünü de kontrol edin).`;
             statusEl.classList.remove('hidden');
           }
-          startOtpCountdown(btn, res.cooldownSec || 60, 'SMS Gönder', 'reset');
+          startOtpCountdown(btn, res.cooldownSec || 60, 'Kod Gönder', 'reset');
           document.getElementById('reset-otp')?.focus();
-          showAppToast('Şifre sıfırlama SMS kodu gönderildi.');
+          showAppToast('Doğrulama kodu e-posta adresine gönderildi.');
         } catch (err) {
-          if (btn) { btn.disabled = false; btn.textContent = 'SMS Gönder'; }
+          if (btn) { btn.disabled = false; btn.textContent = 'Kod Gönder'; }
           if (statusEl) statusEl.classList.add('hidden');
-          showError('auth-error', err.message || 'SMS doğrulama kodu gönderilemedi.');
+          showError('auth-error', err.message || 'E-posta kodu gönderilemedi.');
         }
         return;
       }
       case 'submit-reset-password': {
         clearError('auth-error');
-        const ch = (state.resetChannel === 'sms' || state.resetChannel === 'email') ? state.resetChannel : 'google';
+        const ch = state.resetChannel === 'google' ? 'google' : 'email';
         const email = (document.getElementById('reset-email')?.value.trim() || '').toLowerCase();
-        const rawResetPhone = document.getElementById('reset-phone')?.value.trim() || document.getElementById('signin-phone')?.value.trim() || '';
-        const phone = normalizeTrPhone(rawResetPhone);
         const otpCode = document.getElementById('reset-otp')?.value.trim() || '';
         const newPassword = document.getElementById('reset-new-password')?.value || '';
         const confirmPassword = document.getElementById('reset-confirm-password')?.value || '';
@@ -5576,12 +5604,8 @@ function setupEventDelegation() {
           showError('auth-error', 'Geçerli bir e-posta adresi gir (ör. ad@gmail.com).');
           return;
         }
-        if (ch === 'sms' && !phone) {
-          showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).');
-          return;
-        }
-        if (ch !== 'google' && (!state.resetOtpToken || otpCode.length !== 6)) {
-          showError('auth-error', ch === 'email' ? 'Önce "Kod Gönder" ile e-posta kodunu al ve 6 haneli kodu gir.' : 'Önce "SMS Gönder" ile kodu al ve 6 haneli SMS kodunu gir.');
+        if (ch === 'email' && (!state.resetOtpToken || otpCode.length !== 6)) {
+          showError('auth-error', 'Önce "Kod Gönder" ile e-posta kodunu al ve 6 haneli kodu gir.');
           return;
         }
         if (newPassword.length < 8) { showError('auth-error', 'Yeni şifre en az 8 karakter olmalıdır.'); return; }
@@ -5591,9 +5615,7 @@ function setupEventDelegation() {
         try {
           const payload = ch === 'google'
             ? { action: 'reset_password', channel: 'google', resetGrant: state.resetGoogleGrant, new_password: newPassword }
-            : (ch === 'email'
-              ? { action: 'reset_password', channel: 'email', email, otpCode, otpToken: state.resetOtpToken, new_password: newPassword }
-              : { action: 'reset_password', channel: 'sms', phone, otpCode, otpToken: state.resetOtpToken, new_password: newPassword });
+            : { action: 'reset_password', channel: 'email', email, otpCode, otpToken: state.resetOtpToken, new_password: newPassword };
           await apiFetch('/api/auth', { method: 'POST', body: payload });
           state.resetOtpToken = null;
           state.resetGoogleGrant = null;
@@ -5601,8 +5623,6 @@ function setupEventDelegation() {
           document.getElementById('reset-google-verified')?.classList.add('hidden');
           document.getElementById('auth-reset-pane')?.classList.add('hidden');
           document.getElementById('reset-sms-status')?.classList.add('hidden');
-          const signinPhoneEl = document.getElementById('signin-phone');
-          if (ch === 'sms' && signinPhoneEl && rawResetPhone) signinPhoneEl.value = rawResetPhone;
           const pwEl = document.getElementById('signin-password');
           if (pwEl) pwEl.value = newPassword;
           const resetOtpEl = document.getElementById('reset-otp');
@@ -6030,10 +6050,10 @@ function setupEventDelegation() {
       }
       case 'start-direct': {
         if (state.demoMode) { showError('nc-error', 'Demo modunda mevcut sohbeti veya Notlarım\'ı kullan.'); return; }
-        const phone = normalizeTrPhone(document.getElementById('nc-phone').value.trim());
-        if (!phone) { showError('nc-error', 'Geçerli telefon numarası gir.'); return; }
+        const target = normalizeUniversalTarget(document.getElementById('nc-phone').value.trim());
+        if (!target) { showError('nc-error', 'Geçerli bir @kullanıcıadı, telefon numarası veya e-posta gir.'); return; }
         try {
-          const r = await apiFetch('/api/rooms', { method: 'POST', body: { action: 'direct', phone } });
+          const r = await apiFetch('/api/rooms', { method: 'POST', body: { action: 'direct', target, phone: target } });
           closeOverlay('new-chat-overlay'); await loadRooms();
           const found = state.rooms.find((x) => x.room_id === r.room?.room_id); if (found) openRoom(found);
         } catch (err) { showError('nc-error', err.message); }
@@ -6042,12 +6062,27 @@ function setupEventDelegation() {
       case 'start-group': {
         if (state.demoMode) { showError('nc-error', 'Grup oluşturma canlı oturumda aktiftir.'); return; }
         const name = document.getElementById('nc-group-name').value.trim();
-        const phones = document.getElementById('nc-group-phones').value.split(',').map((p) => normalizeTrPhone(p.trim())).filter(Boolean);
+        const targets = document.getElementById('nc-group-phones').value.split(',').map((p) => normalizeUniversalTarget(p.trim())).filter(Boolean);
+        if (!targets.length) { showError('nc-error', 'En az bir geçerli @kullanıcıadı, telefon veya e-posta gir.'); return; }
         try {
-          const r = await apiFetch('/api/rooms', { method: 'POST', body: { action: 'group', name, phones } });
+          const r = await apiFetch('/api/rooms', { method: 'POST', body: { action: 'group', name, targets, phones: targets } });
           closeOverlay('new-chat-overlay'); await loadRooms();
           const found = state.rooms.find((x) => x.room_id === r.room?.room_id); if (found) openRoom(found);
         } catch (err) { showError('nc-error', err.message); }
+        return;
+      }
+      case 'add-member': {
+        if (state.demoMode || !state.activeRoom) return;
+        const input = document.getElementById('group-add-phone');
+        const target = normalizeUniversalTarget(input?.value.trim() || '');
+        if (!target) { showError('group-error', 'Geçerli bir @kullanıcıadı, telefon veya e-posta gir.'); return; }
+        try {
+          const r = await apiFetch('/api/rooms', { method: 'POST', body: { action: 'add_member', room_id: state.activeRoom.room_id, target, phone: target } });
+          if (r?.result?.added === false) { showError('group-error', 'Bu bilgiye sahip kullanıcı bulunamadı.'); return; }
+          if (input) input.value = '';
+          clearError('group-error');
+          showAppToast('Üye gruba eklendi.');
+        } catch (err) { showError('group-error', err.message || 'Üye eklenemedi.'); }
         return;
       }
       case 'call-audio': case 'call-video': {

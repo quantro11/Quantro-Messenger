@@ -229,7 +229,7 @@ describe('Quantro v24.0 — Real NIST FIPS 203 ML-KEM-768, PreKeys, Push Dispatc
       method: 'GET',
       headers: {},
       socket: { remoteAddress: '10.24.0.99' },
-      query: { current: '25.6.0', apkCode: '22000' },
+      query: { current: '25.7.0', apkCode: '22000' },
     }, res);
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.update_available, false, 'OTA-updated older APK shell must not loop update_available=true');
