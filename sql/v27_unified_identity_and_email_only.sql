@@ -630,3 +630,42 @@ $$;
 
 REVOKE ALL ON FUNCTION public.merge_phone_account_into_me(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.merge_phone_account_into_me(text) TO authenticated;
+
+-- 11. Privacy-preserving bounded device contact discovery (matches up to 200 normalized +905... numbers, rate-limited)
+CREATE OR REPLACE FUNCTION public.match_registered_phones(p_phones text[])
+RETURNS TABLE (
+  phone text,
+  display_name text,
+  username text,
+  avatar_data text
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_bounded text[];
+BEGIN
+  IF v_uid IS NULL THEN RAISE EXCEPTION 'unauthenticated'; END IF;
+  PERFORM public.enforce_rate_limit('match_contacts', 15);
+  IF p_phones IS NULL OR array_length(p_phones, 1) IS NULL THEN
+    RETURN;
+  END IF;
+  v_bounded := p_phones[1:200];
+  RETURN QUERY
+  SELECT
+    coalesce(u.phone_number, u.identifier) AS phone,
+    u.display_name,
+    u.username,
+    u.avatar_data
+  FROM public.chat_users u
+  WHERE u.id <> v_uid
+    AND (u.identifier = ANY(v_bounded) OR u.phone_number = ANY(v_bounded))
+  LIMIT 200;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.match_registered_phones(text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.match_registered_phones(text[]) TO authenticated;

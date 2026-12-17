@@ -5,6 +5,7 @@ import android.accounts.Account;
 import android.accounts.AccountManager;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ContentProviderOperation;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -15,6 +16,7 @@ import android.credentials.CredentialOption;
 import android.credentials.GetCredentialException;
 import android.credentials.GetCredentialRequest;
 import android.credentials.GetCredentialResponse;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -23,6 +25,7 @@ import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.OutcomeReceiver;
+import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.WindowManager;
@@ -44,9 +47,12 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -74,6 +80,8 @@ public final class MainActivity extends Activity {
     private static final int REQ_NOTIF_PERM = 4104;
     private static final int REQ_GOOGLE_OAUTH = 4105;
     private static final int REQ_GOOGLE_ACCOUNT_PICKER = 4106;
+    private static final int REQ_CONTACTS_READ = 4107;
+    private static final int REQ_CONTACTS_WRITE = 4108;
     private static final Set<String> ALLOWED_APK_HOSTS = new HashSet<>(Arrays.asList(
             "quantro-messenger.vercel.app",
             "quantro-messenger-site.vercel.app",
@@ -88,6 +96,9 @@ public final class MainActivity extends Activity {
     private static final ConcurrentHashMap<String, Boolean> sDecryptSucceeded = new ConcurrentHashMap<>();
 
     private volatile String pendingGoogleMode = "login";
+    private volatile String pendingContactName = null;
+    private volatile String pendingContactPhone = null;
+    private volatile String pendingContactEmail = null;
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermission;
@@ -429,6 +440,30 @@ public final class MainActivity extends Activity {
             else pendingWebPermission.deny();
             pendingWebPermission = null;
         }
+        if (requestCode == REQ_CONTACTS_READ) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (granted) {
+                loadDeviceContactsAsync();
+            } else {
+                emitDeviceContactsEvent("{\"ok\":false,\"denied\":true,\"contacts\":[],\"error\":\"Cihaz rehberine erişim izni verilmedi.\"}");
+            }
+        }
+        if (requestCode == REQ_CONTACTS_WRITE) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            String n = pendingContactName;
+            String p = pendingContactPhone;
+            String em = pendingContactEmail;
+            pendingContactName = null;
+            pendingContactPhone = null;
+            pendingContactEmail = null;
+            if (n != null && p != null) {
+                if (granted) {
+                    insertContactDirectAsync(n, p, em);
+                } else {
+                    openSystemContactInsert(n, p, em);
+                }
+            }
+        }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
@@ -618,12 +653,146 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void emitDeviceContactsEvent(final String jsonPayload) {
+        mainHandler.post(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('quantro-device-contacts',{detail:" + jsonPayload + "}));",
+                        null
+                );
+            }
+        });
+    }
+
+    private void emitDeviceContactSavedEvent(final String jsonPayload) {
+        mainHandler.post(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('quantro-device-contact-saved',{detail:" + jsonPayload + "}));",
+                        null
+                );
+            }
+        });
+    }
+
+    private void loadDeviceContactsAsync() {
+        downloadExecutor.execute(() -> {
+            Cursor cursor = null;
+            try {
+                String[] projection = new String[]{
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                        ContactsContract.CommonDataKinds.Phone.NUMBER
+                };
+                cursor = getContentResolver().query(
+                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        projection,
+                        null,
+                        null,
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+                );
+                LinkedHashMap<String, String> byPhone = new LinkedHashMap<>();
+                if (cursor != null) {
+                    int nameCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
+                    int numCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+                    while (cursor.moveToNext() && byPhone.size() < 500) {
+                        String rawName = nameCol >= 0 ? cursor.getString(nameCol) : "";
+                        String rawNum = numCol >= 0 ? cursor.getString(numCol) : "";
+                        if (rawNum == null) continue;
+                        String digits = rawNum.replaceAll("[^0-9]", "");
+                        String norm = null;
+                        if (digits.matches("^905[0-9]{9}$")) norm = "+" + digits;
+                        else if (digits.matches("^05[0-9]{9}$")) norm = "+90" + digits.substring(1);
+                        else if (digits.matches("^5[0-9]{9}$")) norm = "+90" + digits;
+                        if (norm == null) continue;
+                        String cleanName = (rawName != null && !rawName.trim().isEmpty()) ? rawName.trim() : norm;
+                        if (cleanName.length() > 40) cleanName = cleanName.substring(0, 40);
+                        if (!byPhone.containsKey(norm)) {
+                            byPhone.put(norm, cleanName);
+                        }
+                    }
+                }
+                StringBuilder sb = new StringBuilder("{\"ok\":true,\"contacts\":[");
+                boolean first = true;
+                for (Map.Entry<String, String> entry : byPhone.entrySet()) {
+                    if (!first) sb.append(',');
+                    sb.append("{\"name\":\"").append(escapeJson(entry.getValue()))
+                            .append("\",\"phone\":\"").append(escapeJson(entry.getKey())).append("\"}");
+                    first = false;
+                }
+                sb.append("]}");
+                emitDeviceContactsEvent(sb.toString());
+            } catch (Exception e) {
+                emitDeviceContactsEvent("{\"ok\":false,\"contacts\":[],\"error\":\"" + escapeJson(e.getMessage()) + "\"}");
+            } finally {
+                if (cursor != null) cursor.close();
+            }
+        });
+    }
+
+    private void insertContactDirectAsync(final String name, final String phone, final String email) {
+        downloadExecutor.execute(() -> {
+            try {
+                ArrayList<ContentProviderOperation> ops = new ArrayList<>();
+                ops.add(ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+                        .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
+                        .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
+                        .build());
+                ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                        .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                        .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
+                        .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, name)
+                        .build());
+                ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                        .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                        .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
+                        .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, phone)
+                        .withValue(ContactsContract.CommonDataKinds.Phone.TYPE, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE)
+                        .build());
+                if (email != null && !email.trim().isEmpty()) {
+                    ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                            .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                            .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE)
+                            .withValue(ContactsContract.CommonDataKinds.Email.ADDRESS, email.trim())
+                            .withValue(ContactsContract.CommonDataKinds.Email.TYPE, ContactsContract.CommonDataKinds.Email.TYPE_OTHER)
+                            .build());
+                }
+                getContentResolver().applyBatch(ContactsContract.AUTHORITY, ops);
+                emitDeviceContactSavedEvent("{\"ok\":true,\"mode\":\"direct\",\"name\":\"" + escapeJson(name)
+                        + "\",\"phone\":\"" + escapeJson(phone) + "\"}");
+            } catch (Exception e) {
+                mainHandler.post(() -> openSystemContactInsert(name, phone, email));
+            }
+        });
+    }
+
+    private void openSystemContactInsert(final String name, final String phone, final String email) {
+        try {
+            Intent intent = new Intent(ContactsContract.Intents.Insert.ACTION);
+            intent.setType(ContactsContract.RawContacts.CONTENT_TYPE);
+            if (name != null && !name.trim().isEmpty()) {
+                intent.putExtra(ContactsContract.Intents.Insert.NAME, name.trim());
+            }
+            if (phone != null && !phone.trim().isEmpty()) {
+                intent.putExtra(ContactsContract.Intents.Insert.PHONE, phone.trim());
+                intent.putExtra(ContactsContract.Intents.Insert.PHONE_TYPE, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE);
+            }
+            if (email != null && !email.trim().isEmpty()) {
+                intent.putExtra(ContactsContract.Intents.Insert.EMAIL, email.trim());
+            }
+            startActivity(intent);
+            emitDeviceContactSavedEvent("{\"ok\":true,\"mode\":\"editor\",\"name\":\"" + escapeJson(name)
+                    + "\",\"phone\":\"" + escapeJson(phone) + "\"}");
+        } catch (Exception e) {
+            emitDeviceContactSavedEvent("{\"ok\":false,\"error\":\"Cihaz rehberi açılamadı.\"}");
+        }
+    }
+
     private String getInstalledVersionName() {
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return pi.versionName != null ? pi.versionName : "25.7.0";
+            return pi.versionName != null ? pi.versionName : "25.8.0";
         } catch (Exception e) {
-            return "25.7.0";
+            return "25.8.0";
         }
     }
 
@@ -633,7 +802,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 28) return pi.getLongVersionCode();
             return pi.versionCode;
         } catch (Exception e) {
-            return 25700L;
+            return 25800L;
         }
     }
 
@@ -883,6 +1052,53 @@ public final class MainActivity extends Activity {
                     stopService(new Intent(MainActivity.this, QuantroBackgroundService.class));
                 } catch (Exception ignored) { }
             });
+        }
+
+        @JavascriptInterface
+        public boolean hasContactsReadPermission() {
+            return checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @JavascriptInterface
+        public boolean hasContactsWritePermission() {
+            return checkSelfPermission(Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @JavascriptInterface
+        public void requestDeviceContacts() {
+            mainHandler.post(() -> {
+                if (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                    loadDeviceContactsAsync();
+                } else {
+                    requestPermissions(new String[]{Manifest.permission.READ_CONTACTS}, REQ_CONTACTS_READ);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void saveContactToDevice(final String rawName, final String rawPhone, final String rawEmail) {
+            final String name = rawName != null ? rawName.trim() : "";
+            final String phone = rawPhone != null ? rawPhone.trim() : "";
+            final String email = rawEmail != null ? rawEmail.trim() : "";
+            if (name.isEmpty() || phone.isEmpty()) {
+                emitDeviceContactSavedEvent("{\"ok\":false,\"error\":\"Geçerli isim ve telefon numarası gerekli.\"}");
+                return;
+            }
+            mainHandler.post(() -> {
+                if (checkSelfPermission(Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                    insertContactDirectAsync(name, phone, email);
+                } else {
+                    pendingContactName = name;
+                    pendingContactPhone = phone;
+                    pendingContactEmail = email;
+                    requestPermissions(new String[]{Manifest.permission.WRITE_CONTACTS}, REQ_CONTACTS_WRITE);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openNativeContactEditor(final String rawName, final String rawPhone, final String rawEmail) {
+            mainHandler.post(() -> openSystemContactInsert(rawName, rawPhone, rawEmail));
         }
 
         @JavascriptInterface

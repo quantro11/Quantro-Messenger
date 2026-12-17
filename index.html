@@ -792,6 +792,12 @@
       <label class="field-label" for="nc-phone">@Kullanıcı adı, telefon veya e-posta</label>
       <input type="text" id="nc-phone" placeholder="@kullaniciadi, 5xx xxx xx xx veya ad@gmail.com" autocomplete="off">
       <button type="button" class="btn btn-primary" id="nc-direct-submit" data-action="start-direct" data-i18n="startChatBtn">Sohbeti Başlat</button>
+      <button type="button" class="btn btn-secondary" id="nc-device-contacts-btn" style="margin-top:8px;" data-action="load-nc-device-contacts">Telefon Rehberinden Seç</button>
+      <div id="nc-device-contacts-box" class="nc-device-box hidden">
+        <input type="text" id="nc-device-search" placeholder="Rehberde ara (isim veya numara)..." autocomplete="off">
+        <div id="nc-device-status" class="nc-device-status"></div>
+        <div id="nc-device-list" class="nc-device-list" role="list"></div>
+      </div>
       <button type="button" class="link-btn" data-action="start-self-chat">Kendime mesaj gönder (Kişisel notlarım)</button>
     </div>
     <div id="nc-pane-group" class="hidden">

@@ -771,4 +771,31 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
     assert.ok(wpJs.includes('data-wp-action="link-google-account"'));
     assert.ok(wpJs.includes('data-wp-action="link-phone-account"'));
   });
+
+  it('10. Native Device Contacts Access & Save-to-PhoneBook (READ/WRITE_CONTACTS + ContactsContract + match_registered_phones + vCard)', () => {
+    const manifest = fs.readFileSync(path.join(ROOT, 'android', 'AndroidManifest.xml'), 'utf8');
+    assert.ok(manifest.includes('android.permission.READ_CONTACTS'));
+    assert.ok(manifest.includes('android.permission.WRITE_CONTACTS'));
+
+    const mainAct = fs.readFileSync(path.join(ROOT, 'android', 'src', 'com', 'quantro', 'messenger', 'MainActivity.java'), 'utf8');
+    assert.ok(mainAct.includes('public void requestDeviceContacts('));
+    assert.ok(mainAct.includes('public void saveContactToDevice('));
+    assert.ok(mainAct.includes('ContactsContract.CommonDataKinds.Phone.CONTENT_URI'));
+    assert.ok(mainAct.includes('ContentProviderOperation.newInsert'));
+
+    const sql27 = fs.readFileSync(path.join(ROOT, 'sql', 'v27_unified_identity_and_email_only.sql'), 'utf8');
+    assert.ok(sql27.includes('FUNCTION public.match_registered_phones'));
+
+    const roomsApi = fs.readFileSync(path.join(ROOT, 'api', 'rooms.js'), 'utf8');
+    assert.ok(roomsApi.includes("action === 'match_device_contacts'"));
+
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    assert.ok(html.includes('id="nc-device-contacts-btn"'));
+    assert.ok(html.includes('id="nc-device-search"'));
+
+    const wpJs = fs.readFileSync(path.join(ROOT, 'js', 'wp-settings.js'), 'utf8');
+    assert.ok(wpJs.includes('sync-device-contacts-wp'));
+    assert.ok(wpJs.includes('id="contact-save-device"'));
+    assert.ok(wpJs.includes('save-existing-to-device-wp'));
+  });
 });

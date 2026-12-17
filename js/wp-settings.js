@@ -1851,10 +1851,33 @@ export function createWhatsAppSettingsController(ctx) {
       if (!ctx.isDemoMode()) {
         try { contacts = (await ctx.apiFetch('/api/rooms?resource=contacts')).contacts || []; } catch { /* ignore */ }
       }
+      const cachedDevice = Array.isArray(ctx.getCachedDeviceContacts?.()) ? ctx.getCachedDeviceContacts() : [];
       box.innerHTML = `
+        <div class="wp-card" style="margin-bottom:14px;">
+          <div class="wp-t-title" style="margin-bottom:4px;">Cihaz Rehberi</div>
+          <div class="wp-t-sub" style="margin-bottom:10px;">Telefonundaki kayıtlı kişilere eriş, Quantro kullananları bul ve yeni kişileri doğrudan cihaz rehberine kaydet.</div>
+          <button type="button" class="btn btn-secondary" data-wp-action="sync-device-contacts-wp">Telefon Rehberini Yükle</button>
+          <div id="wp-device-contacts-list" style="margin-top:10px;">
+            ${cachedDevice.length ? cachedDevice.slice(0, 40).map((d) => `
+              <div class="wp-device-row">
+                <div>
+                  <div class="wp-t-title">${esc(d.name)} ${d.registered ? '<span class="wp-badge ok">Quantro</span>' : ''}</div>
+                  <div class="wp-t-sub">${esc(d.phone)}${d.username ? ' · @' + esc(d.username) : ''}</div>
+                </div>
+                <div style="display:flex; gap:6px;">
+                  ${d.registered ? `<button type="button" class="wp-pill-btn active" data-wp-action="chat-with-contact" data-arg="${esc(d.phone)}">Mesaj</button>` : ''}
+                  <button type="button" class="wp-pill-btn" data-wp-action="import-device-contact-wp" data-arg="${esc(d.phone)}|${esc(d.name)}">Ekle</button>
+                </div>
+              </div>`).join('') : ''}
+          </div>
+        </div>
         <h3>Yeni Kişi Ekle</h3>
-        <input type="text" id="contact-name" placeholder="İsim" maxlength="32">
+        <input type="text" id="contact-name" placeholder="İsim Soyisim" maxlength="32">
         <input type="tel" id="contact-phone" placeholder="5xx xxx xx xx" style="margin-top:8px;">
+        <label class="wp-check-row" style="display:flex;align-items:center;gap:8px;margin:10px 0 6px;font-size:13px;color:var(--muted);cursor:pointer;">
+          <input type="checkbox" id="contact-save-device" checked>
+          <span>Cihaz telefon rehberine de kaydet</span>
+        </label>
         <button type="button" class="btn btn-primary" data-wp-action="save-contact-wp">Kişiyi Kaydet</button>
         <h3>Kişilerim (${contacts.length})</h3>
         ${contacts.length ? contacts.map((c) => `
@@ -1863,8 +1886,9 @@ export function createWhatsAppSettingsController(ctx) {
               <div class="wp-t-title">${esc(c.saved_name)} ${c.is_registered ? '<span class="wp-badge ok">Quantro</span>' : ''}</div>
               <div class="wp-t-sub">${esc(c.phone)}</div>
             </div>
-            <div style="display:flex; gap:6px;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
               ${c.is_registered ? `<button type="button" class="wp-pill-btn active" data-wp-action="chat-with-contact" data-arg="${esc(c.phone)}">Mesaj</button>` : ''}
+              <button type="button" class="wp-pill-btn" data-wp-action="save-existing-to-device-wp" data-arg="${esc(c.phone)}|${esc(c.saved_name)}">Telefona Kaydet</button>
               <button type="button" class="wp-pill-btn danger" data-wp-action="delete-contact-wp" data-arg="${esc(c.phone)}">Sil</button>
             </div>
           </div>`).join('') : '<p class="hint">Henüz kayıtlı kişi yok.</p>'}`;
@@ -2358,13 +2382,53 @@ export function createWhatsAppSettingsController(ctx) {
         } catch (err) { toast(err.message, true); }
         return;
       }
+      case 'sync-device-contacts-wp': {
+        if (typeof ctx.loadDeviceContacts !== 'function') {
+          toast('Cihaz rehberine erişim bu ortamda desteklenmiyor.', true);
+          return;
+        }
+        try {
+          toast('Telefon rehberi okunuyor...');
+          const list = await ctx.loadDeviceContacts();
+          toast(list.length ? `${list.length} kişi cihaz rehberinden yüklendi.` : 'Eşleşen geçerli numara bulunamadı.');
+          return renderRoute('contacts');
+        } catch (err) {
+          toast(err?.message || 'Cihaz rehberine erişilemedi.', true);
+          return;
+        }
+      }
+      case 'import-device-contact-wp': {
+        const sep = String(arg || '').indexOf('|');
+        const phone = sep > 0 ? arg.slice(0, sep) : '';
+        const name = sep > 0 ? arg.slice(sep + 1) : '';
+        if (!phone || !name) return;
+        try {
+          await ctx.saveContact(name, phone);
+          toast(`${name} Quantro rehberine eklendi.`);
+          return renderRoute('contacts');
+        } catch (err) { toast(err.message, true); return; }
+      }
+      case 'save-existing-to-device-wp': {
+        const sep = String(arg || '').indexOf('|');
+        const phone = sep > 0 ? arg.slice(0, sep) : '';
+        const name = sep > 0 ? arg.slice(sep + 1) : '';
+        if (!phone || !name) return;
+        try {
+          await ctx.saveContactToDevice?.(name, phone);
+        } catch (err) { toast(err?.message || 'Cihaz rehberine kaydedilemedi.', true); }
+        return;
+      }
       case 'save-contact-wp': {
         const name = document.getElementById('contact-name')?.value.trim();
         const phone = ctx.normalizePhone(document.getElementById('contact-phone')?.value.trim());
+        const alsoSaveDevice = Boolean(document.getElementById('contact-save-device')?.checked);
         if (!name || !phone) { toast('Geçerli isim ve telefon numarası girin.', true); return; }
         try {
           await ctx.saveContact(name, phone);
-          toast('Kişi kaydedildi ✓');
+          if (alsoSaveDevice && typeof ctx.saveContactToDevice === 'function') {
+            await ctx.saveContactToDevice(name, phone).catch(() => {});
+          }
+          toast(alsoSaveDevice ? 'Kişi hem Quantro hem cihaz rehberine kaydedildi.' : 'Kişi kaydedildi.');
           return renderRoute('contacts');
         } catch (err) { toast(err.message, true); return; }
       }

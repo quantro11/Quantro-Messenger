@@ -32,8 +32,8 @@ const OTA_CORE_ASSETS = [
 ];
 
 const FALLBACK_MANIFEST = Object.freeze({
-  latest_version: '25.7.0',
-  version_code: 25700,
+  latest_version: '25.8.0',
+  version_code: 25800,
   release_date: '2026-12-17',
   channel: 'stable',
   min_supported_version: '10.0.0',
@@ -42,28 +42,38 @@ const FALLBACK_MANIFEST = Object.freeze({
   landing_url: 'https://quantro-messenger-site.vercel.app',
   github_release_url: 'https://github.com/quantro11/Quantro-Messenger/releases',
   ota: {
-    version: '25.7.0',
-    build_id: 'v25.7.0',
+    version: '25.8.0',
+    build_id: 'v25.8.0',
     requires_apk_update: false,
     assets: OTA_CORE_ASSETS,
   },
   apk: {
-    filename: 'quantro-messenger-v25.7.0.apk',
-    url: '/downloads/quantro-messenger-v25.7.0.apk',
+    filename: 'quantro-messenger-v25.8.0.apk',
+    url: '/downloads/quantro-messenger-v25.8.0.apk',
     latest_url: '/downloads/quantro-messenger-latest.apk',
     package_id: 'com.quantro.messenger',
     size_bytes: 74561,
     size_label: '72.8 KB',
-    sha256: '7d49a7a52422dd73410292e49cde9bcbf6931540a5eed20489a0b9b55f352161',
+    sha256: '7ba9ba9a9a079d6944f23b26cc73a58c19198d3fcf4d4bcda424458382b473d9',
     min_android: 'Android 8.0+ (API 26)',
     target_android: 'Android 14 (API 34)',
     signed_schemes: ['APK Signature v2', 'APK Signature v3'],
   },
   web: {
-    version: '25.7.0',
-    sw_cache: 'quantro-messenger-v25.7.0',
+    version: '25.8.0',
+    sw_cache: 'quantro-messenger-v25.8.0',
   },
   releases: [
+    {
+      version: '25.8.0',
+      version_code: 25800,
+      date: '2026-12-17',
+      title: 'Cihaz Rehberine Erişim, Quantro Kişi Eşleştirme & Telefon Rehberine Kaydetme',
+      highlights: [
+        'Android cihaz rehberinden kişi okuma ve Quantro kullananları tek tıkla eşleştirme',
+        'Yeni kişi eklerken veya sohbet bilgisinden doğrudan telefon rehberine kaydetme (Android + vCard)',
+      ],
+    },
     {
       version: '25.7.0',
       version_code: 25700,

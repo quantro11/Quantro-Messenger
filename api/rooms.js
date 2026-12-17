@@ -276,6 +276,14 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
 
+    if (action === 'match_device_contacts') {
+      const rawPhones = Array.isArray(body.phones) ? body.phones : [];
+      const phones = Array.from(new Set(rawPhones.map(validatePhone).filter(Boolean))).slice(0, 200);
+      if (!phones.length) return res.status(200).json({ ok: true, matches: [] });
+      const data = await callSupabaseRpc('match_registered_phones', { p_phones: phones }, token);
+      return res.status(200).json({ ok: true, matches: Array.isArray(data) ? data : [] });
+    }
+
     if (action === 'list_create') {
       const name = validateDisplayName(body.name);
       if (!name) return res.status(400).json({ ok: false, error: 'Geçersiz liste adı' });
