@@ -508,6 +508,7 @@ export function signOAuthStateToken(payload, nowSec = Math.floor(Date.now() / 10
     state: String(payload.state || ''),
     nonce: String(payload.nonce || ''),
     verifier: String(payload.verifier || ''),
+    client: payload.client === 'android' ? 'android' : 'web',
     returnTo: String(payload.returnTo || '/'),
     iat: nowSec,
     exp: nowSec + OAUTH_STATE_TTL_SEC,
@@ -565,6 +566,55 @@ export function buildClearOAuthStateCookieHeader(isSecure = true) {
   ];
   if (isSecure) attrs.push('Secure');
   return attrs.join('; ');
+}
+
+const OAUTH_HANDOFF_AAD = Buffer.from('QRSA-V26-OAUTH-HANDOFF', 'utf8');
+
+export function signOAuthHandoffToken(payload, nowSec = Math.floor(Date.now() / 1000)) {
+  const key = deriveCookieKey();
+  const iv = randomBytes(12);
+  const jti = randomBytes(12).toString('base64url');
+  const body = {
+    v: 1,
+    jti,
+    uid: String(payload.uid || ''),
+    phone: String(payload.phone || ''),
+    name: String(payload.name || ''),
+    sv: Math.max(1, Number(payload.sv || 1)),
+    sbAccess: payload.sbAccess ? String(payload.sbAccess) : null,
+    sbRefresh: payload.sbRefresh ? String(payload.sbRefresh) : null,
+    iat: nowSec,
+    exp: nowSec + 90,
+  };
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(OAUTH_HANDOFF_AAD);
+  const ct = Buffer.concat([cipher.update(JSON.stringify(body), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${ct.toString('base64url')}`;
+}
+
+export function verifyOAuthHandoffToken(token, nowSec = Math.floor(Date.now() / 1000)) {
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const key = deriveCookieKey();
+    const iv = Buffer.from(parts[0], 'base64url');
+    const tag = Buffer.from(parts[1], 'base64url');
+    const ct = Buffer.from(parts[2], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(OAUTH_HANDOFF_AAD);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(plain);
+    if (!parsed || parsed.v !== 1 || !parsed.jti || !parsed.phone || !parsed.exp || nowSec > parsed.exp) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 // ---------------- Single-Use OTP Consumption & Per-Phone SMS Cooldown (v26) ----------------
@@ -628,7 +678,7 @@ export function createSignedInviteToken(
   { uid, phone, alias, ttlSec = 3600, oneTime = true },
   nowSec = Math.floor(Date.now() / 1000),
 ) {
-  const cleanPhone = validatePhone(phone);
+  const cleanPhone = validateSessionIdentifier(phone);
   const cleanAlias = validateDisplayName(alias) || 'Quantro Kullanıcısı';
   if (!cleanPhone) throw new Error('Geçersiz davet oluşturucu kimliği');
   const safeTtl = Math.max(300, Math.min(7 * 86400, Number(ttlSec) || 3600));

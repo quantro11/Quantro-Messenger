@@ -658,6 +658,21 @@ async function tryAutoRestoreSession() {
 
   // Warm up RSA-4096 identity in parallel while server verifies HttpOnly cookie
   identityReadyPromise = initQuantumIdentity(4096).catch(() => {});
+
+  // Seamless Android APK Chrome -> WebView OAuth 2.0 single-use encrypted handoff
+  const bootQs = new URLSearchParams(window.location.search);
+  const oauthHandoff = bootQs.get('oauth_handoff');
+  if (oauthHandoff) {
+    const isNativeApk = Boolean(typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.isNativeApp === 'function' && window.QuantroAndroid.isNativeApp());
+    if (!isNativeApk && bootQs.get('client') === 'android' && /Android/i.test(navigator.userAgent || '')) {
+      // Bounce Chrome directly back into Quantro Android APK with the single-use encrypted handoff token
+      window.location.href = `intent://quantro-messenger.vercel.app/?oauth_handoff=${encodeURIComponent(oauthHandoff)}#Intent;scheme=https;package=com.quantro.messenger;end`;
+    } else {
+      await apiFetch('/api/auth', { method: 'POST', body: { action: 'redeem_oauth_handoff', token: oauthHandoff } }).catch(() => {});
+      try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+    }
+  }
+
   const user = await loadPersistedSession();
   setSplashProgress(74);
 
@@ -5058,6 +5073,10 @@ function setupEventDelegation() {
       case 'auth-mode': return setAuthMode(arg);
       case 'google-oauth': {
         clearError('auth-error');
+        if (typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.openExternalUrl === 'function') {
+          window.QuantroAndroid.openExternalUrl('https://quantro-messenger.vercel.app/api/auth?action=google_start&client=android');
+          return;
+        }
         window.location.assign('/api/auth?action=google_start');
         return;
       }

@@ -21,6 +21,7 @@ import {
   parseJsonBody,
   recordAccountFailureDistributed,
   setCachedSessionVersionDistributed,
+  signOAuthHandoffToken,
   signOAuthStateToken,
   signSessionToken,
   validateDisplayName,
@@ -29,6 +30,7 @@ import {
   validateSafeText,
   validateUsername,
   verifyAccountPassword,
+  verifyOAuthHandoffToken,
   verifyOAuthStateToken,
 } from './_security.js';
 import {
@@ -47,8 +49,8 @@ export function getGoogleOAuthConfig(req = null) {
   const clientSecret = String(process.env.GOOGLE_CLIENT_SECRET || '').trim();
   const explicitRedirect = String(process.env.GOOGLE_REDIRECT_URI || '').trim();
   let origin = 'https://quantro-messenger.vercel.app';
-  if (req?.headers?.host) {
-    const rawHost = String(req.headers.host).trim().toLowerCase();
+  const rawHost = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').split(',')[0].trim().toLowerCase();
+  if (rawHost) {
     if (rawHost === 'localhost:3000' || rawHost === '127.0.0.1:3000') {
       origin = `http://${rawHost}`;
     } else if (rawHost === 'quantro-messenger.vercel.app' || (rawHost.startsWith('quantro-messenger') && rawHost.endsWith('.vercel.app'))) {
@@ -131,7 +133,8 @@ async function handleGoogleOAuthStart(req, res, isHttps) {
   const nonce = randomBytes(20).toString('base64url');
   const verifier = randomBytes(32).toString('base64url');
   const codeChallenge = createHash('sha256').update(verifier).digest('base64url');
-  const stateCookie = signOAuthStateToken({ state, nonce, verifier, returnTo: '/' });
+  const clientKind = String(req.query?.client || '').trim().toLowerCase() === 'android' ? 'android' : 'web';
+  const stateCookie = signOAuthStateToken({ state, nonce, verifier, client: clientKind, returnTo: '/' });
   res.setHeader('Set-Cookie', buildOAuthStateCookieHeader(stateCookie, isHttps));
   const authUrl = buildGoogleAuthorizationUrl({
     clientId: cfg.clientId,
@@ -210,12 +213,22 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
       const sbAuth = await createAnonymousSupabaseSession();
       sbAccess = sbAuth.accessToken;
       sbRefresh = sbAuth.refreshToken;
-      userRow = await callSupabaseRpc('chat_login_google', {
+      const rpcParams = {
         p_google_sub: verified.sub,
         p_email: verified.email,
         p_display_name: verified.name,
         p_avatar_data: null,
-      }, sbAccess);
+      };
+      try {
+        userRow = await callSupabaseRpc('chat_login_google', rpcParams, sbAccess);
+      } catch (firstErr) {
+        if (String(firstErr?.message || '').toLowerCase().includes('schema cache')) {
+          await new Promise((r) => setTimeout(r, 450));
+          userRow = await callSupabaseRpc('chat_login_google', rpcParams, sbAccess);
+        } else {
+          throw firstErr;
+        }
+      }
     } else {
       if (process.env.VERCEL === '1') return failRedirect('db_unconfigured');
       userRow = {
@@ -227,7 +240,7 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
       };
     }
 
-    const sessionToken = signSessionToken({
+    const sessionPayload = {
       uid: userRow.id,
       phone: userRow.identifier || googleIdentifier,
       name: userRow.display_name || verified.name,
@@ -235,9 +248,14 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
       sv: Number(userRow.session_version || 1),
       sbAccess,
       sbRefresh,
-    });
+    };
+    const sessionToken = signSessionToken(sessionPayload);
     res.setHeader('Set-Cookie', [buildSetCookieHeader(sessionToken, isHttps), clearOAuth]);
-    logSecurityEvent('google_oauth_login_ok', { ip: getClientIp(req) });
+    logSecurityEvent('google_oauth_login_ok', { client: saved.client || 'web', ip: getClientIp(req) });
+    if (saved.client === 'android') {
+      const handoff = signOAuthHandoffToken(sessionPayload);
+      return redirectTo(res, `/?oauth_handoff=${encodeURIComponent(handoff)}&client=android`);
+    }
     return redirectTo(res, '/?auth=google_ok');
   } catch (err) {
     logSecurityEvent('google_oauth_callback_error', { reason: String(err?.message || '').slice(0, 80), ip: getClientIp(req) });
@@ -568,6 +586,33 @@ export default async function handler(req, res) {
     }
     res.setHeader('Set-Cookie', buildClearCookieHeader(isHttps));
     return res.status(200).json({ ok: true, authenticated: false });
+  }
+
+  // Single-use 90s AES-256-GCM handoff redemption for Android APK Chrome -> WebView Google OAuth return
+  if (action === 'redeem_oauth_handoff') {
+    const parsed = verifyOAuthHandoffToken(body.token);
+    if (!parsed) {
+      return res.status(401).json({ ok: false, error: 'Google oturum aktarım jetonunun süresi doldu. Lütfen tekrar giriş yapın.' });
+    }
+    const freshUse = await consumeOtpJtiDistributed(`ho_${parsed.jti}`, 120);
+    if (!freshUse) {
+      return res.status(401).json({ ok: false, error: 'Bu oturum jetonu daha önce kullanıldı.' });
+    }
+    const cookieToken = signSessionToken({
+      uid: parsed.uid,
+      phone: parsed.phone,
+      name: parsed.name,
+      otp: true,
+      sv: parsed.sv,
+      sbAccess: parsed.sbAccess,
+      sbRefresh: parsed.sbRefresh,
+    });
+    res.setHeader('Set-Cookie', buildSetCookieHeader(cookieToken, isHttps));
+    return res.status(200).json({
+      ok: true,
+      authenticated: true,
+      user: { id: parsed.uid, identifier: parsed.phone, display_name: parsed.name, otp_verified: true },
+    });
   }
 
   if (action === 'delete_account') {

@@ -259,6 +259,14 @@ public final class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent != null && intent.getData() != null
+                && "https".equalsIgnoreCase(intent.getData().getScheme())
+                && "quantro-messenger.vercel.app".equalsIgnoreCase(intent.getData().getHost())
+                && intent.getData().getQueryParameter("oauth_handoff") != null
+                && webView != null) {
+            webView.loadUrl(intent.getData().toString());
+            return;
+        }
         handleNotificationIntent(intent);
     }
 
@@ -571,6 +579,16 @@ public final class MainActivity extends Activity {
             mainHandler.post(() -> {
                 try {
                     stopService(new Intent(MainActivity.this, QuantroBackgroundService.class));
+                } catch (Exception ignored) { }
+            });
+        }
+
+        @JavascriptInterface
+        public void openExternalUrl(final String rawUrl) {
+            if (rawUrl == null || !rawUrl.startsWith(APP_ORIGIN + "/api/auth?action=google_start")) return;
+            mainHandler.post(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)));
                 } catch (Exception ignored) { }
             });
         }
