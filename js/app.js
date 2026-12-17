@@ -516,6 +516,42 @@ function updateStepper() {
 let regOtpCooldownTimer = null;
 let resetOtpCooldownTimer = null;
 
+function openQuantroGoogleSheet(statusText = 'Cihazınızdaki Gmail hesapları açılıyor...', email = '') {
+  const sheet = document.getElementById('google-signin-sheet');
+  const statusEl = document.getElementById('gs-sheet-status');
+  const emailEl = document.getElementById('gs-sheet-email');
+  if (statusEl && statusText) statusEl.textContent = statusText;
+  if (emailEl) {
+    if (email) {
+      emailEl.textContent = email;
+      emailEl.classList.remove('hidden');
+    } else {
+      emailEl.textContent = '';
+      emailEl.classList.add('hidden');
+    }
+  }
+  if (sheet) sheet.classList.remove('hidden');
+}
+
+function closeQuantroGoogleSheet() {
+  const sheet = document.getElementById('google-signin-sheet');
+  if (sheet) sheet.classList.add('hidden');
+}
+
+if (typeof window !== 'undefined') {
+  window.__quantroGoogleAuthEvent = (phase, detail) => {
+    if (phase === 'verifying') {
+      openQuantroGoogleSheet('Seçilen Google hesabı doğrulanıyor...', String(detail || ''));
+    } else if (phase === 'picking') {
+      openQuantroGoogleSheet('Cihazınızdaki Gmail hesapları açılıyor...', '');
+    } else if (phase === 'cancelled') {
+      closeQuantroGoogleSheet();
+    } else if (phase === 'closed') {
+      openQuantroGoogleSheet('Doğrulama tamamlanmadı. Aşağıdan tekrar deneyebilirsiniz.', String(detail || ''));
+    }
+  };
+}
+
 function startOtpCountdown(btn, seconds, idleLabel, timerKind) {
   if (!btn) return;
   let remain = Math.max(1, Number(seconds) || 60);
@@ -663,20 +699,32 @@ async function tryAutoRestoreSession() {
   const bootQs = new URLSearchParams(window.location.search);
   const oauthHandoff = bootQs.get('oauth_handoff');
   const hadGoogleOk = bootQs.get('auth') === 'google_ok';
+  const initialOauthErr = bootQs.get('auth_error');
   let oauthHandoffRedeemed = false;
+  let redeemedUser = null;
+  let oauthRedeemError = null;
   if (oauthHandoff) {
     const isNativeApk = Boolean(typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.isNativeApp === 'function' && window.QuantroAndroid.isNativeApp());
     if (!isNativeApk && bootQs.get('client') === 'android' && /Android/i.test(navigator.userAgent || '')) {
       // Bounce Chrome directly back into Quantro Android APK with the single-use encrypted handoff token
       window.location.href = `intent://quantro-messenger.vercel.app/?oauth_handoff=${encodeURIComponent(oauthHandoff)}#Intent;scheme=https;package=com.quantro.messenger;end`;
     } else {
-      const redeemRes = await apiFetch('/api/auth', { method: 'POST', body: { action: 'redeem_oauth_handoff', token: oauthHandoff } }).catch(() => null);
-      oauthHandoffRedeemed = Boolean(redeemRes?.ok);
+      try {
+        const redeemRes = await apiFetch('/api/auth', { method: 'POST', body: { action: 'redeem_oauth_handoff', token: oauthHandoff } });
+        if (redeemRes?.ok && redeemRes?.user) {
+          redeemedUser = redeemRes.user;
+          oauthHandoffRedeemed = true;
+          try { window.QuantroAndroid?.flushCookies?.(); } catch { /* ignore */ }
+        }
+      } catch (err) {
+        oauthRedeemError = err?.message || 'Google oturumu aktarılamadı. Lütfen tekrar deneyin.';
+      }
       try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
     }
   }
 
-  const user = await loadPersistedSession();
+  const persistedUser = await loadPersistedSession();
+  const user = persistedUser || redeemedUser;
   setSplashProgress(74);
 
   if (!user) {
@@ -684,16 +732,23 @@ async function tryAutoRestoreSession() {
     if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
     show('screen-auth');
     const authQs = new URLSearchParams(window.location.search);
-    const oauthErr = authQs.get('auth_error');
-    if (oauthErr) {
+    const oauthErr = initialOauthErr || authQs.get('auth_error');
+    if (oauthErr || oauthRedeemError) {
       const errMap = {
         google_not_configured: 'Google ile giriş için sunucuda GOOGLE_CLIENT_ID ve GOOGLE_CLIENT_SECRET tanımlanmalıdır.',
         google_cancelled: 'Google ile giriş iptal edildi.',
         google_invalid_state: 'Oturum doğrulama süresi doldu. Lütfen Google ile tekrar deneyin.',
         google_csrf_blocked: 'Güvenlik doğrulaması başarısız (OAuth CSRF koruması). Lütfen tekrar deneyin.',
         google_unverified: 'Google hesabınızın e-posta adresi doğrulanmamış.',
+        google_token_failed: 'Google kimlik doğrulama jetonu alınamadı. Lütfen tekrar deneyin.',
+        google_db_error: 'Google hesabınız veritabanına kaydedilirken geçici bir hata oluştu. Lütfen tekrar deneyin.',
+        google_callback_error: 'Google giriş yanıtı işlenemedi. Lütfen tekrar deneyin.',
       };
-      showError('auth-error', errMap[oauthErr] || 'Google ile giriş tamamlanamadı. Lütfen tekrar deneyin.');
+      const msg = oauthRedeemError || errMap[oauthErr] || 'Google ile giriş tamamlanamadı. Lütfen tekrar deneyin.';
+      showError('auth-error', msg);
+      const errBox = document.getElementById('auth-error');
+      if (errBox) errBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      try { showAppToast(msg); } catch { /* ignore */ }
       try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
     }
     return false;
@@ -5074,9 +5129,15 @@ function setupEventDelegation() {
         return;
       }
       case 'auth-mode': return setAuthMode(arg);
-      case 'google-oauth': {
+      case 'google-oauth':
+      case 'google-oauth-retry': {
         clearError('auth-error');
+        openQuantroGoogleSheet('Cihazınızdaki Gmail hesapları açılıyor...', '');
         if (typeof window !== 'undefined' && window.QuantroAndroid) {
+          if (typeof window.QuantroAndroid.openNativeGooglePicker === 'function') {
+            window.QuantroAndroid.openNativeGooglePicker();
+            return;
+          }
           if (typeof window.QuantroAndroid.openGoogleOAuthSheet === 'function') {
             window.QuantroAndroid.openGoogleOAuthSheet('https://quantro-messenger.vercel.app/api/auth?action=google_start&client=android_tab');
             return;
@@ -5087,6 +5148,20 @@ function setupEventDelegation() {
           }
         }
         window.location.assign('/api/auth?action=google_start');
+        return;
+      }
+      case 'google-oauth-web-sheet': {
+        clearError('auth-error');
+        openQuantroGoogleSheet('Google doğrulama penceresi açılıyor...', '');
+        if (typeof window !== 'undefined' && window.QuantroAndroid?.openGoogleOAuthSheet) {
+          window.QuantroAndroid.openGoogleOAuthSheet('https://quantro-messenger.vercel.app/api/auth?action=google_start&client=android_tab');
+          return;
+        }
+        window.location.assign('/api/auth?action=google_start');
+        return;
+      }
+      case 'google-oauth-cancel': {
+        closeQuantroGoogleSheet();
         return;
       }
       case 'request-otp': return handleRequestOtp();

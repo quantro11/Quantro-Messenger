@@ -66,7 +66,7 @@ export function getGoogleOAuthConfig(req = null) {
   };
 }
 
-export function buildGoogleAuthorizationUrl({ clientId, redirectUri, state, nonce, codeChallenge }) {
+export function buildGoogleAuthorizationUrl({ clientId, redirectUri, state, nonce, codeChallenge, loginHint = '' }) {
   const u = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   u.searchParams.set('client_id', clientId);
   u.searchParams.set('redirect_uri', redirectUri);
@@ -76,7 +76,12 @@ export function buildGoogleAuthorizationUrl({ clientId, redirectUri, state, nonc
   u.searchParams.set('nonce', nonce);
   u.searchParams.set('code_challenge', codeChallenge);
   u.searchParams.set('code_challenge_method', 'S256');
-  u.searchParams.set('prompt', 'select_account');
+  const cleanHint = String(loginHint || '').trim().toLowerCase();
+  if (cleanHint && /^[^@\s<>`]{1,64}@[^@\s<>`]{1,120}\.[^@\s<>`]{2,24}$/.test(cleanHint)) {
+    u.searchParams.set('login_hint', cleanHint);
+  } else {
+    u.searchParams.set('prompt', 'select_account');
+  }
   u.searchParams.set('access_type', 'online');
   return u.toString();
 }
@@ -129,12 +134,14 @@ async function handleGoogleOAuthStart(req, res, isHttps) {
     return redirectTo(res, '/?auth_error=google_not_configured');
   }
 
-  const state = randomBytes(24).toString('base64url');
+  const rawClient = String(req.query?.client || '').trim().toLowerCase();
+  const clientKind = rawClient === 'android_tab' ? 'android_tab' : (rawClient === 'android' ? 'android' : 'web');
+  const statePrefix = clientKind === 'android_tab' ? 'at.' : (clientKind === 'android' ? 'an.' : 'wb.');
+  const state = statePrefix + randomBytes(22).toString('base64url');
   const nonce = randomBytes(20).toString('base64url');
   const verifier = randomBytes(32).toString('base64url');
   const codeChallenge = createHash('sha256').update(verifier).digest('base64url');
-  const rawClient = String(req.query?.client || '').trim().toLowerCase();
-  const clientKind = rawClient === 'android_tab' ? 'android_tab' : (rawClient === 'android' ? 'android' : 'web');
+  const loginHint = String(req.query?.login_hint || '').trim().toLowerCase();
   const stateCookie = signOAuthStateToken({ state, nonce, verifier, client: clientKind, returnTo: '/' });
   res.setHeader('Set-Cookie', buildOAuthStateCookieHeader(stateCookie, isHttps));
   const authUrl = buildGoogleAuthorizationUrl({
@@ -143,6 +150,7 @@ async function handleGoogleOAuthStart(req, res, isHttps) {
     state,
     nonce,
     codeChallenge,
+    loginHint,
   });
   return redirectTo(res, authUrl);
 }
@@ -151,7 +159,8 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
   const clearOAuth = buildClearOAuthStateCookieHeader(isHttps);
   const cookies = parseCookies(req.headers?.cookie || '');
   const saved = verifyOAuthStateToken(cookies[OAUTH_STATE_COOKIE_NAME]);
-  const isAndroidTab = saved?.client === 'android_tab';
+  const incomingStateRaw = String(req.query?.state || '');
+  const isAndroidTab = saved?.client === 'android_tab' || incomingStateRaw.startsWith('at.');
   const failRedirect = (code) => {
     res.setHeader('Set-Cookie', clearOAuth);
     if (isAndroidTab) return redirectTo(res, `quantro://oauth?error=${encodeURIComponent(code)}`);
@@ -229,7 +238,8 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
           await new Promise((r) => setTimeout(r, 450));
           userRow = await callSupabaseRpc('chat_login_google', rpcParams, sbAccess);
         } else {
-          throw firstErr;
+          logSecurityEvent('google_oauth_db_error', { reason: String(firstErr?.message || '').slice(0, 80), ip: getClientIp(req) });
+          return failRedirect('google_db_error');
         }
       }
     } else {
@@ -247,6 +257,7 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
       uid: userRow.id,
       phone: userRow.identifier || googleIdentifier,
       name: userRow.display_name || verified.name,
+      email: userRow.google_email || verified.email,
       otp: true,
       sv: Number(userRow.session_version || 1),
       sbAccess,
@@ -618,7 +629,14 @@ export default async function handler(req, res) {
     return res.status(200).json({
       ok: true,
       authenticated: true,
-      user: { id: parsed.uid, identifier: parsed.phone, display_name: parsed.name, otp_verified: true },
+      user: {
+        id: parsed.uid,
+        identifier: parsed.phone,
+        display_name: parsed.name,
+        google_email: parsed.email || null,
+        auth_provider: 'google',
+        otp_verified: true,
+      },
     });
   }
 

@@ -179,9 +179,16 @@ BEGIN
     RETURNING * INTO v_row;
   ELSE
     v_base_handle := regexp_replace(lower(split_part(v_email, '@', 1)), '[^a-z0-9_]', '_', 'g');
-    v_base_handle := left(regexp_replace(v_base_handle, '_+', '_', 'g'), 16);
+    v_base_handle := left(regexp_replace(v_base_handle, '_+', '_', 'g'), 14);
     IF char_length(v_base_handle) < 3 THEN v_base_handle := 'q_user'; END IF;
-    v_candidate_handle := v_base_handle || '_' || substr(encode(gen_random_bytes(3), 'hex'), 1, 4);
+    -- Use pg_catalog built-in md5() (never pgcrypto gen_random_bytes which lives in extensions schema on Supabase)
+    v_candidate_handle := v_base_handle || '_' || substr(md5(v_uid::text || v_sub || clock_timestamp()::text), 1, 6);
+    IF EXISTS (SELECT 1 FROM public.chat_users WHERE lower(username) = v_candidate_handle) THEN
+      v_candidate_handle := v_base_handle || '_' || substr(md5(v_sub || random()::text || clock_timestamp()::text), 1, 8);
+    END IF;
+    IF EXISTS (SELECT 1 FROM public.chat_users WHERE lower(username) = v_candidate_handle) THEN
+      v_candidate_handle := NULL;
+    END IF;
 
     INSERT INTO public.chat_users (
       id, display_name, identifier, identifier_type,
@@ -200,8 +207,11 @@ BEGIN
     RETURNING * INTO v_row;
   END IF;
 
-  INSERT INTO public.security_audit_log (actor_uid, action, meta)
-  VALUES (v_uid, 'google_oauth_login', jsonb_build_object('provider', 'google'));
+  BEGIN
+    INSERT INTO public.security_audit_log (actor_uid, action, meta)
+    VALUES (v_uid, 'google_oauth_login', jsonb_build_object('provider', 'google'));
+  EXCEPTION WHEN others THEN NULL;
+  END;
 
   RETURN v_row;
 END;
@@ -257,4 +267,37 @@ $$;
 
 REVOKE ALL ON FUNCTION public.reset_account_password_by_email(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.reset_account_password_by_email(text, text) TO authenticated;
+
+-- 6. Ensure v20/v25 FKs referencing chat_users(id) support ON UPDATE CASCADE during Google/phone session re-binding
+DO $$
+BEGIN
+  ALTER TABLE public.abuse_reports DROP CONSTRAINT IF EXISTS abuse_reports_reporter_id_fkey;
+  ALTER TABLE public.abuse_reports ADD CONSTRAINT abuse_reports_reporter_id_fkey
+    FOREIGN KEY (reporter_id) REFERENCES public.chat_users(id) ON UPDATE CASCADE ON DELETE CASCADE;
+EXCEPTION WHEN others THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER TABLE public.abuse_reports DROP CONSTRAINT IF EXISTS abuse_reports_target_user_id_fkey;
+  ALTER TABLE public.abuse_reports ADD CONSTRAINT abuse_reports_target_user_id_fkey
+    FOREIGN KEY (target_user_id) REFERENCES public.chat_users(id) ON UPDATE CASCADE ON DELETE SET NULL;
+EXCEPTION WHEN others THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER TABLE public.security_audit_logs DROP CONSTRAINT IF EXISTS security_audit_logs_user_id_fkey;
+  ALTER TABLE public.security_audit_logs ADD CONSTRAINT security_audit_logs_user_id_fkey
+    FOREIGN KEY (user_id) REFERENCES public.chat_users(id) ON UPDATE CASCADE ON DELETE CASCADE;
+EXCEPTION WHEN others THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER TABLE public.billing_transactions DROP CONSTRAINT IF EXISTS billing_transactions_user_id_fkey;
+  ALTER TABLE public.billing_transactions ADD CONSTRAINT billing_transactions_user_id_fkey
+    FOREIGN KEY (user_id) REFERENCES public.chat_users(id) ON UPDATE CASCADE ON DELETE CASCADE;
+EXCEPTION WHEN others THEN NULL;
+END $$;
 

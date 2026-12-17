@@ -32,8 +32,8 @@ const OTA_CORE_ASSETS = [
 ];
 
 const FALLBACK_MANIFEST = Object.freeze({
-  latest_version: '25.2.0',
-  version_code: 25200,
+  latest_version: '25.3.0',
+  version_code: 25300,
   release_date: '2026-12-17',
   channel: 'stable',
   min_supported_version: '10.0.0',
@@ -42,28 +42,38 @@ const FALLBACK_MANIFEST = Object.freeze({
   landing_url: 'https://quantro-messenger-site.vercel.app',
   github_release_url: 'https://github.com/quantro11/Quantro-Messenger/releases',
   ota: {
-    version: '25.2.0',
-    build_id: 'v25.2.0',
+    version: '25.3.0',
+    build_id: 'v25.3.0',
     requires_apk_update: false,
     assets: OTA_CORE_ASSETS,
   },
   apk: {
-    filename: 'quantro-messenger-v25.2.0.apk',
-    url: '/downloads/quantro-messenger-v25.2.0.apk',
+    filename: 'quantro-messenger-v25.3.0.apk',
+    url: '/downloads/quantro-messenger-v25.3.0.apk',
     latest_url: '/downloads/quantro-messenger-latest.apk',
     package_id: 'com.quantro.messenger',
-    size_bytes: 66369,
-    size_label: '64.8 KB',
-    sha256: '768060c47c682df4ce550c7ff4c2dfeb152e48e410a984958b2a40e8dab57427',
+    size_bytes: 70465,
+    size_label: '68.8 KB',
+    sha256: 'b198166f2bc53a181ca3c89cbd61c2edbe9ef7c128a33748746a34c81a6c1a34',
     min_android: 'Android 8.0+ (API 26)',
     target_android: 'Android 14 (API 34)',
     signed_schemes: ['APK Signature v2', 'APK Signature v3'],
   },
   web: {
-    version: '25.2.0',
-    sw_cache: 'quantro-messenger-v25.2.0',
+    version: '25.3.0',
+    sw_cache: 'quantro-messenger-v25.3.0',
   },
   releases: [
+    {
+      version: '25.3.0',
+      version_code: 25300,
+      date: '2026-12-17',
+      title: 'Quantro Özel Google Giriş Ekranı, Yerel Android Gmail Seçici & Kesin Google Oturum Düzeltmesi',
+      highlights: [
+        'Supabase chat_login_google RPC gen_random_bytes hatası çözüldü; Google ile giriş artık başlangıç ekranına geri atmaz',
+        'Uygulamaya özel koyu Quantro · Google giriş ekranı ve Android yerel sistem Gmail seçicisi (AccountManager + login_hint)',
+      ],
+    },
     {
       version: '25.2.0',
       version_code: 25200,

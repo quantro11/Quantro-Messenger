@@ -1,6 +1,7 @@
 package com.quantro.messenger;
 
 import android.Manifest;
+import android.accounts.AccountManager;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
@@ -47,9 +48,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Quantro Messenger Android Host Activity (v25.2.0)
+ * Quantro Messenger Android Host Activity (v25.3.0)
  * - Hardened obsidian WebView hosting https://quantro-messenger.vercel.app
- * - In-App Partial Chrome Custom Tab Bottom Sheet for Google OAuth 2.0 (RFC 8252) + quantro://oauth instant return
+ * - Native Android Google Account Picker (AccountManager) + In-App Partial Custom Tab OAuth 2.0 (RFC 8252) + quantro://oauth instant return
  * - WebRTC HD camera/microphone + screen keep-awake during active calls
  * - Native Android Notification Channels (WhatsApp-grade MessagingStyle, Direct Reply, Full-Screen Incoming Calls)
  * - Background Sync Foreground Service for lock-screen & other-app delivery
@@ -62,6 +63,7 @@ public final class MainActivity extends Activity {
     private static final int REQ_INSTALL_UNKNOWN = 4103;
     private static final int REQ_NOTIF_PERM = 4104;
     private static final int REQ_GOOGLE_OAUTH = 4105;
+    private static final int REQ_GOOGLE_ACCOUNT_PICKER = 4106;
     private static final Set<String> ALLOWED_APK_HOSTS = new HashSet<>(Arrays.asList(
             "quantro-messenger.vercel.app",
             "quantro-messenger-site.vercel.app",
@@ -252,6 +254,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         sInForeground = false;
+        try { CookieManager.getInstance().flush(); } catch (Exception ignored) { }
         // Keep WebView timers alive so active WebRTC calls and live E2EE decryption don't freeze
         super.onPause();
     }
@@ -273,6 +276,7 @@ public final class MainActivity extends Activity {
                 String handoff = data.getQueryParameter("handoff");
                 String err = data.getQueryParameter("error");
                 if (handoff != null && !handoff.isEmpty()) {
+                    try { CookieManager.getInstance().flush(); } catch (Exception ignored) { }
                     webView.loadUrl(APP_ORIGIN + "/?oauth_handoff=" + Uri.encode(handoff) + "&auth=google_ok");
                     return;
                 }
@@ -409,15 +413,59 @@ public final class MainActivity extends Activity {
             }
             return;
         }
+        if (requestCode == REQ_GOOGLE_ACCOUNT_PICKER) {
+            if (resultCode == RESULT_OK && data != null) {
+                String accountName = data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME);
+                if (accountName != null && !accountName.trim().isEmpty()) {
+                    String cleanEmail = accountName.trim();
+                    emitGoogleAuthEvent("verifying", cleanEmail);
+                    launchInAppGoogleAuthSheet(APP_ORIGIN + "/api/auth?action=google_start&client=android_tab&login_hint=" + Uri.encode(cleanEmail));
+                    return;
+                }
+            }
+            emitGoogleAuthEvent("cancelled", "");
+            return;
+        }
+        if (requestCode == REQ_GOOGLE_OAUTH) {
+            emitGoogleAuthEvent("closed", "");
+            return;
+        }
         super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    private void emitGoogleAuthEvent(final String phase, final String detail) {
+        mainHandler.post(() -> {
+            if (webView == null) return;
+            String js = "if(typeof window.__quantroGoogleAuthEvent==='function'){window.__quantroGoogleAuthEvent(\""
+                    + escapeJson(phase) + "\",\"" + escapeJson(detail) + "\");}";
+            webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private void launchNativeGoogleAccountPicker() {
+        try {
+            emitGoogleAuthEvent("picking", "");
+            Intent picker = AccountManager.newChooseAccountIntent(
+                    null,
+                    null,
+                    new String[]{"com.google"},
+                    "Quantro Messenger ile devam etmek için Google hesabınızı seçin",
+                    null,
+                    null,
+                    null
+            );
+            startActivityForResult(picker, REQ_GOOGLE_ACCOUNT_PICKER);
+        } catch (Exception e) {
+            launchInAppGoogleAuthSheet(APP_ORIGIN + "/api/auth?action=google_start&client=android_tab");
+        }
     }
 
     private String getInstalledVersionName() {
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return pi.versionName != null ? pi.versionName : "25.2.0";
+            return pi.versionName != null ? pi.versionName : "25.3.0";
         } catch (Exception e) {
-            return "25.2.0";
+            return "25.3.0";
         }
     }
 
@@ -427,7 +475,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 28) return pi.getLongVersionCode();
             return pi.versionCode;
         } catch (Exception e) {
-            return 25200L;
+            return 25300L;
         }
     }
 
@@ -676,6 +724,18 @@ public final class MainActivity extends Activity {
                 try {
                     stopService(new Intent(MainActivity.this, QuantroBackgroundService.class));
                 } catch (Exception ignored) { }
+            });
+        }
+
+        @JavascriptInterface
+        public void openNativeGooglePicker() {
+            mainHandler.post(MainActivity.this::launchNativeGoogleAccountPicker);
+        }
+
+        @JavascriptInterface
+        public void flushCookies() {
+            mainHandler.post(() -> {
+                try { CookieManager.getInstance().flush(); } catch (Exception ignored) { }
             });
         }
 

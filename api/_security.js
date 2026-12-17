@@ -580,6 +580,7 @@ export function signOAuthHandoffToken(payload, nowSec = Math.floor(Date.now() / 
     uid: String(payload.uid || ''),
     phone: String(payload.phone || ''),
     name: String(payload.name || ''),
+    email: payload.email ? String(payload.email) : null,
     sv: Math.max(1, Number(payload.sv || 1)),
     sbAccess: payload.sbAccess ? String(payload.sbAccess) : null,
     sbRefresh: payload.sbRefresh ? String(payload.sbRefresh) : null,

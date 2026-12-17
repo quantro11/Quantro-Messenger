@@ -256,6 +256,40 @@
       <div id="auth-error" class="hidden" role="alert"></div>
     </div>
   </main>
+
+  <!-- QUANTRO-BRANDED IN-APP GOOGLE SIGN-IN SCREEN -->
+  <div id="google-signin-sheet" class="google-auth-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="gs-sheet-title">
+    <div class="google-auth-card">
+      <div class="gs-brand-pair">
+        <div class="gs-badge gs-badge-q">
+          <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <path d="M11.5 40.5 C 7.5 30, 23 15.5, 51.5 22.5" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" opacity="0.6"/>
+            <circle cx="32" cy="31" r="15.5" stroke="currentColor" stroke-width="5"/>
+            <path d="M40.5 39.5 L48.5 47.5" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <span class="gs-link-dots" aria-hidden="true">•••</span>
+        <div class="gs-badge gs-badge-g">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3c-1.07.72-2.44 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.25v3.1A12 12 0 0 0 12 24z"/>
+            <path fill="#FBBC05" d="M5.25 14.27a7.21 7.21 0 0 1 0-4.54V6.63H1.25a12 12 0 0 0 0 10.74l4-3.1z"/>
+            <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.25 6.63l4 3.1C6.2 6.88 8.86 4.76 12 4.76z"/>
+          </svg>
+        </div>
+      </div>
+      <h2 id="gs-sheet-title" class="gs-title">Quantro · Google ile Giriş</h2>
+      <p id="gs-sheet-status" class="gs-status">Cihazınızdaki Gmail hesapları açılıyor...</p>
+      <div id="gs-sheet-email" class="gs-email-pill hidden"></div>
+      <div class="gs-progress-bar" aria-hidden="true"><div class="gs-progress-fill"></div></div>
+      <div class="gs-trust-note">OAuth 2.0 PKCE S256 · Google şifreniz Quantro ile paylaşılmaz</div>
+      <div class="gs-actions">
+        <button type="button" class="btn btn-primary gs-btn-retry" id="gs-retry-btn" data-action="google-oauth-retry">Google Hesabı Seç</button>
+        <button type="button" class="subtle-pill-btn gs-btn-alt" id="gs-web-btn" data-action="google-oauth-web-sheet">Başka Hesapla Devam Et</button>
+        <button type="button" class="link-btn gs-btn-cancel" id="gs-cancel-btn" data-action="google-oauth-cancel">İptal</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- ======================= MAIN: SIDEBAR + CHAT ======================= -->

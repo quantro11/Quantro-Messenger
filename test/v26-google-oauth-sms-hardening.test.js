@@ -332,19 +332,34 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       process.env.GOOGLE_CLIENT_ID = '1234567890-tab.apps.googleusercontent.com';
       process.env.GOOGLE_CLIENT_SECRET = 'GOCSPX-tab-secret-value';
 
-      // Start OAuth with client=android_tab
+      // Start OAuth with client=android_tab + login_hint from Android native Google Account Picker
       const startRes = mockRes();
       await authHandler({
         method: 'GET',
-        query: { action: 'google_start', client: 'android_tab' },
+        query: { action: 'google_start', client: 'android_tab', login_hint: 'android.sheet@gmail.com' },
         headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
         socket: { remoteAddress: '10.26.0.12' },
       }, startRes);
       assert.equal(startRes.statusCode, 302);
+      const startLoc = new URL(startRes.headers.location);
+      assert.equal(startLoc.searchParams.get('login_hint'), 'android.sheet@gmail.com');
+      assert.equal(startLoc.searchParams.get('prompt'), null, 'login_hint skips redundant Google account chooser');
+      assert.ok(startLoc.searchParams.get('state').startsWith('at.'), 'android_tab state carries at. prefix');
       const rawCookiePair = String(startRes.headers['set-cookie'] || '').split(';')[0];
       const encToken = decodeURIComponent(rawCookiePair.split('=')[1]);
       const parsedState = verifyOAuthStateToken(encToken);
       assert.equal(parsedState.client, 'android_tab');
+
+      // Missing state cookie STILL routes back to quantro://oauth?error=... thanks to at. prefix
+      const missingCookieRes = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_callback', code: 'any_code', state: parsedState.state },
+        headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', 'sec-fetch-site': 'cross-site' },
+        socket: { remoteAddress: '10.26.0.12' },
+      }, missingCookieRes);
+      assert.equal(missingCookieRes.statusCode, 302);
+      assert.equal(missingCookieRes.headers.location, 'quantro://oauth?error=google_invalid_state');
 
       // Cancelled OAuth from in-app tab redirects back to quantro://oauth?error=google_cancelled
       const cancelRes = mockRes();
@@ -390,7 +405,7 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       const handoffToken = decodeURIComponent(String(cbRes.headers.location).split('handoff=')[1]);
       assert.ok(handoffToken.length > 30);
 
-      // First redemption succeeds and issues 365-day HttpOnly session cookie
+      // First redemption succeeds and issues 365-day HttpOnly session cookie with google_email
       const redeem1 = mockRes();
       await authHandler({
         method: 'POST',
@@ -400,6 +415,7 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       }, redeem1);
       assert.equal(redeem1.statusCode, 200);
       assert.equal(redeem1.body.authenticated, true);
+      assert.equal(redeem1.body.user.google_email, 'android.sheet@gmail.com');
       assert.ok(String(redeem1.headers['set-cookie'] || '').includes('qrsa_sess='));
 
       // Replay of the exact same handoff token MUST be rejected (401)
@@ -412,7 +428,14 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       }, redeem2);
       assert.equal(redeem2.statusCode, 401);
 
-      // Android Manifest + Java Custom Tabs Partial Sheet contract
+      // Regression guard: SQL v26 must NEVER call gen_random_bytes (breaks Supabase SET search_path = public)
+      const sqlV26 = fs.readFileSync(path.join(ROOT, 'sql', 'v26_google_oauth_auth_hardening.sql'), 'utf8');
+      assert.equal(sqlV26.includes('gen_random_bytes('), false, 'chat_login_google must use pg_catalog md5, not extensions.gen_random_bytes');
+
+      // Quantro-branded in-app Google modal + Android Native AccountManager picker + Custom Tab contract
+      const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+      assert.ok(html.includes('id="google-signin-sheet"'));
+
       const manifest = fs.readFileSync(path.join(ROOT, 'android', 'AndroidManifest.xml'), 'utf8');
       assert.ok(manifest.includes('android:scheme="quantro"'));
       assert.ok(manifest.includes('android:host="oauth"'));
@@ -420,6 +443,9 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       assert.ok(manifest.includes('android:launchMode="singleTask"'));
 
       const mainAct = fs.readFileSync(path.join(ROOT, 'android', 'src', 'com', 'quantro', 'messenger', 'MainActivity.java'), 'utf8');
+      assert.ok(mainAct.includes('public void openNativeGooglePicker('));
+      assert.ok(mainAct.includes('AccountManager.newChooseAccountIntent'));
+      assert.ok(mainAct.includes('public void flushCookies('));
       assert.ok(mainAct.includes('public void openGoogleOAuthSheet('));
       assert.ok(mainAct.includes('INITIAL_ACTIVITY_HEIGHT_PX'));
       assert.ok(mainAct.includes('startActivityForResult(customTab, REQ_GOOGLE_OAUTH)'));
