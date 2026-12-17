@@ -209,3 +209,52 @@ $$;
 
 REVOKE ALL ON FUNCTION public.chat_login_google(text, text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.chat_login_google(text, text, text, text) TO authenticated;
+
+-- 5. Email OTP Password Reset RPC (matches verified recovery_email or google_email, revokes all active sessions)
+CREATE OR REPLACE FUNCTION public.reset_account_password_by_email(
+  p_email text,
+  p_new_password_hash text
+) RETURNS int
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_target_id uuid;
+  v_new_ver int;
+BEGIN
+  IF v_uid IS NULL THEN RAISE EXCEPTION 'unauthorized'; END IF;
+  IF v_email !~ '^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$' THEN RAISE EXCEPTION 'invalid_email'; END IF;
+  IF p_new_password_hash IS NULL OR length(p_new_password_hash) < 32 OR length(p_new_password_hash) > 300 THEN
+    RAISE EXCEPTION 'invalid_password_hash';
+  END IF;
+
+  SELECT id INTO v_target_id
+  FROM public.chat_users
+  WHERE lower(coalesce(recovery_email, '')) = v_email
+     OR lower(coalesce(google_email, '')) = v_email
+  ORDER BY created_at ASC
+  LIMIT 1;
+
+  IF v_target_id IS NULL THEN
+    RAISE EXCEPTION 'account_not_found';
+  END IF;
+
+  UPDATE public.chat_users
+     SET password_hash = p_new_password_hash,
+         session_version = COALESCE(session_version, 1) + 1
+   WHERE id = v_target_id
+   RETURNING session_version INTO v_new_ver;
+
+  INSERT INTO public.security_audit_log (actor_uid, action, meta)
+  VALUES (v_uid, 'password_reset_email_otp', jsonb_build_object('new_session_version', v_new_ver));
+
+  RETURN v_new_ver;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.reset_account_password_by_email(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.reset_account_password_by_email(text, text) TO authenticated;
+

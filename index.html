@@ -165,6 +165,9 @@
           <button type="button" class="subtle-pill-btn" id="otp-req-btn" data-action="request-otp" title="SMS ile 6 haneli doğrulama kodu">SMS Kodu</button>
         </div>
 
+        <label class="field-label" for="auth-email">Kurtarma E-postası (Şifre sıfırlama için önerilir)</label>
+        <input type="email" id="auth-email" placeholder="ornek@gmail.com" maxlength="120" autocomplete="email">
+
         <label class="field-label" for="auth-password">Hesap Şifresi</label>
         <input type="password" id="auth-password" placeholder="En az 8 karakter (harf ve rakam)" minlength="8" maxlength="128" autocomplete="new-password">
 
@@ -199,24 +202,40 @@
         <input type="password" id="signin-password" placeholder="Hesap şifren" maxlength="128" autocomplete="current-password">
 
         <button type="button" class="btn btn-primary" id="signin-submit" data-action="login-phone">Giriş Yap</button>
-        <button type="button" class="link-btn" id="toggle-reset-btn" data-action="toggle-reset-pane">Şifremi unuttum (SMS ile sıfırla)</button>
+        <button type="button" class="link-btn" id="toggle-reset-btn" data-action="toggle-reset-pane">Şifremi unuttum (E-posta veya SMS ile sıfırla)</button>
 
         <div id="auth-reset-pane" class="reset-pane-card hidden">
-          <div class="reset-pane-title">SMS ile Şifre Sıfırlama</div>
-          <p class="reset-pane-sub">Kayıtlı telefon numaranı gir; 6 haneli doğrulama kodunu SMS olarak gönderelim.</p>
+          <div class="reset-pane-title">Şifre Sıfırlama</div>
+          <p class="reset-pane-sub">Kayıtlı e-posta adresine veya telefon numarana 6 haneli tek kullanımlık doğrulama kodu gönderelim.</p>
 
-          <label class="field-label" for="reset-phone">Kayıtlı Telefon Numarası</label>
-          <div style="display:flex; gap:8px;">
-            <div class="input-prefix-wrap" style="flex:1;">
-              <span class="input-prefix">+90</span>
-              <input type="tel" id="reset-phone" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
-            </div>
-            <button type="button" class="subtle-pill-btn" id="reset-otp-btn" data-action="request-reset-otp">SMS Gönder</button>
+          <div class="reset-channel-tabs" role="tablist" aria-label="Doğrulama kanalı">
+            <button type="button" id="reset-ch-email" class="reset-ch-btn active" role="tab" aria-selected="true" data-action="set-reset-channel" data-arg="email">E-posta ile</button>
+            <button type="button" id="reset-ch-sms" class="reset-ch-btn" role="tab" aria-selected="false" data-action="set-reset-channel" data-arg="sms">SMS ile</button>
           </div>
+
+          <div id="reset-email-wrap">
+            <label class="field-label" for="reset-email">Kayıtlı E-posta Adresi</label>
+            <div style="display:flex; gap:8px;">
+              <input type="email" id="reset-email" style="flex:1;" placeholder="ornek@gmail.com" maxlength="120" autocomplete="email">
+              <button type="button" class="subtle-pill-btn" id="reset-otp-btn" data-action="request-reset-otp">Kod Gönder</button>
+            </div>
+          </div>
+
+          <div id="reset-phone-wrap" class="hidden">
+            <label class="field-label" for="reset-phone">Kayıtlı Telefon Numarası</label>
+            <div style="display:flex; gap:8px;">
+              <div class="input-prefix-wrap" style="flex:1;">
+                <span class="input-prefix">+90</span>
+                <input type="tel" id="reset-phone" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
+              </div>
+              <button type="button" class="subtle-pill-btn" id="reset-sms-otp-btn" data-action="request-reset-otp">SMS Gönder</button>
+            </div>
+          </div>
+
           <div id="reset-sms-status" class="reset-sms-status hidden" role="status" aria-live="polite"></div>
 
-          <label class="field-label" for="reset-otp">6 Haneli SMS Kodu <span id="reset-otp-hint" class="mono" style="color:var(--cyan);"></span></label>
-          <input type="text" id="reset-otp" placeholder="SMS ile gelen 6 haneli kod" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
+          <label class="field-label" for="reset-otp">6 Haneli Doğrulama Kodu <span id="reset-otp-hint" class="mono" style="color:var(--cyan);"></span></label>
+          <input type="text" id="reset-otp" placeholder="Gelen 6 haneli kod" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
 
           <label class="field-label" for="reset-new-password">Yeni Hesap Şifresi</label>
           <input type="password" id="reset-new-password" placeholder="En az 8 karakter (harf ve rakam)" minlength="8" maxlength="128" autocomplete="new-password">

@@ -8,7 +8,9 @@ import authHandler, {
   decodeAndVerifyGoogleIdTokenClaims,
 } from '../api/auth.js';
 import otpHandler, {
+  createEmailOtpChallenge,
   createOtpChallenge,
+  getEmailProviderStatus,
   getSmsProviderStatus,
   verifyOtpChallenge,
 } from '../api/otp.js';
@@ -235,9 +237,90 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
     assert.ok(html.includes('id="google-oauth-btn"'));
     assert.ok(html.includes('data-action="google-oauth"'));
+    assert.ok(html.includes('id="auth-email"'));
+    assert.ok(html.includes('id="reset-email"'));
     assert.ok(html.includes('id="reset-phone"'));
     assert.ok(html.includes('id="reset-otp-btn"'));
     assert.ok(html.includes('id="reset-confirm-password"'));
     assert.ok(html.includes('autocomplete="one-time-code"'));
+    assert.ok(sql.includes('FUNCTION public.reset_account_password_by_email'));
+  });
+
+  it('5. Free Email OTP (Brevo / Resend / Webhook): fails closed in prod, resets password once, and blocks replay', async () => {
+    const prevVercel = process.env.VERCEL;
+    const prevSecret = process.env.QUANTRO_SESSION_SECRET;
+    const keys = ['RESEND_API_KEY', 'BREVO_API_KEY', 'BREVO_FROM_EMAIL', 'EMAIL_WEBHOOK_URL'];
+    const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    try {
+      for (const k of keys) delete process.env[k];
+      assert.deepEqual(getEmailProviderStatus(), { configured: false, provider: 'preview' });
+      process.env.BREVO_API_KEY = 'xkeysib-test';
+      process.env.BREVO_FROM_EMAIL = 'noreply@example.com';
+      assert.deepEqual(getEmailProviderStatus(), { configured: true, provider: 'brevo' });
+      process.env.RESEND_API_KEY = 're_test_123';
+      assert.deepEqual(getEmailProviderStatus(), { configured: true, provider: 'resend' });
+
+      // Production without email provider fails closed (503 EMAIL_NOT_CONFIGURED, zero previewCode)
+      for (const k of keys) delete process.env[k];
+      process.env.VERCEL = '1';
+      process.env.QUANTRO_SESSION_SECRET = 'test-prod-secret-v26-email-32bytes!!';
+      const uncfg = mockRes();
+      await otpHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app' },
+        socket: { remoteAddress: '10.26.0.9' },
+        body: { action: 'request', channel: 'email', email: 'faruk@gmail.com', purpose: 'reset_password' },
+      }, uncfg);
+      assert.equal(uncfg.statusCode, 503);
+      assert.equal(uncfg.body.code, 'EMAIL_NOT_CONFIGURED');
+      assert.equal(uncfg.body.previewCode, undefined);
+
+      // Local test: register with recovery_email -> reset password via single-use Email OTP -> replay blocked
+      delete process.env.VERCEL;
+      const phone = '+905351112244';
+      const email = 'faruk.reset@gmail.com';
+      const reg = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.10' },
+        body: { action: 'register', display_name: 'Faruk Test', username: 'faruk_em26', phone, recovery_email: email, password: 'OldEmailPass26!' },
+      }, reg);
+      assert.equal(reg.statusCode, 200);
+      assert.equal(reg.body.user.recovery_email, email);
+
+      const emailCh = createEmailOtpChallenge(email, Date.now(), { purpose: 'reset_password', delivery: 'email' });
+      const okCheck = verifyOtpChallenge({ email, code: emailCh.code, token: emailCh.token, expectedPurpose: 'reset_password' });
+      assert.equal(okCheck.valid, true);
+      assert.equal(okCheck.channel, 'email');
+
+      const resetOk = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.10' },
+        body: { action: 'reset_password', channel: 'email', email, otpCode: emailCh.code, otpToken: emailCh.token, new_password: 'NewEmailPass26!' },
+      }, resetOk);
+      assert.equal(resetOk.statusCode, 200);
+      assert.equal(resetOk.body.reset, true);
+      assert.equal(resetOk.body.channel, 'email');
+
+      // Replay MUST fail
+      const replay = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.10' },
+        body: { action: 'reset_password', channel: 'email', email, otpCode: emailCh.code, otpToken: emailCh.token, new_password: 'HackPass99!' },
+      }, replay);
+      assert.equal(replay.statusCode, 401);
+      assert.equal(replay.body.code, 'OTP_REPLAYED');
+    } finally {
+      if (prevVercel === undefined) delete process.env.VERCEL; else process.env.VERCEL = prevVercel;
+      if (prevSecret === undefined) delete process.env.QUANTRO_SESSION_SECRET; else process.env.QUANTRO_SESSION_SECRET = prevSecret;
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+    }
   });
 });

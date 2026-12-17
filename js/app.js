@@ -569,6 +569,7 @@ async function handleRegister() {
   const name = document.getElementById('auth-name').value.trim();
   const username = (document.getElementById('auth-username')?.value.trim() || '').replace(/^@+/, '').toLowerCase();
   const phone = normalizeTrPhone(document.getElementById('auth-id').value.trim());
+  const recoveryEmail = (document.getElementById('auth-email')?.value.trim() || '').toLowerCase();
   const password = document.getElementById('auth-password')?.value || '';
   const about = document.getElementById('auth-about')?.value.trim() || 'Müsait';
   const btn = document.getElementById('auth-submit');
@@ -576,6 +577,7 @@ async function handleRegister() {
   if (name.length < 2) { showError('auth-error', 'Lütfen isim soyisim gir (en az 2 karakter).'); setStep(1, 'error'); return; }
   if (!/^[a-z0-9_]{3,24}$/.test(username)) { showError('auth-error', 'Kullanıcı adı 3-24 karakter olmalı ve sadece küçük harf, rakam veya _ içermelidir.'); setStep(1, 'error'); return; }
   if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).'); setStep(1, 'error'); return; }
+  if (recoveryEmail && !/^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$/.test(recoveryEmail)) { showError('auth-error', 'Geçerli bir kurtarma e-posta adresi gir (ör. ad@gmail.com).'); setStep(1, 'error'); return; }
   if (password.length < 8) { showError('auth-error', 'Hesap güvenliği için en az 8 karakterlik bir şifre belirle.'); setStep(1, 'error'); return; }
 
   setStep(1, 'done'); setLine('1-2', true); setStep(2, 'active');
@@ -588,6 +590,7 @@ async function handleRegister() {
       body: {
         action: 'register',
         phone,
+        recovery_email: recoveryEmail || undefined,
         password,
         display_name: name,
         username,
@@ -5061,6 +5064,22 @@ function setupEventDelegation() {
       case 'request-otp': return handleRequestOtp();
       case 'register': case 'login': return handleRegister();
       case 'login-phone': return handlePhoneSignIn();
+      case 'set-reset-channel': {
+        clearError('auth-error');
+        const ch = arg === 'sms' ? 'sms' : 'email';
+        state.resetChannel = ch;
+        state.resetOtpToken = null;
+        document.getElementById('reset-ch-email')?.classList.toggle('active', ch === 'email');
+        document.getElementById('reset-ch-email')?.setAttribute('aria-selected', String(ch === 'email'));
+        document.getElementById('reset-ch-sms')?.classList.toggle('active', ch === 'sms');
+        document.getElementById('reset-ch-sms')?.setAttribute('aria-selected', String(ch === 'sms'));
+        document.getElementById('reset-email-wrap')?.classList.toggle('hidden', ch !== 'email');
+        document.getElementById('reset-phone-wrap')?.classList.toggle('hidden', ch !== 'sms');
+        document.getElementById('reset-sms-status')?.classList.add('hidden');
+        if (ch === 'email') document.getElementById('reset-email')?.focus();
+        else document.getElementById('reset-phone')?.focus();
+        return;
+      }
       case 'toggle-reset-pane': {
         clearError('auth-error');
         const pane = document.getElementById('auth-reset-pane');
@@ -5068,25 +5087,54 @@ function setupEventDelegation() {
         const willShow = pane.classList.contains('hidden');
         pane.classList.toggle('hidden');
         if (willShow) {
+          state.resetChannel = state.resetChannel || 'email';
           const signinPhoneVal = document.getElementById('signin-phone')?.value.trim() || '';
           const resetPhoneEl = document.getElementById('reset-phone');
-          if (resetPhoneEl) {
-            if (!resetPhoneEl.value.trim() && signinPhoneVal) resetPhoneEl.value = signinPhoneVal;
-            resetPhoneEl.focus();
-          }
+          if (resetPhoneEl && !resetPhoneEl.value.trim() && signinPhoneVal) resetPhoneEl.value = signinPhoneVal;
+          if (state.resetChannel === 'sms') resetPhoneEl?.focus();
+          else document.getElementById('reset-email')?.focus();
         }
         return;
       }
       case 'request-reset-otp': {
         clearError('auth-error');
+        const ch = state.resetChannel === 'sms' ? 'sms' : 'email';
+        const statusEl = document.getElementById('reset-sms-status');
+        if (ch === 'email') {
+          const email = (document.getElementById('reset-email')?.value.trim() || '').toLowerCase();
+          if (!/^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$/.test(email)) {
+            showError('auth-error', 'Şifre sıfırlama kodu için geçerli e-posta adresini gir (ör. ad@gmail.com).');
+            return;
+          }
+          const btn = document.getElementById('reset-otp-btn');
+          if (btn) { btn.disabled = true; btn.textContent = '...'; }
+          try {
+            const res = await apiFetch('/api/otp', { method: 'POST', body: { action: 'request', channel: 'email', email, purpose: 'reset_password' } });
+            state.resetOtpToken = res.token;
+            const hint = document.getElementById('reset-otp-hint');
+            if (hint) hint.textContent = res.previewCode ? `(Test Kodu: ${res.previewCode})` : '';
+            if (statusEl) {
+              statusEl.textContent = `${res.maskedEmail || email} adresine 6 haneli doğrulama kodu gönderildi (spam klasörünü de kontrol edin).`;
+              statusEl.classList.remove('hidden');
+            }
+            startOtpCountdown(btn, res.cooldownSec || 60, 'Kod Gönder', 'reset');
+            document.getElementById('reset-otp')?.focus();
+            showAppToast('Doğrulama kodu e-posta adresine gönderildi.');
+          } catch (err) {
+            if (btn) { btn.disabled = false; btn.textContent = 'Kod Gönder'; }
+            if (statusEl) statusEl.classList.add('hidden');
+            showError('auth-error', err.message || 'E-posta kodu gönderilemedi.');
+          }
+          return;
+        }
+
         const rawResetPhone = document.getElementById('reset-phone')?.value.trim() || document.getElementById('signin-phone')?.value.trim() || '';
         const phone = normalizeTrPhone(rawResetPhone);
         if (!phone) { showError('auth-error', 'Şifre sıfırlama SMS kodu için geçerli telefon numaranı gir (5xx xxx xx xx).'); return; }
-        const btn = document.getElementById('reset-otp-btn');
-        const statusEl = document.getElementById('reset-sms-status');
+        const btn = document.getElementById('reset-sms-otp-btn') || document.getElementById('reset-otp-btn');
         if (btn) { btn.disabled = true; btn.textContent = '...'; }
         try {
-          const res = await apiFetch('/api/otp', { method: 'POST', body: { action: 'request', phone, purpose: 'reset_password' } });
+          const res = await apiFetch('/api/otp', { method: 'POST', body: { action: 'request', channel: 'sms', phone, purpose: 'reset_password' } });
           state.resetOtpToken = res.token;
           const hint = document.getElementById('reset-otp-hint');
           if (hint) hint.textContent = res.previewCode ? `(Test Kodu: ${res.previewCode})` : '';
@@ -5108,27 +5156,39 @@ function setupEventDelegation() {
       }
       case 'submit-reset-password': {
         clearError('auth-error');
+        const ch = state.resetChannel === 'sms' ? 'sms' : 'email';
+        const email = (document.getElementById('reset-email')?.value.trim() || '').toLowerCase();
         const rawResetPhone = document.getElementById('reset-phone')?.value.trim() || document.getElementById('signin-phone')?.value.trim() || '';
         const phone = normalizeTrPhone(rawResetPhone);
         const otpCode = document.getElementById('reset-otp')?.value.trim() || '';
         const newPassword = document.getElementById('reset-new-password')?.value || '';
         const confirmPassword = document.getElementById('reset-confirm-password')?.value || '';
-        if (!phone) { showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).'); return; }
-        if (!state.resetOtpToken || otpCode.length !== 6) { showError('auth-error', 'Önce "SMS Gönder" ile kodu al ve 6 haneli SMS kodunu gir.'); return; }
+        if (ch === 'email' && !/^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$/.test(email)) {
+          showError('auth-error', 'Geçerli bir e-posta adresi gir (ör. ad@gmail.com).');
+          return;
+        }
+        if (ch === 'sms' && !phone) {
+          showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).');
+          return;
+        }
+        if (!state.resetOtpToken || otpCode.length !== 6) {
+          showError('auth-error', ch === 'email' ? 'Önce "Kod Gönder" ile e-posta kodunu al ve 6 haneli kodu gir.' : 'Önce "SMS Gönder" ile kodu al ve 6 haneli SMS kodunu gir.');
+          return;
+        }
         if (newPassword.length < 8) { showError('auth-error', 'Yeni şifre en az 8 karakter olmalıdır.'); return; }
         if (confirmPassword && newPassword !== confirmPassword) { showError('auth-error', 'Yeni şifre ve tekrar alanı eşleşmiyor.'); return; }
         const btn = document.getElementById('reset-submit');
         if (btn) btn.disabled = true;
         try {
-          await apiFetch('/api/auth', {
-            method: 'POST',
-            body: { action: 'reset_password', phone, otpCode, otpToken: state.resetOtpToken, new_password: newPassword },
-          });
+          const payload = ch === 'email'
+            ? { action: 'reset_password', channel: 'email', email, otpCode, otpToken: state.resetOtpToken, new_password: newPassword }
+            : { action: 'reset_password', channel: 'sms', phone, otpCode, otpToken: state.resetOtpToken, new_password: newPassword };
+          await apiFetch('/api/auth', { method: 'POST', body: payload });
           state.resetOtpToken = null;
           document.getElementById('auth-reset-pane')?.classList.add('hidden');
           document.getElementById('reset-sms-status')?.classList.add('hidden');
           const signinPhoneEl = document.getElementById('signin-phone');
-          if (signinPhoneEl && rawResetPhone) signinPhoneEl.value = rawResetPhone;
+          if (ch === 'sms' && signinPhoneEl && rawResetPhone) signinPhoneEl.value = rawResetPhone;
           const pwEl = document.getElementById('signin-password');
           if (pwEl) pwEl.value = newPassword;
           const resetOtpEl = document.getElementById('reset-otp');

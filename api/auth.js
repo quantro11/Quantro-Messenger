@@ -24,6 +24,7 @@ import {
   signOAuthStateToken,
   signSessionToken,
   validateDisplayName,
+  validateEmail,
   validatePhone,
   validateSafeText,
   validateUsername,
@@ -37,7 +38,7 @@ import {
   refreshSupabaseSession,
   signOutSupabaseSession,
 } from './_supabase.js';
-import { getSmsProviderStatus, verifyOtpChallenge } from './otp.js';
+import { getEmailProviderStatus, getSmsProviderStatus, verifyOtpChallenge } from './otp.js';
 
 // ---------------- Server-Side Google OAuth 2.0 + PKCE (S256) + Nonce (v26) ----------------
 
@@ -264,6 +265,7 @@ async function consumeVerifiedOtpSingleUse(check, sbAccess = null) {
 // In-memory store for non-DB test environments to verify password, revocation & duplicate-register enforcement
 const localPasswordHashes = new Map();
 const localRegisteredPhones = new Set();
+const localEmailToPhone = new Map();
 const localSessionVersions = new Map();
 
 function getLocalSessionVersion(phone) {
@@ -483,9 +485,12 @@ export default async function handler(req, res) {
   }
 
   const smsStatus = getSmsProviderStatus();
+  const emailStatus = getEmailProviderStatus();
   const googleCfg = getGoogleOAuthConfig(req);
   const authCapabilities = {
     googleOAuthConfigured: googleCfg.configured,
+    emailOtpConfigured: emailStatus.configured,
+    emailProvider: emailStatus.provider,
     smsProviderConfigured: smsStatus.configured,
     smsProvider: smsStatus.provider,
   };
@@ -650,28 +655,43 @@ export default async function handler(req, res) {
     }
   }
 
-  // OTP-verified Password Reset ("Şifremi Unuttum") — strictly requires single-use SMS-verified 6-digit OTP!
+  // OTP-verified Password Reset ("Şifremi Unuttum") — supports BOTH free Email OTP & SMS OTP (single-use verified!)
   if (action === 'reset_password') {
-    const phone = validatePhone(body.phone);
-    if (!phone) return res.status(400).json({ ok: false, error: 'Geçersiz telefon numarası formatı (+905xxxxxxxxx)' });
+    const isEmailReset = body.channel === 'email' || (Boolean(body.email) && !body.phone);
+    const email = isEmailReset ? validateEmail(body.email) : null;
+    const phone = !isEmailReset ? validatePhone(body.phone) : null;
+    if (isEmailReset && !email) {
+      return res.status(400).json({ ok: false, error: 'Geçersiz e-posta adresi formatı (ör. ad@gmail.com)' });
+    }
+    if (!isEmailReset && !phone) {
+      return res.status(400).json({ ok: false, error: 'Geçersiz telefon numarası formatı (+905xxxxxxxxx)' });
+    }
+    const lockKey = isEmailReset ? `email:${email}` : phone;
 
-    const lock = await checkAccountLockoutDistributed(phone);
+    const lock = await checkAccountLockoutDistributed(lockKey);
     if (lock.locked) {
       res.setHeader('Retry-After', String(lock.retryAfterSec));
       return res.status(429).json({ ok: false, code: 'ACCOUNT_LOCKED', error: `Çok fazla deneme. ${lock.retryAfterSec} saniye sonra tekrar deneyin.` });
     }
 
     const check = verifyOtpChallenge({
-      phone,
+      phone: isEmailReset ? null : phone,
+      email: isEmailReset ? email : null,
       code: body.otpCode,
       token: body.otpToken,
       expectedPurpose: 'reset_password',
-      requireSmsInProd: true,
+      requireRealDeliveryInProd: true,
     });
     if (!check.valid) {
-      await recordAccountFailureDistributed(phone);
-      logSecurityEvent('password_reset_otp_failed', { phone, reason: check.reason, ip: getClientIp(req) });
-      return res.status(401).json({ ok: false, code: 'OTP_REQUIRED', error: 'Şifre sıfırlamak için geçerli 6 haneli SMS doğrulama kodu gereklidir.' });
+      await recordAccountFailureDistributed(lockKey);
+      logSecurityEvent('password_reset_otp_failed', { channel: isEmailReset ? 'email' : 'sms', reason: check.reason, ip: getClientIp(req) });
+      return res.status(401).json({
+        ok: false,
+        code: 'OTP_REQUIRED',
+        error: isEmailReset
+          ? 'Şifre sıfırlamak için geçerli 6 haneli e-posta doğrulama kodu gereklidir.'
+          : 'Şifre sıfırlamak için geçerli 6 haneli SMS doğrulama kodu gereklidir.',
+      });
     }
 
     let newHash;
@@ -683,42 +703,56 @@ export default async function handler(req, res) {
 
     if (!dbCfg.configured) {
       if (!(await consumeVerifiedOtpSingleUse(check, null))) {
-        return res.status(401).json({ ok: false, code: 'OTP_REPLAYED', error: 'Bu doğrulama kodu daha önce kullanıldı. Yeni bir SMS kodu isteyin.' });
+        return res.status(401).json({ ok: false, code: 'OTP_REPLAYED', error: 'Bu doğrulama kodu daha önce kullanıldı. Yeni bir kod isteyin.' });
       }
-      if (!localRegisteredPhones.has(phone) && !localPasswordHashes.has(phone)) {
-        return res.status(404).json({ ok: false, code: 'ACCOUNT_NOT_FOUND', error: 'Bu numara ile kayıtlı hesap bulunamadı.' });
+      const targetPhone = isEmailReset ? localEmailToPhone.get(email) : phone;
+      if (!targetPhone || (!localRegisteredPhones.has(targetPhone) && !localPasswordHashes.has(targetPhone))) {
+        return res.status(404).json({
+          ok: false,
+          code: 'ACCOUNT_NOT_FOUND',
+          error: isEmailReset ? 'Bu e-posta adresi ile kayıtlı hesap bulunamadı.' : 'Bu numara ile kayıtlı hesap bulunamadı.',
+        });
       }
-      localPasswordHashes.set(phone, newHash);
-      const nextSv = bumpLocalSessionVersion(phone);
-      await clearAccountFailuresDistributed(phone);
-      logSecurityEvent('password_reset_verified', { phone, sv: nextSv, ip: getClientIp(req) });
-      return res.status(200).json({ ok: true, reset: true, session_version: nextSv });
+      localPasswordHashes.set(targetPhone, newHash);
+      const nextSv = bumpLocalSessionVersion(targetPhone);
+      await clearAccountFailuresDistributed(lockKey);
+      logSecurityEvent('password_reset_verified', { channel: isEmailReset ? 'email' : 'sms', sv: nextSv, ip: getClientIp(req) });
+      return res.status(200).json({ ok: true, reset: true, channel: isEmailReset ? 'email' : 'sms', session_version: nextSv });
     }
 
     try {
       const sbAuth = await createAnonymousSupabaseSession();
       if (!(await consumeVerifiedOtpSingleUse(check, sbAuth.accessToken))) {
-        return res.status(401).json({ ok: false, code: 'OTP_REPLAYED', error: 'Bu doğrulama kodu daha önce kullanıldı. Yeni bir SMS kodu isteyin.' });
+        return res.status(401).json({ ok: false, code: 'OTP_REPLAYED', error: 'Bu doğrulama kodu daha önce kullanıldı. Yeni bir kod isteyin.' });
       }
-      const rpcParams = { p_identifier: phone, p_new_password_hash: newHash };
+      const rpcName = isEmailReset ? 'reset_account_password_by_email' : 'reset_account_password_by_identifier';
+      const rpcParams = isEmailReset
+        ? { p_email: email, p_new_password_hash: newHash }
+        : { p_identifier: phone, p_new_password_hash: newHash };
       let nextSvRaw;
       try {
-        nextSvRaw = await callSupabaseRpc('reset_account_password_by_identifier', rpcParams, sbAuth.accessToken);
+        nextSvRaw = await callSupabaseRpc(rpcName, rpcParams, sbAuth.accessToken);
       } catch (firstErr) {
         if (String(firstErr?.message || '').toLowerCase().includes('schema cache')) {
           await new Promise((r) => setTimeout(r, 450));
-          nextSvRaw = await callSupabaseRpc('reset_account_password_by_identifier', rpcParams, sbAuth.accessToken);
+          nextSvRaw = await callSupabaseRpc(rpcName, rpcParams, sbAuth.accessToken);
         } else {
           throw firstErr;
         }
       }
       const nextSv = Number(nextSvRaw) || 2;
-      await clearAccountFailuresDistributed(phone);
-      logSecurityEvent('password_reset_verified', { phone, sv: nextSv, ip: getClientIp(req) });
-      return res.status(200).json({ ok: true, reset: true, session_version: nextSv });
+      await clearAccountFailuresDistributed(lockKey);
+      logSecurityEvent('password_reset_verified', { channel: isEmailReset ? 'email' : 'sms', sv: nextSv, ip: getClientIp(req) });
+      return res.status(200).json({ ok: true, reset: true, channel: isEmailReset ? 'email' : 'sms', session_version: nextSv });
     } catch (err) {
       if (String(err?.message || '').includes('account_not_found')) {
-        return res.status(404).json({ ok: false, code: 'ACCOUNT_NOT_FOUND', error: 'Bu numara ile kayıtlı hesap bulunamadı.' });
+        return res.status(404).json({
+          ok: false,
+          code: 'ACCOUNT_NOT_FOUND',
+          error: isEmailReset
+            ? 'Bu e-posta adresine bağlı kayıtlı hesap bulunamadı. Hesabınızda kurtarma e-postası tanımlı olduğundan emin olun.'
+            : 'Bu numara ile kayıtlı hesap bulunamadı.',
+        });
       }
       return res.status(502).json({ ok: false, error: err.message || 'Şifre sıfırlanamadı.' });
     }
@@ -899,6 +933,13 @@ export default async function handler(req, res) {
     }
 
     const about = body.about !== undefined ? (validateSafeText(String(body.about).trim() || ' ', 140) || null) : null;
+    const rawRecEmail = body.recovery_email !== undefined ? body.recovery_email : body.email;
+    const recoveryEmail = rawRecEmail !== undefined && rawRecEmail !== null && String(rawRecEmail).trim() !== ''
+      ? validateEmail(rawRecEmail)
+      : null;
+    if (rawRecEmail !== undefined && rawRecEmail !== null && String(rawRecEmail).trim() !== '' && !recoveryEmail) {
+      return res.status(400).json({ ok: false, error: 'Geçersiz kurtarma e-posta adresi formatı (ör. ad@gmail.com)' });
+    }
 
     let passwordHash = null;
     const rawPw = body.password !== undefined && body.password !== null ? String(body.password) : '';
@@ -961,7 +1002,10 @@ export default async function handler(req, res) {
           });
         }
       }
-      if (action === 'register') localRegisteredPhones.add(phone);
+      if (action === 'register') {
+        localRegisteredPhones.add(phone);
+        if (recoveryEmail) localEmailToPhone.set(recoveryEmail, phone);
+      }
       if (passwordHash && !localPasswordHashes.has(phone)) localPasswordHashes.set(phone, passwordHash);
       const token = signSessionToken({ uid: 'local-test-uid', phone, name, otp: otpVerified, sv: getLocalSessionVersion(phone) });
       res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
@@ -974,6 +1018,7 @@ export default async function handler(req, res) {
           username: username || null,
           about: about || 'Müsait',
           avatar_data: avatarData || null,
+          recovery_email: recoveryEmail || null,
           identifier: phone,
           otp_verified: otpVerified,
         },
@@ -1030,15 +1075,15 @@ export default async function handler(req, res) {
         } catch { /* non-fatal if schema migrating */ }
       }
 
-      // Save first-time profile details (@username, avatar, about) atomically
-      if (username || avatarData || about) {
+      // Save first-time profile details (@username, avatar, about, recovery_email) atomically
+      if (username || avatarData || about || recoveryEmail) {
         try {
           userRow = await callSupabaseRpc('update_my_profile_ext', {
             p_display_name: name,
             p_username: username || null,
             p_about: about || null,
             p_avatar_data: avatarData || null,
-            p_recovery_email: null,
+            p_recovery_email: recoveryEmail || null,
           }, sbAuth.accessToken);
         } catch (profErr) {
           if (String(profErr?.message || '').toLowerCase().includes('duplicate') || String(profErr?.message || '').toLowerCase().includes('unique')) {

@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { callSupabaseRpc, createAnonymousSupabaseSession, getSupabaseConfig } from './_supabase.js';
-import { getSmsProviderStatus } from './otp.js';
+import { getEmailProviderStatus, getSmsProviderStatus } from './otp.js';
 import { buildIceConfig } from './realtime.js';
 
 function verifyCronSecret(req) {
@@ -47,6 +47,7 @@ export default function handler(req, res) {
 
   const db = getSupabaseConfig();
   const sms = getSmsProviderStatus();
+  const emailOtp = getEmailProviderStatus();
   const ice = buildIceConfig();
 
   res.setHeader('Cache-Control', 'no-store');
@@ -74,6 +75,7 @@ export default function handler(req, res) {
       chunked_e2ee_max_mb: 50,
       turn_configured: ice.hasTurn,
       sms_provider_configured: sms.configured,
+      email_otp_provider_configured: emailOtp.configured,
       google_oauth_configured: Boolean((process.env.GOOGLE_CLIENT_ID || '').trim() && (process.env.GOOGLE_CLIENT_SECRET || '').trim()),
       otp_preview_disabled_in_prod: true,
       vapid_push_configured: Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY),
