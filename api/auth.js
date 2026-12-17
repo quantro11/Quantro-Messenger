@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify as verifyCryptoSignature } from 'node:crypto';
 import {
   OAUTH_STATE_COOKIE_NAME,
   applySecurityHeaders,
@@ -111,6 +111,68 @@ export function decodeAndVerifyGoogleIdTokenClaims(idToken, { expectedAud, expec
     };
   } catch {
     return { valid: false, reason: 'invalid_payload' };
+  }
+}
+
+// Cached Google OIDC JWKS public keys for RS256 native Android Credential Manager ID token verification
+let cachedGoogleJwks = { keys: [], expiresAt: 0 };
+
+async function fetchGoogleJwksKeys(forceRefresh = false, fetchImpl = globalThis.fetch) {
+  const now = Date.now();
+  if (!forceRefresh && cachedGoogleJwks.keys.length > 0 && now < cachedGoogleJwks.expiresAt) {
+    return cachedGoogleJwks.keys;
+  }
+  const resp = await fetchImpl('https://www.googleapis.com/oauth2/v3/certs', {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  if (!resp.ok) throw new Error(`Google JWKS fetch failed (${resp.status})`);
+  const data = await resp.json();
+  const keys = Array.isArray(data?.keys) ? data.keys : [];
+  if (!keys.length) throw new Error('Google JWKS returned empty key set');
+  let maxAgeSec = 3600;
+  const cc = String(resp.headers?.get?.('cache-control') || '');
+  const m = cc.match(/max-age=(\d+)/i);
+  if (m) maxAgeSec = Math.max(300, Math.min(21600, Number(m[1]) || 3600));
+  cachedGoogleJwks = { keys, expiresAt: now + maxAgeSec * 1000 };
+  return keys;
+}
+
+export async function verifyGoogleIdTokenCryptographically(
+  idToken,
+  { expectedAud, expectedNonce, nowSec = Math.floor(Date.now() / 1000), fetchImpl = globalThis.fetch } = {},
+) {
+  if (typeof idToken !== 'string') return { valid: false, reason: 'missing_id_token' };
+  const parts = idToken.split('.');
+  if (parts.length !== 3) return { valid: false, reason: 'malformed_jwt' };
+  let header;
+  try {
+    header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+  } catch {
+    return { valid: false, reason: 'invalid_header' };
+  }
+  if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid.trim()) {
+    return { valid: false, reason: 'unsupported_alg_or_kid' };
+  }
+  const claims = decodeAndVerifyGoogleIdTokenClaims(idToken, { expectedAud, expectedNonce, nowSec });
+  if (!claims.valid) return claims;
+
+  try {
+    let keys = await fetchGoogleJwksKeys(false, fetchImpl);
+    let jwk = keys.find((k) => k && k.kid === header.kid && k.kty === 'RSA');
+    if (!jwk) {
+      keys = await fetchGoogleJwksKeys(true, fetchImpl);
+      jwk = keys.find((k) => k && k.kid === header.kid && k.kty === 'RSA');
+    }
+    if (!jwk) return { valid: false, reason: 'unknown_kid' };
+    const pubKey = createPublicKey({ key: jwk, format: 'jwk' });
+    const signingInput = Buffer.from(`${parts[0]}.${parts[1]}`, 'ascii');
+    const sigBuf = Buffer.from(parts[2], 'base64url');
+    const sigOk = verifyCryptoSignature('RSA-SHA256', signingInput, pubKey, sigBuf);
+    if (!sigOk) return { valid: false, reason: 'invalid_signature' };
+    return claims;
+  } catch {
+    return { valid: false, reason: 'jwks_verification_failed' };
   }
 }
 
@@ -604,6 +666,133 @@ export default async function handler(req, res) {
     }
     res.setHeader('Set-Cookie', buildClearCookieHeader(isHttps));
     return res.status(200).json({ ok: true, authenticated: false });
+  }
+
+  // Native Android Credential Manager (Zero-Chrome In-App Google Sign-In) Step 1: Issue server-bound nonce cookie
+  if (action === 'google_native_nonce') {
+    const cfg = getGoogleOAuthConfig(req);
+    if (!cfg.configured) {
+      return res.status(503).json({
+        ok: false,
+        code: 'GOOGLE_OAUTH_NOT_CONFIGURED',
+        error: 'Google ile giriş sunucuda yapılandırılmamış.',
+      });
+    }
+    const rawNonce = randomBytes(24).toString('base64url');
+    const nonceHash = createHash('sha256').update(rawNonce).digest('hex');
+    const stateCookie = signOAuthStateToken({
+      state: 'native_id_token',
+      nonce: nonceHash,
+      verifier: rawNonce,
+      client: 'android_native',
+      returnTo: '/',
+    });
+    res.setHeader('Set-Cookie', buildOAuthStateCookieHeader(stateCookie, isHttps));
+    return res.status(200).json({
+      ok: true,
+      clientId: cfg.clientId,
+      nonceHash,
+    });
+  }
+
+  // Native Android Credential Manager Step 2: Cryptographically verify RS256 Google ID Token against Google JWKS
+  if (action === 'google_native_login') {
+    const clearOAuth = buildClearOAuthStateCookieHeader(isHttps);
+    const cfg = getGoogleOAuthConfig(req);
+    if (!cfg.configured) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      return res.status(503).json({ ok: false, code: 'GOOGLE_OAUTH_NOT_CONFIGURED', error: 'Google ile giriş sunucuda yapılandırılmamış.' });
+    }
+    const idToken = typeof body.id_token === 'string' ? body.id_token.trim() : '';
+    if (!idToken || idToken.length > 8192) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      return res.status(400).json({ ok: false, error: 'Geçersiz Google kimlik jetonu.' });
+    }
+    const cookies = parseCookies(req.headers?.cookie || '');
+    const saved = verifyOAuthStateToken(cookies[OAUTH_STATE_COOKIE_NAME]);
+    if (!saved || saved.state !== 'native_id_token' || !saved.nonce) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      logSecurityEvent('google_native_invalid_nonce', { ip: getClientIp(req) });
+      return res.status(401).json({ ok: false, code: 'GOOGLE_NONCE_EXPIRED', error: 'Google doğrulama oturumu zaman aşımına uğradı. Tekrar deneyin.' });
+    }
+    const verified = await verifyGoogleIdTokenCryptographically(idToken, {
+      expectedAud: cfg.clientId,
+      expectedNonce: saved.nonce,
+    });
+    if (!verified.valid) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      logSecurityEvent('google_native_token_rejected', { reason: verified.reason, ip: getClientIp(req) });
+      return res.status(401).json({ ok: false, code: 'GOOGLE_TOKEN_INVALID', error: 'Google kimlik doğrulaması başarısız oldu.' });
+    }
+    const tokenDigest = createHash('sha256').update(idToken).digest('hex').slice(0, 32);
+    const freshUse = await consumeOtpJtiDistributed(`gid_${tokenDigest}`, 3600);
+    if (!freshUse) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      return res.status(401).json({ ok: false, code: 'GOOGLE_TOKEN_REPLAYED', error: 'Bu Google giriş jetonu daha önce kullanıldı.' });
+    }
+
+    const googleIdentifier = `google:${verified.sub}`;
+    let userRow = null;
+    let sbAccess = null;
+    let sbRefresh = null;
+
+    if (dbCfg.configured) {
+      try {
+        const sbAuth = await createAnonymousSupabaseSession();
+        sbAccess = sbAuth.accessToken;
+        sbRefresh = sbAuth.refreshToken;
+        const rpcParams = {
+          p_google_sub: verified.sub,
+          p_email: verified.email,
+          p_display_name: verified.name,
+          p_avatar_data: null,
+        };
+        try {
+          userRow = await callSupabaseRpc('chat_login_google', rpcParams, sbAccess);
+        } catch (firstErr) {
+          if (String(firstErr?.message || '').toLowerCase().includes('schema cache')) {
+            await new Promise((r) => setTimeout(r, 450));
+            userRow = await callSupabaseRpc('chat_login_google', rpcParams, sbAccess);
+          } else {
+            throw firstErr;
+          }
+        }
+      } catch (dbErr) {
+        res.setHeader('Set-Cookie', clearOAuth);
+        logSecurityEvent('google_native_db_error', { reason: String(dbErr?.message || '').slice(0, 80), ip: getClientIp(req) });
+        return res.status(502).json({ ok: false, code: 'GOOGLE_DB_ERROR', error: 'Google hesabınız kaydedilirken geçici bir veritabanı hatası oluştu.' });
+      }
+    } else {
+      if (process.env.VERCEL === '1') {
+        res.setHeader('Set-Cookie', clearOAuth);
+        return res.status(503).json({ ok: false, error: 'Veritabanı yapılandırılmamış.' });
+      }
+      userRow = {
+        id: `google-local-${verified.sub.slice(0, 12)}`,
+        identifier: googleIdentifier,
+        display_name: verified.name,
+        google_email: verified.email,
+        auth_provider: 'google',
+        session_version: 1,
+      };
+    }
+
+    const sessionToken = signSessionToken({
+      uid: userRow.id,
+      phone: userRow.identifier || googleIdentifier,
+      name: userRow.display_name || verified.name,
+      otp: true,
+      sv: Number(userRow.session_version || 1),
+      sbAccess,
+      sbRefresh,
+    });
+    res.setHeader('Set-Cookie', [buildSetCookieHeader(sessionToken, isHttps), clearOAuth]);
+    logSecurityEvent('google_oauth_login_ok', { client: 'android_native', ip: getClientIp(req) });
+    return res.status(200).json({
+      ok: true,
+      authenticated: true,
+      user: sanitizeUserRow(userRow),
+    });
   }
 
   // Single-use 90s AES-256-GCM handoff redemption for Android APK Chrome -> WebView Google OAuth return

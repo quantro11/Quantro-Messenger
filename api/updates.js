@@ -32,8 +32,8 @@ const OTA_CORE_ASSETS = [
 ];
 
 const FALLBACK_MANIFEST = Object.freeze({
-  latest_version: '25.3.0',
-  version_code: 25300,
+  latest_version: '25.4.0',
+  version_code: 25400,
   release_date: '2026-12-17',
   channel: 'stable',
   min_supported_version: '10.0.0',
@@ -42,28 +42,38 @@ const FALLBACK_MANIFEST = Object.freeze({
   landing_url: 'https://quantro-messenger-site.vercel.app',
   github_release_url: 'https://github.com/quantro11/Quantro-Messenger/releases',
   ota: {
-    version: '25.3.0',
-    build_id: 'v25.3.0',
+    version: '25.4.0',
+    build_id: 'v25.4.0',
     requires_apk_update: false,
     assets: OTA_CORE_ASSETS,
   },
   apk: {
-    filename: 'quantro-messenger-v25.3.0.apk',
-    url: '/downloads/quantro-messenger-v25.3.0.apk',
+    filename: 'quantro-messenger-v25.4.0.apk',
+    url: '/downloads/quantro-messenger-v25.4.0.apk',
     latest_url: '/downloads/quantro-messenger-latest.apk',
     package_id: 'com.quantro.messenger',
     size_bytes: 70465,
     size_label: '68.8 KB',
-    sha256: 'b198166f2bc53a181ca3c89cbd61c2edbe9ef7c128a33748746a34c81a6c1a34',
+    sha256: '96e50a3c9957a4b024ab6413c0e65afa56422588eb3c3a543a76e31283bc85a2',
     min_android: 'Android 8.0+ (API 26)',
     target_android: 'Android 14 (API 34)',
     signed_schemes: ['APK Signature v2', 'APK Signature v3'],
   },
   web: {
-    version: '25.3.0',
-    sw_cache: 'quantro-messenger-v25.3.0',
+    version: '25.4.0',
+    sw_cache: 'quantro-messenger-v25.4.0',
   },
   releases: [
+    {
+      version: '25.4.0',
+      version_code: 25400,
+      date: '2026-12-17',
+      title: 'Sıfır-Chrome %100 Uygulama İçi Yerel Google Girişi (Android Credential Manager + RS256 JWKS)',
+      highlights: [
+        'Chrome penceresi açmadan doğrudan uygulama içi Android Credential Manager Google alt kartı',
+        'Sunucuda gerçek RS256 Google JWKS imza doğrulaması ve tek kullanımlık nonce koruması',
+      ],
+    },
     {
       version: '25.3.0',
       version_code: 25300,

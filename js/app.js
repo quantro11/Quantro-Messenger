@@ -550,6 +550,65 @@ if (typeof window !== 'undefined') {
       openQuantroGoogleSheet('Doğrulama tamamlanmadı. Aşağıdan tekrar deneyebilirsiniz.', String(detail || ''));
     }
   };
+
+  window.__quantroGoogleNativeToken = async (idToken, email) => {
+    try {
+      clearError('auth-error');
+      openQuantroGoogleSheet('Google hesabınız güvenle doğrulanıyor...', String(email || ''));
+      const res = await apiFetch('/api/auth', {
+        method: 'POST',
+        body: { action: 'google_native_login', id_token: String(idToken || '') },
+      });
+      if (!res?.ok || !res?.user) {
+        throw new Error(res?.error || 'Google kimlik doğrulaması tamamlanamadı.');
+      }
+      try { window.QuantroAndroid?.flushCookies?.(); } catch { /* ignore */ }
+      closeQuantroGoogleSheet();
+      state.demoMode = false;
+      state.user = res.user;
+      state.otpVerified = true;
+      identityReadyPromise = identityReadyPromise || initQuantumIdentity(4096).catch(() => {});
+      await loadRooms().catch(() => {});
+      await enterMainScreen();
+      setTimeout(() => showAppToast('Google hesabınla güvenle giriş yapıldı.'), 400);
+    } catch (err) {
+      closeQuantroGoogleSheet();
+      const msg = err?.message || 'Google ile giriş tamamlanamadı. Lütfen tekrar deneyin.';
+      showError('auth-error', msg);
+      try { showAppToast(msg); } catch { /* ignore */ }
+    }
+  };
+}
+
+async function startQuantroGoogleSignInFlow() {
+  clearError('auth-error');
+  openQuantroGoogleSheet('Cihazınızdaki Gmail hesapları açılıyor...', '');
+  if (typeof window !== 'undefined' && window.QuantroAndroid) {
+    if (typeof window.QuantroAndroid.startNativeGoogleSignIn === 'function') {
+      try {
+        const nonceRes = await apiFetch('/api/auth', { method: 'POST', body: { action: 'google_native_nonce' } });
+        if (nonceRes?.ok && nonceRes?.clientId && nonceRes?.nonceHash) {
+          window.QuantroAndroid.startNativeGoogleSignIn(nonceRes.clientId, nonceRes.nonceHash);
+          return;
+        }
+      } catch {
+        // Fall through cleanly to native picker / OAuth sheet
+      }
+    }
+    if (typeof window.QuantroAndroid.openNativeGooglePicker === 'function') {
+      window.QuantroAndroid.openNativeGooglePicker();
+      return;
+    }
+    if (typeof window.QuantroAndroid.openGoogleOAuthSheet === 'function') {
+      window.QuantroAndroid.openGoogleOAuthSheet('https://quantro-messenger.vercel.app/api/auth?action=google_start&client=android_tab');
+      return;
+    }
+    if (typeof window.QuantroAndroid.openExternalUrl === 'function') {
+      window.QuantroAndroid.openExternalUrl('https://quantro-messenger.vercel.app/api/auth?action=google_start&client=android');
+      return;
+    }
+  }
+  window.location.assign('/api/auth?action=google_start');
 }
 
 function startOtpCountdown(btn, seconds, idleLabel, timerKind) {
@@ -5131,23 +5190,7 @@ function setupEventDelegation() {
       case 'auth-mode': return setAuthMode(arg);
       case 'google-oauth':
       case 'google-oauth-retry': {
-        clearError('auth-error');
-        openQuantroGoogleSheet('Cihazınızdaki Gmail hesapları açılıyor...', '');
-        if (typeof window !== 'undefined' && window.QuantroAndroid) {
-          if (typeof window.QuantroAndroid.openNativeGooglePicker === 'function') {
-            window.QuantroAndroid.openNativeGooglePicker();
-            return;
-          }
-          if (typeof window.QuantroAndroid.openGoogleOAuthSheet === 'function') {
-            window.QuantroAndroid.openGoogleOAuthSheet('https://quantro-messenger.vercel.app/api/auth?action=google_start&client=android_tab');
-            return;
-          }
-          if (typeof window.QuantroAndroid.openExternalUrl === 'function') {
-            window.QuantroAndroid.openExternalUrl('https://quantro-messenger.vercel.app/api/auth?action=google_start&client=android');
-            return;
-          }
-        }
-        window.location.assign('/api/auth?action=google_start');
+        void startQuantroGoogleSignInFlow();
         return;
       }
       case 'google-oauth-web-sheet': {

@@ -8,12 +8,20 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.credentials.Credential;
+import android.credentials.CredentialManager;
+import android.credentials.CredentialOption;
+import android.credentials.GetCredentialException;
+import android.credentials.GetCredentialRequest;
+import android.credentials.GetCredentialResponse;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.OutcomeReceiver;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.WindowManager;
@@ -48,9 +56,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Quantro Messenger Android Host Activity (v25.3.0)
+ * Quantro Messenger Android Host Activity (v25.4.0)
  * - Hardened obsidian WebView hosting https://quantro-messenger.vercel.app
- * - Native Android Google Account Picker (AccountManager) + In-App Partial Custom Tab OAuth 2.0 (RFC 8252) + quantro://oauth instant return
+ * - Zero-Chrome Native In-App Google Sign-In via Android Credential Manager (API 34+) + RS256 ID Token verification
+ * - Automatic fallback to Native AccountManager Picker + Partial Custom Tab OAuth 2.0 (RFC 8252) on API 26-33
  * - WebRTC HD camera/microphone + screen keep-awake during active calls
  * - Native Android Notification Channels (WhatsApp-grade MessagingStyle, Direct Reply, Full-Screen Incoming Calls)
  * - Background Sync Foreground Service for lock-screen & other-app delivery
@@ -442,6 +451,121 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void emitGoogleNativeToken(final String idToken, final String email) {
+        mainHandler.post(() -> {
+            if (webView == null) return;
+            String js = "if(typeof window.__quantroGoogleNativeToken==='function'){window.__quantroGoogleNativeToken(\""
+                    + escapeJson(idToken) + "\",\"" + escapeJson(email) + "\");}";
+            webView.evaluateJavascript(js, null);
+        });
+    }
+
+    /**
+     * Isolated API 34+ helper class so Android 8-13 (API 26-33) ART class verification
+     * never touches android.credentials.CredentialManager on older OS builds.
+     */
+    private static final class Api34GoogleCredentialHelper {
+        private static final String TYPE_GOOGLE_ID_TOKEN_CREDENTIAL =
+                "com.google.android.libraries.identity.googleid.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL";
+        private static final String TYPE_GOOGLE_ID_TOKEN_SIWG_CREDENTIAL =
+                "com.google.android.libraries.identity.googleid.TYPE_GOOGLE_ID_TOKEN_SIWG_CREDENTIAL";
+        private static final String BUNDLE_KEY_SUBTYPE =
+                "com.google.android.libraries.identity.googleid.BUNDLE_KEY_GOOGLE_ID_TOKEN_SUBTYPE";
+        private static final String BUNDLE_KEY_SIWG_CLIENT_ID =
+                "com.google.android.libraries.identity.googleid.siwg.BUNDLE_KEY_SERVER_CLIENT_ID";
+        private static final String BUNDLE_KEY_SIWG_NONCE =
+                "com.google.android.libraries.identity.googleid.siwg.BUNDLE_KEY_NONCE";
+        private static final String BUNDLE_KEY_SIWG_HOSTED_DOMAIN =
+                "com.google.android.libraries.identity.googleid.siwg.BUNDLE_KEY_HOSTED_DOMAIN_FILTER";
+        private static final String BUNDLE_KEY_SIWG_AUTO_SELECT =
+                "com.google.android.libraries.identity.googleid.siwg.BUNDLE_KEY_AUTO_SELECT_ENABLED";
+        private static final String BUNDLE_KEY_ID_TOKEN =
+                "com.google.android.libraries.identity.googleid.BUNDLE_KEY_ID_TOKEN";
+        private static final String BUNDLE_KEY_ID =
+                "com.google.android.libraries.identity.googleid.BUNDLE_KEY_ID";
+
+        private static Bundle buildSiwgBundle(String serverClientId, String nonceHash) {
+            Bundle b = new Bundle();
+            b.putString(BUNDLE_KEY_SIWG_CLIENT_ID, serverClientId);
+            b.putString(BUNDLE_KEY_SIWG_NONCE, nonceHash);
+            b.putString(BUNDLE_KEY_SIWG_HOSTED_DOMAIN, null);
+            b.putBoolean(BUNDLE_KEY_SIWG_AUTO_SELECT, true);
+            b.putString(BUNDLE_KEY_SUBTYPE, TYPE_GOOGLE_ID_TOKEN_SIWG_CREDENTIAL);
+            b.putBoolean("androidx.credentials.BUNDLE_KEY_IS_AUTO_SELECT_ALLOWED", true);
+            return b;
+        }
+
+        static void launch(final MainActivity activity, final String serverClientId, final String nonceHash) {
+            try {
+                CredentialManager cm = activity.getSystemService(CredentialManager.class);
+                if (cm == null) {
+                    activity.launchNativeGoogleAccountPicker();
+                    return;
+                }
+                Bundle outer = new Bundle();
+                outer.putBoolean("androidx.credentials.BUNDLE_KEY_PREFER_IDENTITY_DOC_UI", false);
+                outer.putBoolean("androidx.credentials.BUNDLE_KEY_PREFER_IMMEDIATELY_AVAILABLE_CREDENTIALS", false);
+
+                CredentialOption option = new CredentialOption.Builder(
+                        TYPE_GOOGLE_ID_TOKEN_CREDENTIAL,
+                        buildSiwgBundle(serverClientId, nonceHash),
+                        buildSiwgBundle(serverClientId, nonceHash)
+                ).setIsSystemProviderRequired(true).build();
+
+                GetCredentialRequest req = new GetCredentialRequest.Builder(outer)
+                        .addCredentialOption(option)
+                        .build();
+
+                activity.emitGoogleAuthEvent("picking", "");
+                cm.getCredential(
+                        activity,
+                        req,
+                        new CancellationSignal(),
+                        activity.getMainExecutor(),
+                        new OutcomeReceiver<GetCredentialResponse, GetCredentialException>() {
+                            @Override
+                            public void onResult(GetCredentialResponse response) {
+                                try {
+                                    Credential cred = response != null ? response.getCredential() : null;
+                                    Bundle data = cred != null ? cred.getData() : null;
+                                    String idToken = data != null ? data.getString(BUNDLE_KEY_ID_TOKEN) : null;
+                                    String email = data != null ? data.getString(BUNDLE_KEY_ID) : "";
+                                    if (idToken != null && !idToken.trim().isEmpty()) {
+                                        activity.emitGoogleNativeToken(idToken.trim(), email != null ? email : "");
+                                        return;
+                                    }
+                                } catch (Exception ignored) { }
+                                activity.launchNativeGoogleAccountPicker();
+                            }
+
+                            @Override
+                            public void onError(GetCredentialException e) {
+                                String errType = (e != null && e.getType() != null) ? e.getType() : "";
+                                if (errType.contains("USER_CANCELED")) {
+                                    activity.emitGoogleAuthEvent("cancelled", "");
+                                    return;
+                                }
+                                // Fallback gracefully if Android OAuth Client SHA-1 is not yet added in Cloud Console
+                                activity.launchNativeGoogleAccountPicker();
+                            }
+                        }
+                );
+            } catch (Throwable t) {
+                activity.launchNativeGoogleAccountPicker();
+            }
+        }
+    }
+
+    private void launchZeroChromeGoogleSignIn(final String serverClientId, final String nonceHash) {
+        if (Build.VERSION.SDK_INT >= 34
+                && serverClientId != null && serverClientId.endsWith(".apps.googleusercontent.com")
+                && nonceHash != null && nonceHash.length() >= 16) {
+            Api34GoogleCredentialHelper.launch(this, serverClientId, nonceHash);
+            return;
+        }
+        launchNativeGoogleAccountPicker();
+    }
+
     private void launchNativeGoogleAccountPicker() {
         try {
             emitGoogleAuthEvent("picking", "");
@@ -463,9 +587,9 @@ public final class MainActivity extends Activity {
     private String getInstalledVersionName() {
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return pi.versionName != null ? pi.versionName : "25.3.0";
+            return pi.versionName != null ? pi.versionName : "25.4.0";
         } catch (Exception e) {
-            return "25.3.0";
+            return "25.4.0";
         }
     }
 
@@ -475,7 +599,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 28) return pi.getLongVersionCode();
             return pi.versionCode;
         } catch (Exception e) {
-            return 25300L;
+            return 25400L;
         }
     }
 
@@ -725,6 +849,16 @@ public final class MainActivity extends Activity {
                     stopService(new Intent(MainActivity.this, QuantroBackgroundService.class));
                 } catch (Exception ignored) { }
             });
+        }
+
+        @JavascriptInterface
+        public boolean supportsNativeGoogleCredentialManager() {
+            return Build.VERSION.SDK_INT >= 34;
+        }
+
+        @JavascriptInterface
+        public void startNativeGoogleSignIn(final String serverClientId, final String nonceHash) {
+            mainHandler.post(() -> launchZeroChromeGoogleSignIn(serverClientId, nonceHash));
         }
 
         @JavascriptInterface

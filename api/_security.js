@@ -508,7 +508,7 @@ export function signOAuthStateToken(payload, nowSec = Math.floor(Date.now() / 10
     state: String(payload.state || ''),
     nonce: String(payload.nonce || ''),
     verifier: String(payload.verifier || ''),
-    client: (payload.client === 'android_tab' || payload.client === 'android') ? payload.client : 'web',
+    client: (payload.client === 'android_native' || payload.client === 'android_tab' || payload.client === 'android') ? payload.client : 'web',
     returnTo: String(payload.returnTo || '/'),
     iat: nowSec,
     exp: nowSec + OAUTH_STATE_TTL_SEC,

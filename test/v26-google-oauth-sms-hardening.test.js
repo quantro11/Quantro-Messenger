@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign as signCrypto } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -6,6 +7,7 @@ import { describe, it } from 'node:test';
 import authHandler, {
   buildGoogleAuthorizationUrl,
   decodeAndVerifyGoogleIdTokenClaims,
+  verifyGoogleIdTokenCryptographically,
 } from '../api/auth.js';
 import otpHandler, {
   createEmailOtpChallenge,
@@ -449,6 +451,133 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       assert.ok(mainAct.includes('public void openGoogleOAuthSheet('));
       assert.ok(mainAct.includes('INITIAL_ACTIVITY_HEIGHT_PX'));
       assert.ok(mainAct.includes('startActivityForResult(customTab, REQ_GOOGLE_OAUTH)'));
+      assert.ok(mainAct.includes('public void startNativeGoogleSignIn('));
+      assert.ok(mainAct.includes('TYPE_GOOGLE_ID_TOKEN_SIWG_CREDENTIAL'));
+      assert.ok(mainAct.includes('BUNDLE_KEY_ID_TOKEN'));
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevCid === undefined) delete process.env.GOOGLE_CLIENT_ID; else process.env.GOOGLE_CLIENT_ID = prevCid;
+      if (prevCsec === undefined) delete process.env.GOOGLE_CLIENT_SECRET; else process.env.GOOGLE_CLIENT_SECRET = prevCsec;
+    }
+  });
+
+  it('7. Zero-Chrome Native Android Credential Manager (RS256 JWKS): verifies genuine Google JWT, blocks forged/wrong-nonce/replayed tokens', async () => {
+    const prevCid = process.env.GOOGLE_CLIENT_ID;
+    const prevCsec = process.env.GOOGLE_CLIENT_SECRET;
+    const origFetch = globalThis.fetch;
+    try {
+      process.env.GOOGLE_CLIENT_ID = '1234567890-native.apps.googleusercontent.com';
+      process.env.GOOGLE_CLIENT_SECRET = 'GOCSPX-native-secret-value';
+
+      const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const pubJwk = { ...publicKey.export({ format: 'jwk' }), kid: 'quantro-test-kid-1', alg: 'RS256', use: 'sig' };
+      const signJwt = (payload, kid = 'quantro-test-kid-1') => {
+        const hdr = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid })).toString('base64url');
+        const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+        const sig = signCrypto('RSA-SHA256', Buffer.from(`${hdr}.${body}`, 'ascii'), privateKey).toString('base64url');
+        return `${hdr}.${body}.${sig}`;
+      };
+
+      globalThis.fetch = async (url) => {
+        if (String(url) === 'https://www.googleapis.com/oauth2/v3/certs') {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'public, max-age=3600' },
+            async json() { return { keys: [pubJwk] }; },
+          };
+        }
+        return origFetch(url);
+      };
+
+      // Step 1: Request server-bound nonce + encrypted HttpOnly qrsa_oauth cookie
+      const nonceRes = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.15' },
+        body: { action: 'google_native_nonce' },
+      }, nonceRes);
+      assert.equal(nonceRes.statusCode, 200);
+      assert.equal(nonceRes.body.clientId, process.env.GOOGLE_CLIENT_ID);
+      assert.equal(nonceRes.body.nonceHash.length, 64);
+      const rawCookiePair = String(nonceRes.headers['set-cookie'] || '').split(';')[0];
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const validJwt = signJwt({
+        iss: 'https://accounts.google.com',
+        aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '11223344556677889900',
+        email: 'zerochrome@gmail.com',
+        email_verified: true,
+        name: 'Zero Chrome User',
+        nonce: nonceRes.body.nonceHash,
+        exp: nowSec + 3600,
+      });
+
+      // Tampered payload MUST fail RS256 verification
+      const tamperedParts = validJwt.split('.');
+      const forgedPayload = Buffer.from(JSON.stringify({
+        iss: 'https://accounts.google.com',
+        aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '99999999999999999999',
+        email: 'attacker@gmail.com',
+        email_verified: true,
+        nonce: nonceRes.body.nonceHash,
+        exp: nowSec + 3600,
+      })).toString('base64url');
+      const forgedJwt = `${tamperedParts[0]}.${forgedPayload}.${tamperedParts[2]}`;
+      const forgedCheck = await verifyGoogleIdTokenCryptographically(forgedJwt, {
+        expectedAud: process.env.GOOGLE_CLIENT_ID,
+        expectedNonce: nonceRes.body.nonceHash,
+      });
+      assert.equal(forgedCheck.valid, false);
+      assert.equal(forgedCheck.reason, 'invalid_signature');
+
+      // Wrong nonce MUST be rejected (401)
+      const wrongNonceJwt = signJwt({
+        iss: 'https://accounts.google.com',
+        aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '11223344556677889900',
+        email: 'zerochrome@gmail.com',
+        email_verified: true,
+        nonce: 'wrong_nonce_value',
+        exp: nowSec + 3600,
+      });
+      const wrongNonceRes = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: rawCookiePair },
+        socket: { remoteAddress: '10.26.0.15' },
+        body: { action: 'google_native_login', id_token: wrongNonceJwt },
+      }, wrongNonceRes);
+      assert.equal(wrongNonceRes.statusCode, 401);
+
+      // Genuine RS256 Google ID Token succeeds ONCE and issues 365-day HttpOnly session cookie
+      const okRes = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: rawCookiePair },
+        socket: { remoteAddress: '10.26.0.15' },
+        body: { action: 'google_native_login', id_token: validJwt },
+      }, okRes);
+      assert.equal(okRes.statusCode, 200);
+      assert.equal(okRes.body.authenticated, true);
+      assert.equal(okRes.body.user.google_email, 'zerochrome@gmail.com');
+      const outCookies = Array.isArray(okRes.headers['set-cookie']) ? okRes.headers['set-cookie'].join('\n') : String(okRes.headers['set-cookie'] || '');
+      assert.ok(outCookies.includes('qrsa_sess='));
+      assert.ok(outCookies.includes('SameSite=Strict'));
+
+      // Replaying the exact same signed Google ID Token MUST fail (401 GOOGLE_TOKEN_REPLAYED)
+      const replayRes = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: rawCookiePair },
+        socket: { remoteAddress: '10.26.0.15' },
+        body: { action: 'google_native_login', id_token: validJwt },
+      }, replayRes);
+      assert.equal(replayRes.statusCode, 401);
+      assert.equal(replayRes.body.code, 'GOOGLE_TOKEN_REPLAYED');
     } finally {
       globalThis.fetch = origFetch;
       if (prevCid === undefined) delete process.env.GOOGLE_CLIENT_ID; else process.env.GOOGLE_CLIENT_ID = prevCid;
