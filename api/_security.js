@@ -688,6 +688,54 @@ export function verifyPasswordResetGrantToken(token, nowSec = Math.floor(Date.no
   }
 }
 
+const GOOGLE_ONBOARDING_AAD = Buffer.from('QRSA-V27-GOOGLE-ONBOARDING', 'utf8');
+const GOOGLE_ONBOARDING_TTL_SEC = 600; // 10 minutes single-use
+
+export function signGoogleOnboardingToken(payload, nowSec = Math.floor(Date.now() / 1000)) {
+  const key = deriveCookieKey();
+  const iv = randomBytes(12);
+  const jti = randomBytes(12).toString('base64url');
+  const body = {
+    v: 1,
+    purpose: 'google_phone_onboarding',
+    jti,
+    sub: String(payload.sub || '').trim(),
+    email: String(payload.email || '').trim().toLowerCase(),
+    name: String(payload.name || '').trim().slice(0, 32),
+    iat: nowSec,
+    exp: nowSec + GOOGLE_ONBOARDING_TTL_SEC,
+  };
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(GOOGLE_ONBOARDING_AAD);
+  const ct = Buffer.concat([cipher.update(JSON.stringify(body), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${ct.toString('base64url')}`;
+}
+
+export function verifyGoogleOnboardingToken(token, nowSec = Math.floor(Date.now() / 1000)) {
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const key = deriveCookieKey();
+    const iv = Buffer.from(parts[0], 'base64url');
+    const tag = Buffer.from(parts[1], 'base64url');
+    const ct = Buffer.from(parts[2], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(GOOGLE_ONBOARDING_AAD);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(plain);
+    if (!parsed || parsed.v !== 1 || parsed.purpose !== 'google_phone_onboarding' || !parsed.jti || !parsed.sub || !parsed.email || !parsed.exp || nowSec > parsed.exp) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 // ---------------- Single-Use OTP Consumption & Per-Phone SMS Cooldown (v26) ----------------
 const consumedOtpJtis = new Map();
 const smsCooldowns = new Map();

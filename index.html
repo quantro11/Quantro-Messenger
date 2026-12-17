@@ -118,20 +118,22 @@
   </header>
   <main class="content">
     <div class="stage auth-card">
-      <button type="button" class="btn-google-oauth" id="google-oauth-btn" data-action="google-oauth">
-        <svg class="google-g-svg" viewBox="0 0 24 24" aria-hidden="true">
-          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"/>
-          <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3c-1.07.72-2.44 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.25v3.1A12 12 0 0 0 12 24z"/>
-          <path fill="#FBBC05" d="M5.25 14.27a7.21 7.21 0 0 1 0-4.54V6.63H1.25a12 12 0 0 0 0 10.74l4-3.1z"/>
-          <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.25 6.63l4 3.1C6.2 6.88 8.86 4.76 12 4.76z"/>
-        </svg>
-        <span>Google ile Devam Et</span>
-      </button>
-      <div class="auth-divider"><span>veya telefon numarası ile</span></div>
+      <div id="auth-entry-chrome">
+        <button type="button" class="btn-google-oauth" id="google-oauth-btn" data-action="google-oauth">
+          <svg class="google-g-svg" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3c-1.07.72-2.44 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.25v3.1A12 12 0 0 0 12 24z"/>
+            <path fill="#FBBC05" d="M5.25 14.27a7.21 7.21 0 0 1 0-4.54V6.63H1.25a12 12 0 0 0 0 10.74l4-3.1z"/>
+            <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.25 6.63l4 3.1C6.2 6.88 8.86 4.76 12 4.76z"/>
+          </svg>
+          <span>Google ile Devam Et</span>
+        </button>
+        <div class="auth-divider"><span>veya telefon numarası ile</span></div>
 
-      <div class="seg" role="tablist" aria-label="Kayıt veya giriş" style="margin-bottom:18px;">
-        <button type="button" id="auth-tab-register" class="active" role="tab" aria-selected="true" data-action="auth-mode" data-arg="register">İlk Kez Kayıt Ol</button>
-        <button type="button" id="auth-tab-signin" role="tab" aria-selected="false" data-action="auth-mode" data-arg="signin">Hesabım Var</button>
+        <div class="seg" role="tablist" aria-label="Kayıt veya giriş" style="margin-bottom:18px;">
+          <button type="button" id="auth-tab-register" class="active" role="tab" aria-selected="true" data-action="auth-mode" data-arg="register">İlk Kez Kayıt Ol</button>
+          <button type="button" id="auth-tab-signin" role="tab" aria-selected="false" data-action="auth-mode" data-arg="signin">Hesabım Var</button>
+        </div>
       </div>
 
       <!-- TAB 1: TEK SEFERLİK KAYIT EKRANI -->
@@ -243,6 +245,47 @@
 
           <button type="button" class="btn btn-primary" id="reset-submit" data-action="submit-reset-password" style="margin-top:12px;">Şifreyi Sıfırla</button>
         </div>
+      </div>
+
+      <!-- TAB 3: GOOGLE İLE GİRİŞTE ZORUNLU TELEFON BAĞLAMA / TEK KİMLİK EKRANI -->
+      <div id="google-onboarding-pane" class="hidden">
+        <div class="reset-verified-pill" id="gob-email-pill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+          <span id="gob-email-text">Google hesabı doğrulandı</span>
+        </div>
+
+        <h1 class="title" style="margin-top:4px;">Telefon Numaranı Bağla</h1>
+        <p class="subtitle" id="gob-subtitle">Numarasız çift hesap açılmaz. Telefon numaranı gir; kayıtlıysa Google hesabın mevcut hesabına bağlanır, yeniysen tek hesabın oluşturulur.</p>
+
+        <label class="field-label" for="gob-phone">Telefon Numarası (Zorunlu)</label>
+        <div class="input-prefix-wrap">
+          <span class="input-prefix">+90</span>
+          <input type="tel" id="gob-phone" placeholder="5xx xxx xx xx" inputmode="numeric" autocomplete="tel-national">
+        </div>
+
+        <div id="gob-new-fields">
+          <label class="field-label" for="gob-name">İsim Soyisim</label>
+          <input type="text" id="gob-name" placeholder="Örn: Faruk Yılmaz" maxlength="32" autocomplete="name">
+
+          <label class="field-label" for="gob-username">Kullanıcı Adı</label>
+          <div class="input-prefix-wrap">
+            <span class="input-prefix">@</span>
+            <input type="text" id="gob-username" placeholder="kullanici_adi" maxlength="24" autocomplete="username">
+          </div>
+
+          <label class="field-label" for="gob-password">Hesap Şifresi</label>
+          <input type="password" id="gob-password" placeholder="En az 8 karakter (harf ve rakam)" minlength="8" maxlength="128" autocomplete="new-password">
+        </div>
+
+        <div id="gob-merge-wrap" class="reset-pane-card hidden">
+          <div class="reset-pane-title">Mevcut Hesaba Bağla</div>
+          <p class="reset-pane-sub">Bu telefon numarası zaten kayıtlı. Çift hesap oluşturmadan Google hesabını bu numaraya bağlamak için mevcut hesap şifreni gir.</p>
+          <label class="field-label" for="gob-merge-password">Mevcut Hesap Şifresi</label>
+          <input type="password" id="gob-merge-password" placeholder="Mevcut Quantro şifren" maxlength="128" autocomplete="current-password">
+        </div>
+
+        <button type="button" class="btn btn-primary" id="gob-submit" data-action="submit-google-onboarding">Numarayı Bağla ve Devam Et</button>
+        <button type="button" class="link-btn" id="gob-cancel" data-action="cancel-google-onboarding">Vazgeç ve geri dön</button>
       </div>
 
       <div id="guest-invite-banner" class="invite-info-box hidden" style="margin-top:14px; border-color:var(--accent-border);">

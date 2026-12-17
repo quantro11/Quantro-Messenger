@@ -197,7 +197,16 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       assert.equal(decodeAndVerifyGoogleIdTokenClaims(makeJwt({ iss: 'https://evil.test', aud: process.env.GOOGLE_CLIENT_ID, sub: '109876543210', email: 'a@b.c', email_verified: true, nonce: parsedState.nonce, exp: nowSec + 60 }), { expectedAud: process.env.GOOGLE_CLIENT_ID, expectedNonce: parsedState.nonce, nowSec }).valid, false);
       assert.equal(decodeAndVerifyGoogleIdTokenClaims(makeJwt({ iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID, sub: '109876543210', email: 'a@b.c', email_verified: false, nonce: parsedState.nonce, exp: nowSec + 60 }), { expectedAud: process.env.GOOGLE_CLIENT_ID, expectedNonce: parsedState.nonce, nowSec }).valid, false);
 
-      // Full callback roundtrip with mocked Google token exchange issues 365-day HttpOnly session cookie
+      // Full callback roundtrip: pre-linked phone account with verified recovery_email logs straight in and issues 365-day HttpOnly session cookie
+      const linkedReg3 = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.4' },
+        body: { action: 'register', display_name: 'Faruk Yılmaz', username: 'faruk_t3', phone: '+905310000003', recovery_email: 'faruk@example.com', password: 'StrongPassword3!' },
+      }, linkedReg3);
+      assert.equal(linkedReg3.statusCode, 200);
+
       globalThis.fetch = async (url) => {
         if (String(url) === 'https://oauth2.googleapis.com/token') {
           return { ok: true, status: 200, async json() { return { id_token: validIdToken, access_token: 'mock-at' }; } };
@@ -376,7 +385,16 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       assert.equal(cancelRes.statusCode, 302);
       assert.equal(cancelRes.headers.location, 'quantro://oauth?error=google_cancelled');
 
-      // Successful callback redirects straight to quantro://oauth?handoff=<encrypted-token>
+      // Successful callback for a phone-linked Google account redirects straight to quantro://oauth?handoff=<encrypted-token>
+      const linkedReg6 = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.12' },
+        body: { action: 'register', display_name: 'Android Sheet User', username: 'android_tab6', phone: '+905310000006', recovery_email: 'android.sheet@gmail.com', password: 'StrongPassword6!' },
+      }, linkedReg6);
+      assert.equal(linkedReg6.statusCode, 200);
+
       const makeJwt = (payload) => `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
       const nowSec = Math.floor(Date.now() / 1000);
       const validIdToken = makeJwt({
@@ -558,7 +576,16 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       }, wrongNonceRes);
       assert.equal(wrongNonceRes.statusCode, 401);
 
-      // Genuine RS256 Google ID Token succeeds ONCE and issues 365-day HttpOnly session cookie
+      // Genuine RS256 Google ID Token for a phone-linked account succeeds ONCE and issues 365-day HttpOnly session cookie
+      const linkedReg7 = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.15' },
+        body: { action: 'register', display_name: 'Zero Chrome User', username: 'zero_chrome7', phone: '+905310000007', recovery_email: 'zerochrome@gmail.com', password: 'StrongPassword7!' },
+      }, linkedReg7);
+      assert.equal(linkedReg7.statusCode, 200);
+
       const okRes = mockRes();
       await authHandler({
         method: 'POST',
@@ -797,5 +824,264 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
     assert.ok(wpJs.includes('sync-device-contacts-wp'));
     assert.ok(wpJs.includes('id="contact-save-device"'));
     assert.ok(wpJs.includes('save-existing-to-device-wp'));
+  });
+
+  it('11. Strict Zero-Phoneless Google OAuth: new Google user NEVER gets a phoneless session — must bind phone or merge via password', async () => {
+    const prevCid = process.env.GOOGLE_CLIENT_ID;
+    const prevCsec = process.env.GOOGLE_CLIENT_SECRET;
+    const origFetch = globalThis.fetch;
+    try {
+      process.env.GOOGLE_CLIENT_ID = '1234567890-zpl.apps.googleusercontent.com';
+      process.env.GOOGLE_CLIENT_SECRET = 'GOCSPX-zpl-secret-value';
+
+      const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const pubJwk = { ...publicKey.export({ format: 'jwk' }), kid: 'quantro-zpl-kid', alg: 'RS256', use: 'sig' };
+      const signJwt = (payload) => {
+        const hdr = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'quantro-zpl-kid' })).toString('base64url');
+        const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+        const sig = signCrypto('RSA-SHA256', Buffer.from(`${hdr}.${body}`, 'ascii'), privateKey).toString('base64url');
+        return `${hdr}.${body}.${sig}`;
+      };
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      let nextOAuthIdToken = '';
+      globalThis.fetch = async (url) => {
+        if (String(url) === 'https://www.googleapis.com/oauth2/v3/certs') {
+          return { ok: true, status: 200, headers: { get: () => 'public, max-age=3600' }, async json() { return { keys: [pubJwk] }; } };
+        }
+        if (String(url) === 'https://oauth2.googleapis.com/token') {
+          return { ok: true, status: 200, async json() { return { id_token: nextOAuthIdToken, access_token: 'mock-at' }; } };
+        }
+        return origFetch(url);
+      };
+
+      // A. Brand-new Google user on android_tab -> redirects to quantro://oauth?google_onboarding=... with ZERO qrsa_sess cookie!
+      const startTab = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_start', client: 'android_tab' },
+        headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.31' },
+      }, startTab);
+      const tabCookie = String(startTab.headers['set-cookie'] || '').split(';')[0];
+      const tabState = verifyOAuthStateToken(decodeURIComponent(tabCookie.split('=')[1]));
+      nextOAuthIdToken = signJwt({
+        iss: 'https://accounts.google.com',
+        aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '44556677889900112233',
+        email: 'brandnew.zpl@gmail.com',
+        email_verified: true,
+        name: 'Yeni Kullanıcı',
+        nonce: tabState.nonce,
+        exp: nowSec + 3600,
+      });
+      const cbTab = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_callback', code: 'new_tab_code', state: tabState.state },
+        headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: tabCookie, 'sec-fetch-site': 'cross-site' },
+        socket: { remoteAddress: '10.26.0.31' },
+      }, cbTab);
+      assert.equal(cbTab.statusCode, 302);
+      assert.ok(String(cbTab.headers.location).startsWith('quantro://oauth?google_onboarding='), 'Unlinked android_tab user must route to google_onboarding');
+      assert.equal(String(cbTab.headers['set-cookie'] || '').includes('qrsa_sess='), false, 'Must NEVER issue session cookie for phoneless Google user');
+
+      // B. Native Android Credential Manager for unlinked Google user -> returns needs_phone: true + onboardingToken (NO session cookie!)
+      const n1 = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.31' },
+        body: { action: 'google_native_nonce' },
+      }, n1);
+      const n1Cookie = String(n1.headers['set-cookie'] || '').split(';')[0];
+      const nativeJwtNew = signJwt({
+        iss: 'https://accounts.google.com',
+        aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '44556677889900112233',
+        email: 'brandnew.zpl@gmail.com',
+        email_verified: true,
+        name: 'Yeni Kullanıcı',
+        nonce: n1.body.nonceHash,
+        exp: nowSec + 3600,
+      });
+      const loginNeedPhone = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: n1Cookie },
+        socket: { remoteAddress: '10.26.0.31' },
+        body: { action: 'google_native_login', id_token: nativeJwtNew },
+      }, loginNeedPhone);
+      assert.equal(loginNeedPhone.statusCode, 200);
+      assert.equal(loginNeedPhone.body.authenticated, false);
+      assert.equal(loginNeedPhone.body.needs_phone, true);
+      assert.ok(loginNeedPhone.body.onboardingToken);
+      assert.equal(String(loginNeedPhone.headers['set-cookie'] || '').includes('qrsa_sess='), false);
+
+      // C. Complete 1-step onboarding with a brand-new phone -> creates ONE unified phone+Google account & blocks replay
+      const obDone = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.31' },
+        body: {
+          action: 'complete_google_onboarding',
+          onboardingToken: loginNeedPhone.body.onboardingToken,
+          phone: '+905391112233',
+          display_name: 'Yeni Kullanıcı',
+          username: 'yeni_zpl_user',
+          password: 'UnifiedPass2026!',
+        },
+      }, obDone);
+      assert.equal(obDone.statusCode, 200);
+      assert.equal(obDone.body.authenticated, true);
+      assert.equal(obDone.body.merged, false);
+      assert.equal(obDone.body.user.identifier, '+905391112233');
+      assert.equal(obDone.body.user.phone_number, '+905391112233');
+      assert.equal(obDone.body.user.google_email, 'brandnew.zpl@gmail.com');
+      assert.ok(String(obDone.headers['set-cookie'] || '').includes('qrsa_sess='));
+
+      // Replay of the exact same onboardingToken MUST be rejected (401 ONBOARDING_REPLAYED)
+      const obReplay = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.31' },
+        body: {
+          action: 'complete_google_onboarding',
+          onboardingToken: loginNeedPhone.body.onboardingToken,
+          phone: '+905399998877',
+          display_name: 'Dup Try',
+          username: 'dup_try_zpl',
+          password: 'UnifiedPass2026!',
+        },
+      }, obReplay);
+      assert.equal(obReplay.statusCode, 401);
+      assert.equal(obReplay.body.code, 'ONBOARDING_REPLAYED');
+
+      // D. Subsequent Google sign-in with the NOW-LINKED account logs straight in (zero onboarding prompt!)
+      const n2 = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.31' },
+        body: { action: 'google_native_nonce' },
+      }, n2);
+      const n2Cookie = String(n2.headers['set-cookie'] || '').split(';')[0];
+      const nativeJwtReturning = signJwt({
+        iss: 'https://accounts.google.com',
+        aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '44556677889900112233',
+        email: 'brandnew.zpl@gmail.com',
+        email_verified: true,
+        name: 'Yeni Kullanıcı',
+        nonce: n2.body.nonceHash,
+        exp: nowSec + 3600,
+      });
+      const returningRes = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: n2Cookie },
+        socket: { remoteAddress: '10.26.0.31' },
+        body: { action: 'google_native_login', id_token: nativeJwtReturning },
+      }, returningRes);
+      assert.equal(returningRes.statusCode, 200);
+      assert.equal(returningRes.body.authenticated, true);
+      assert.equal(returningRes.body.user.identifier, '+905391112233');
+
+      // E. Another unlinked Google identity entering an ALREADY-registered phone -> 409 PHONE_EXISTS_VERIFY_PASSWORD -> scrypt proof -> merges cleanly!
+      const n3 = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.32' },
+        body: { action: 'google_native_nonce' },
+      }, n3);
+      const n3Cookie = String(n3.headers['set-cookie'] || '').split(';')[0];
+      const nativeJwtSecond = signJwt({
+        iss: 'https://accounts.google.com',
+        aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '55667788990011223344',
+        email: 'second.gmail@gmail.com',
+        email_verified: true,
+        name: 'İkinci Gmail',
+        nonce: n3.body.nonceHash,
+        exp: nowSec + 3600,
+      });
+      const needPhone2 = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: n3Cookie },
+        socket: { remoteAddress: '10.26.0.32' },
+        body: { action: 'google_native_login', id_token: nativeJwtSecond },
+      }, needPhone2);
+      assert.equal(needPhone2.body.needs_phone, true);
+
+      // Without merge_password -> 409 PHONE_EXISTS_VERIFY_PASSWORD (token NOT burned)
+      const askMergePw = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.32' },
+        body: {
+          action: 'complete_google_onboarding',
+          onboardingToken: needPhone2.body.onboardingToken,
+          phone: '+905391112233',
+        },
+      }, askMergePw);
+      assert.equal(askMergePw.statusCode, 409);
+      assert.equal(askMergePw.body.code, 'PHONE_EXISTS_VERIFY_PASSWORD');
+
+      // Wrong merge_password -> 401
+      const wrongMergePw = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.32' },
+        body: {
+          action: 'complete_google_onboarding',
+          onboardingToken: needPhone2.body.onboardingToken,
+          phone: '+905391112233',
+          merge_password: 'WrongPassword!',
+        },
+      }, wrongMergePw);
+      assert.equal(wrongMergePw.statusCode, 401);
+
+      // Correct merge_password -> 200 merged: true
+      const okMerge2 = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.32' },
+        body: {
+          action: 'complete_google_onboarding',
+          onboardingToken: needPhone2.body.onboardingToken,
+          phone: '+905391112233',
+          merge_password: 'UnifiedPass2026!',
+        },
+      }, okMerge2);
+      assert.equal(okMerge2.statusCode, 200);
+      assert.equal(okMerge2.body.authenticated, true);
+      assert.equal(okMerge2.body.merged, true);
+      assert.equal(okMerge2.body.user.identifier, '+905391112233');
+
+      // Static contract checks across SQL, HTML, and Android
+      const sql27 = fs.readFileSync(path.join(ROOT, 'sql', 'v27_unified_identity_and_email_only.sql'), 'utf8');
+      assert.ok(sql27.includes('FUNCTION public.find_google_linked_account'));
+      assert.ok(sql27.includes('FUNCTION public.complete_google_registration_with_phone'));
+      assert.ok(sql27.includes('FUNCTION public.link_google_to_verified_phone_account'));
+
+      const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+      assert.ok(html.includes('id="google-onboarding-pane"'));
+      assert.ok(html.includes('id="gob-phone"'));
+      assert.ok(html.includes('id="gob-merge-password"'));
+
+      const mainAct = fs.readFileSync(path.join(ROOT, 'android', 'src', 'com', 'quantro', 'messenger', 'MainActivity.java'), 'utf8');
+      assert.ok(mainAct.includes('getQueryParameter("google_onboarding")'));
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevCid === undefined) delete process.env.GOOGLE_CLIENT_ID; else process.env.GOOGLE_CLIENT_ID = prevCid;
+      if (prevCsec === undefined) delete process.env.GOOGLE_CLIENT_SECRET; else process.env.GOOGLE_CLIENT_SECRET = prevCsec;
+    }
   });
 });

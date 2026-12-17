@@ -669,3 +669,244 @@ $$;
 
 REVOKE ALL ON FUNCTION public.match_registered_phones(text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.match_registered_phones(text[]) TO authenticated;
+
+-- 12. Strict Zero-Phoneless Google OAuth Lookup (NEVER creates an orphaned phoneless account!)
+CREATE OR REPLACE FUNCTION public.find_google_linked_account(
+  p_google_sub text,
+  p_email text
+) RETURNS public.chat_users
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_sub text := trim(coalesce(p_google_sub, ''));
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_existing public.chat_users;
+  v_row public.chat_users;
+BEGIN
+  IF v_uid IS NULL THEN RAISE EXCEPTION 'unauthenticated'; END IF;
+  PERFORM public.enforce_rate_limit('chat_login_google', 30);
+  IF v_sub !~ '^[a-zA-Z0-9._-]{8,64}$' THEN RAISE EXCEPTION 'invalid_google_sub'; END IF;
+  IF v_email !~ '^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$' THEN RAISE EXCEPTION 'invalid_google_email'; END IF;
+
+  -- Priority 1: Account linked by google_sub or legacy google:sub identifier
+  SELECT * INTO v_existing
+    FROM public.chat_users
+   WHERE google_sub = v_sub OR identifier = ('google:' || v_sub)
+   ORDER BY (phone_number IS NOT NULL) DESC, created_at ASC
+   LIMIT 1;
+
+  -- Priority 2: Phone account that registered this verified email
+  IF v_existing.id IS NULL THEN
+    SELECT * INTO v_existing
+      FROM public.chat_users
+     WHERE lower(coalesce(google_email, '')) = v_email
+        OR lower(coalesce(recovery_email, '')) = v_email
+     ORDER BY (phone_number IS NOT NULL) DESC, created_at ASC
+     LIMIT 1;
+  END IF;
+
+  IF v_existing.id IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  -- Only re-bind & authenticate directly when the account ALREADY has a verified phone number
+  IF v_existing.phone_number IS NULL AND v_existing.identifier !~ '^\+905[0-9]{9}$' THEN
+    RETURN v_existing;
+  END IF;
+
+  UPDATE public.chat_users
+     SET id = v_uid,
+         google_sub = v_sub,
+         google_email = v_email,
+         recovery_email = coalesce(recovery_email, v_email),
+         phone_number = coalesce(phone_number, CASE WHEN identifier ~ '^\+905[0-9]{9}$' THEN identifier ELSE NULL END),
+         last_seen = now()
+   WHERE id = v_existing.id
+   RETURNING * INTO v_row;
+
+  BEGIN
+    INSERT INTO public.security_audit_log (actor_uid, action, meta)
+    VALUES (v_uid, 'google_oauth_login', jsonb_build_object('provider', 'google'));
+  EXCEPTION WHEN others THEN NULL;
+  END;
+
+  RETURN v_row;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.find_google_linked_account(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.find_google_linked_account(text, text) TO authenticated;
+
+-- 13. Complete Google Onboarding with MANDATORY Phone Number (creates ONE unified phone+Google account, upgrades legacy phoneless row if any)
+CREATE OR REPLACE FUNCTION public.complete_google_registration_with_phone(
+  p_google_sub text,
+  p_email text,
+  p_phone text,
+  p_display_name text,
+  p_username text,
+  p_password_hash text DEFAULT NULL
+) RETURNS public.chat_users
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_sub text := trim(coalesce(p_google_sub, ''));
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_phone text := trim(coalesce(p_phone, ''));
+  v_name text := left(trim(coalesce(p_display_name, '')), 32);
+  v_handle text := lower(trim(regexp_replace(coalesce(p_username, ''), '^@+', '')));
+  v_phone_owner uuid;
+  v_legacy public.chat_users;
+  v_row public.chat_users;
+BEGIN
+  IF v_uid IS NULL THEN RAISE EXCEPTION 'unauthenticated'; END IF;
+  PERFORM public.enforce_rate_limit('chat_login_google', 20);
+  IF v_sub !~ '^[a-zA-Z0-9._-]{8,64}$' THEN RAISE EXCEPTION 'invalid_google_sub'; END IF;
+  IF v_email !~ '^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$' THEN RAISE EXCEPTION 'invalid_google_email'; END IF;
+  IF v_phone !~ '^\+905[0-9]{9}$' THEN RAISE EXCEPTION 'invalid_phone'; END IF;
+  IF char_length(v_name) < 2 THEN RAISE EXCEPTION 'invalid_display_name'; END IF;
+  IF v_handle !~ '^[a-z0-9_]{3,24}$' THEN RAISE EXCEPTION 'invalid_username'; END IF;
+
+  -- Guarantee a Google identity already bound to a phone account cannot create a second account
+  IF EXISTS (
+    SELECT 1 FROM public.chat_users
+     WHERE google_sub = v_sub
+       AND (phone_number IS NOT NULL OR identifier ~ '^\+905[0-9]{9}$')
+  ) THEN
+    RAISE EXCEPTION 'google_already_linked';
+  END IF;
+
+  -- Check if phone is already registered to another account -> caller must prove ownership via password merge!
+  SELECT id INTO v_phone_owner
+    FROM public.chat_users
+   WHERE identifier = v_phone OR phone_number = v_phone
+   LIMIT 1;
+  IF v_phone_owner IS NOT NULL THEN
+    RAISE EXCEPTION 'phone_already_in_use';
+  END IF;
+
+  -- Check username uniqueness (excluding caller's own legacy phoneless Google row)
+  SELECT * INTO v_legacy
+    FROM public.chat_users
+   WHERE (google_sub = v_sub OR identifier = ('google:' || v_sub))
+     AND phone_number IS NULL
+     AND identifier !~ '^\+905[0-9]{9}$'
+   LIMIT 1;
+
+  IF EXISTS (
+    SELECT 1 FROM public.chat_users
+     WHERE lower(coalesce(username, '')) = v_handle
+       AND (v_legacy.id IS NULL OR id <> v_legacy.id)
+  ) THEN
+    RAISE EXCEPTION 'username_taken';
+  END IF;
+
+  IF v_legacy.id IS NOT NULL THEN
+    UPDATE public.chat_users
+       SET id = v_uid,
+           display_name = v_name,
+           identifier = v_phone,
+           identifier_type = 'phone',
+           phone_number = v_phone,
+           google_sub = v_sub,
+           google_email = v_email,
+           recovery_email = coalesce(recovery_email, v_email),
+           username = v_handle,
+           password_hash = coalesce(p_password_hash, password_hash),
+           last_seen = now()
+     WHERE id = v_legacy.id
+     RETURNING * INTO v_row;
+  ELSE
+    INSERT INTO public.chat_users (
+      id, display_name, identifier, identifier_type, phone_number,
+      google_sub, google_email, recovery_email, auth_provider,
+      username, password_hash, last_seen
+    ) VALUES (
+      v_uid, v_name, v_phone, 'phone', v_phone,
+      v_sub, v_email, v_email, 'google',
+      v_handle, p_password_hash, now()
+    )
+    RETURNING * INTO v_row;
+  END IF;
+
+  BEGIN
+    INSERT INTO public.security_audit_log (actor_uid, action, meta)
+    VALUES (v_uid, 'google_onboarding_completed', jsonb_build_object('provider', 'google'));
+  EXCEPTION WHEN others THEN NULL;
+  END;
+
+  RETURN v_row;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.complete_google_registration_with_phone(text, text, text, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.complete_google_registration_with_phone(text, text, text, text, text, text) TO authenticated;
+
+-- 14. Link verified Google identity onto an EXISTING phone account (ONLY called by BFF AFTER scrypt password proof!)
+CREATE OR REPLACE FUNCTION public.link_google_to_verified_phone_account(
+  p_phone text,
+  p_google_sub text,
+  p_email text
+) RETURNS public.chat_users
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_phone text := trim(coalesce(p_phone, ''));
+  v_sub text := trim(coalesce(p_google_sub, ''));
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_target public.chat_users;
+  v_legacy public.chat_users;
+  v_row public.chat_users;
+BEGIN
+  IF v_uid IS NULL THEN RAISE EXCEPTION 'unauthenticated'; END IF;
+  PERFORM public.enforce_rate_limit('link_identity', 15);
+  IF v_phone !~ '^\+905[0-9]{9}$' THEN RAISE EXCEPTION 'invalid_phone'; END IF;
+  IF v_sub !~ '^[a-zA-Z0-9._-]{8,64}$' THEN RAISE EXCEPTION 'invalid_google_sub'; END IF;
+  IF v_email !~ '^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$' THEN RAISE EXCEPTION 'invalid_google_email'; END IF;
+
+  SELECT * INTO v_target
+    FROM public.chat_users
+   WHERE identifier = v_phone OR phone_number = v_phone
+   LIMIT 1;
+  IF v_target.id IS NULL THEN RAISE EXCEPTION 'account_not_found'; END IF;
+
+  -- If an old legacy phoneless Google row existed, merge its history into the target phone account first
+  SELECT * INTO v_legacy
+    FROM public.chat_users
+   WHERE id <> v_target.id
+     AND (google_sub = v_sub OR identifier = ('google:' || v_sub))
+   LIMIT 1;
+  IF v_legacy.id IS NOT NULL THEN
+    PERFORM public.merge_duplicate_chat_user(v_legacy.id, v_target.id);
+  END IF;
+
+  UPDATE public.chat_users
+     SET id = v_uid,
+         phone_number = v_phone,
+         google_sub = v_sub,
+         google_email = v_email,
+         recovery_email = coalesce(recovery_email, v_email),
+         last_seen = now()
+   WHERE id = v_target.id
+   RETURNING * INTO v_row;
+
+  BEGIN
+    INSERT INTO public.security_audit_log (actor_uid, action, meta)
+    VALUES (v_uid, 'google_linked_to_phone', jsonb_build_object('merged', v_legacy.id IS NOT NULL));
+  EXCEPTION WHEN others THEN NULL;
+  END;
+
+  RETURN v_row;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.link_google_to_verified_phone_account(text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.link_google_to_verified_phone_account(text, text, text) TO authenticated;

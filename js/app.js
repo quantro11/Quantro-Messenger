@@ -156,6 +156,14 @@ export async function loadPersistedSession() {
     if (res?.authCapabilities) {
       state.authCapabilities = res.authCapabilities;
     }
+    if (!res.authenticated && res.needs_phone && res.onboardingToken) {
+      state.pendingGoogleOnboarding = {
+        token: res.onboardingToken,
+        email: res.googleProfile?.email || '',
+        name: res.googleProfile?.name || '',
+        mergeMode: false,
+      };
+    }
     return res.authenticated ? res.user : null;
   } catch {
     return null;
@@ -823,6 +831,153 @@ function closeQuantroGoogleSheet() {
   if (sheet) sheet.classList.add('hidden');
 }
 
+function suggestCleanUsername(email, name) {
+  const base = String(email || '').split('@')[0] || String(name || '');
+  const clean = base
+    .toLowerCase()
+    .replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i')
+    .replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u')
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 20);
+  if (clean.length >= 3) return clean;
+  return `quantro_${Math.floor(1000 + Math.random() * 8999)}`;
+}
+
+function openGoogleOnboardingPane(token, email = '', name = '') {
+  if (!token) return;
+  clearError('auth-error');
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanName = String(name || '').trim().slice(0, 32);
+  state.pendingGoogleOnboarding = {
+    token: String(token),
+    email: cleanEmail,
+    name: cleanName,
+    mergeMode: false,
+  };
+  document.getElementById('auth-entry-chrome')?.classList.add('hidden');
+  document.getElementById('auth-pane-register')?.classList.add('hidden');
+  document.getElementById('auth-pane-signin')?.classList.add('hidden');
+  document.getElementById('demo-submit')?.classList.add('hidden');
+  document.getElementById('google-onboarding-pane')?.classList.remove('hidden');
+
+  const emailTxt = document.getElementById('gob-email-text');
+  if (emailTxt) emailTxt.textContent = cleanEmail ? `${cleanEmail} doğrulandı` : 'Google hesabı doğrulandı';
+
+  const phoneEl = document.getElementById('gob-phone');
+  const nameEl = document.getElementById('gob-name');
+  const userEl = document.getElementById('gob-username');
+  const pwEl = document.getElementById('gob-password');
+  const mergePwEl = document.getElementById('gob-merge-password');
+  if (phoneEl) phoneEl.value = '';
+  if (nameEl) nameEl.value = cleanName;
+  if (userEl) userEl.value = suggestCleanUsername(cleanEmail, cleanName);
+  if (pwEl) pwEl.value = '';
+  if (mergePwEl) mergePwEl.value = '';
+
+  document.getElementById('gob-new-fields')?.classList.remove('hidden');
+  document.getElementById('gob-merge-wrap')?.classList.add('hidden');
+  const submitBtn = document.getElementById('gob-submit');
+  if (submitBtn) {
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Numarayı Bağla ve Devam Et';
+  }
+  phoneEl?.focus();
+}
+
+function closeGoogleOnboardingPane() {
+  state.pendingGoogleOnboarding = null;
+  clearError('auth-error');
+  document.getElementById('google-onboarding-pane')?.classList.add('hidden');
+  document.getElementById('auth-entry-chrome')?.classList.remove('hidden');
+  document.getElementById('demo-submit')?.classList.remove('hidden');
+  setAuthMode('register');
+}
+
+async function handleSubmitGoogleOnboarding() {
+  clearError('auth-error');
+  const ob = state.pendingGoogleOnboarding;
+  if (!ob?.token) {
+    closeGoogleOnboardingPane();
+    showError('auth-error', 'Google doğrulama oturumu bulunamadı. Lütfen Google ile tekrar devam et.');
+    return;
+  }
+  const phoneRaw = document.getElementById('gob-phone')?.value.trim() || '';
+  const phone = normalizeTrPhone(phoneRaw);
+  if (!phone) {
+    showError('auth-error', 'Geçerli bir Türkiye telefon numarası gir (5xx xxx xx xx).');
+    document.getElementById('gob-phone')?.focus();
+    return;
+  }
+  const mergePassword = ob.mergeMode ? (document.getElementById('gob-merge-password')?.value || '') : '';
+  if (ob.mergeMode && !mergePassword) {
+    showError('auth-error', 'Bu numaradaki mevcut hesabına Google hesabını bağlamak için şifreni gir.');
+    document.getElementById('gob-merge-password')?.focus();
+    return;
+  }
+
+  const displayName = document.getElementById('gob-name')?.value.trim() || ob.name || '';
+  const username = (document.getElementById('gob-username')?.value.trim() || '').replace(/^@+/, '').toLowerCase();
+  const password = document.getElementById('gob-password')?.value || '';
+
+  const btn = document.getElementById('gob-submit');
+  if (btn) { btn.disabled = true; btn.textContent = ob.mergeMode ? 'Hesap bağlanıyor...' : 'Doğrulanıyor...'; }
+  try {
+    const res = await apiFetch('/api/auth', {
+      method: 'POST',
+      body: {
+        action: 'complete_google_onboarding',
+        onboardingToken: ob.token,
+        phone,
+        display_name: displayName,
+        username,
+        password,
+        merge_password: mergePassword,
+      },
+    });
+    if (!res?.ok || !res?.user) {
+      throw new Error(res?.error || 'Telefon bağlama tamamlanamadı.');
+    }
+    if (res.user.google_email || ob.email) {
+      rememberGoogleAccount(res.user.google_email || ob.email, res.user.display_name || displayName);
+    }
+    try { window.QuantroAndroid?.flushCookies?.(); } catch { /* ignore */ }
+    closeGoogleOnboardingPane();
+    state.demoMode = false;
+    state.user = res.user;
+    state.otpVerified = true;
+    identityReadyPromise = identityReadyPromise || initQuantumIdentity(4096).catch(() => {});
+    await loadRooms().catch(() => {});
+    await enterMainScreen();
+    setTimeout(() => showAppToast(
+      res.merged
+        ? 'Google hesabın mevcut telefon hesabına bağlandı.'
+        : 'Tek hesabın oluşturuldu ve telefon numaran bağlandı.',
+    ), 400);
+  } catch (err) {
+    if (err?.code === 'PHONE_EXISTS_VERIFY_PASSWORD') {
+      ob.mergeMode = true;
+      document.getElementById('gob-new-fields')?.classList.add('hidden');
+      document.getElementById('gob-merge-wrap')?.classList.remove('hidden');
+      if (btn) btn.textContent = 'Mevcut Hesaba Bağla ve Giriş Yap';
+      showError('auth-error', err.message || 'Bu numara zaten kayıtlı. Google hesabını bağlamak için mevcut şifreni gir.');
+      document.getElementById('gob-merge-password')?.focus();
+      return;
+    }
+    if (err?.code === 'ONBOARDING_EXPIRED' || err?.code === 'ONBOARDING_REPLAYED') {
+      closeGoogleOnboardingPane();
+      showError('auth-error', err.message);
+      return;
+    }
+    showError('auth-error', err?.message || 'İşlem tamamlanamadı. Bilgilerini kontrol et.');
+  } finally {
+    if (btn && state.pendingGoogleOnboarding) {
+      btn.disabled = false;
+      btn.textContent = state.pendingGoogleOnboarding.mergeMode ? 'Mevcut Hesaba Bağla ve Giriş Yap' : 'Numarayı Bağla ve Devam Et';
+    }
+  }
+}
+
 if (typeof window !== 'undefined') {
   window.__quantroGoogleAuthEvent = (phase, detail) => {
     if (phase === 'verifying') {
@@ -880,6 +1035,18 @@ if (typeof window !== 'undefined') {
         method: 'POST',
         body: { action: 'google_native_login', id_token: String(idToken || '') },
       });
+      if (res?.ok && res?.needs_phone && res?.onboardingToken) {
+        closeQuantroGoogleSheet();
+        state.googleAuthPurpose = 'login';
+        show('screen-auth');
+        openGoogleOnboardingPane(
+          res.onboardingToken,
+          res.googleProfile?.email || email || '',
+          res.googleProfile?.name || '',
+        );
+        showAppToast('Google doğrulandı. Devam etmek için telefon numaranı bağla.');
+        return;
+      }
       if (!res?.ok || !res?.user) {
         throw new Error(res?.error || 'Google kimlik doğrulaması tamamlanamadı.');
       }
@@ -1201,6 +1368,9 @@ async function tryAutoRestoreSession() {
   // Seamless Android APK Chrome -> WebView OAuth 2.0 single-use encrypted handoff
   const bootQs = new URLSearchParams(window.location.search);
   const oauthHandoff = bootQs.get('oauth_handoff');
+  const bootGoogleOnboarding = bootQs.get('google_onboarding');
+  const bootGobEmail = bootQs.get('email') || '';
+  const bootGobName = bootQs.get('name') || '';
   const bootResetGrant = bootQs.get('reset_grant');
   const bootResetEmail = bootQs.get('reset_email') || '';
   const hadGoogleOk = bootQs.get('auth') === 'google_ok';
@@ -1208,6 +1378,14 @@ async function tryAutoRestoreSession() {
   let oauthHandoffRedeemed = false;
   let redeemedUser = null;
   let oauthRedeemError = null;
+  if (bootGoogleOnboarding) {
+    const isNativeApk = Boolean(typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.isNativeApp === 'function' && window.QuantroAndroid.isNativeApp());
+    if (!isNativeApk && bootQs.get('client') === 'android' && /Android/i.test(navigator.userAgent || '')) {
+      window.location.href = `intent://quantro-messenger.vercel.app/?google_onboarding=${encodeURIComponent(bootGoogleOnboarding)}&email=${encodeURIComponent(bootGobEmail)}&name=${encodeURIComponent(bootGobName)}#Intent;scheme=https;package=com.quantro.messenger;end`;
+    } else {
+      try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+    }
+  }
   if (bootResetGrant) {
     const isNativeApk = Boolean(typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.isNativeApp === 'function' && window.QuantroAndroid.isNativeApp());
     if (!isNativeApk && bootQs.get('client') === 'android' && /Android/i.test(navigator.userAgent || '')) {
@@ -1240,10 +1418,24 @@ async function tryAutoRestoreSession() {
   const user = persistedUser || redeemedUser;
   setSplashProgress(74);
 
-  if (!user || bootResetGrant) {
+  if (!user || bootResetGrant || bootGoogleOnboarding) {
     const waitMs = Math.max(0, Math.min(MIN_SPLASH_MS, MAX_SPLASH_MS) - (Date.now() - startedAt));
     if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
     show('screen-auth');
+    if (bootGoogleOnboarding) {
+      openGoogleOnboardingPane(bootGoogleOnboarding, bootGobEmail, bootGobName);
+      setTimeout(() => showAppToast('Google doğrulandı. Devam etmek için telefon numaranı bağla.'), 300);
+      return false;
+    }
+    if (state.pendingGoogleOnboarding?.token) {
+      openGoogleOnboardingPane(
+        state.pendingGoogleOnboarding.token,
+        state.pendingGoogleOnboarding.email,
+        state.pendingGoogleOnboarding.name,
+      );
+      setTimeout(() => showAppToast('Hesabını tek kimliğe geçirmek için telefon numaranı bağla.'), 300);
+      return false;
+    }
     if (bootResetGrant) {
       applyGoogleResetGrantUI(bootResetGrant, bootResetEmail);
       setTimeout(() => showAppToast('Google hesabın doğrulandı. Şimdi yeni şifreni belirle.'), 300);
@@ -5157,6 +5349,21 @@ function setupEventDelegation() {
   document.getElementById('auth-name')?.addEventListener('input', updateStepper);
   document.getElementById('auth-username')?.addEventListener('input', updateStepper);
   document.getElementById('auth-id')?.addEventListener('input', updateStepper);
+  document.getElementById('gob-phone')?.addEventListener('input', () => {
+    if (state.pendingGoogleOnboarding?.mergeMode) {
+      state.pendingGoogleOnboarding.mergeMode = false;
+      document.getElementById('gob-merge-wrap')?.classList.add('hidden');
+      document.getElementById('gob-new-fields')?.classList.remove('hidden');
+      const mp = document.getElementById('gob-merge-password');
+      if (mp) mp.value = '';
+      const btn = document.getElementById('gob-submit');
+      if (btn) btn.textContent = 'Numarayı Bağla ve Devam Et';
+      clearError('auth-error');
+    }
+  });
+  document.getElementById('gob-merge-password')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); handleSubmitGoogleOnboarding(); }
+  });
   document.getElementById('nc-device-search')?.addEventListener('input', (ev) => {
     renderNewChatDeviceContacts(ev.target?.value || '');
   });
@@ -5702,6 +5909,11 @@ function setupEventDelegation() {
       }
       case 'google-oauth-cancel': {
         closeQuantroGoogleSheet();
+        return;
+      }
+      case 'submit-google-onboarding': return handleSubmitGoogleOnboarding();
+      case 'cancel-google-onboarding': {
+        closeGoogleOnboardingPane();
         return;
       }
       case 'request-otp': return handleRequestOtp();

@@ -21,6 +21,7 @@ import {
   parseJsonBody,
   recordAccountFailureDistributed,
   setCachedSessionVersionDistributed,
+  signGoogleOnboardingToken,
   signOAuthHandoffToken,
   signOAuthStateToken,
   signPasswordResetGrantToken,
@@ -31,6 +32,7 @@ import {
   validateSafeText,
   validateUsername,
   verifyAccountPassword,
+  verifyGoogleOnboardingToken,
   verifyOAuthHandoffToken,
   verifyOAuthStateToken,
   verifyPasswordResetGrantToken,
@@ -321,7 +323,6 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
       return redirectTo(res, `/?linked=google_ok&email=${encodeURIComponent(verified.email)}`);
     }
 
-    const googleIdentifier = `google:${verified.sub}`;
     let userRow = null;
     let sbAccess = null;
     let sbRefresh = null;
@@ -330,37 +331,67 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
       const sbAuth = await createAnonymousSupabaseSession();
       sbAccess = sbAuth.accessToken;
       sbRefresh = sbAuth.refreshToken;
-      const rpcParams = {
-        p_google_sub: verified.sub,
-        p_email: verified.email,
-        p_display_name: verified.name,
-        p_avatar_data: null,
-      };
       try {
-        userRow = await callSupabaseRpc('chat_login_google', rpcParams, sbAccess);
+        userRow = await callSupabaseRpc('find_google_linked_account', {
+          p_google_sub: verified.sub,
+          p_email: verified.email,
+        }, sbAccess);
       } catch (firstErr) {
         if (String(firstErr?.message || '').toLowerCase().includes('schema cache')) {
           await new Promise((r) => setTimeout(r, 450));
-          userRow = await callSupabaseRpc('chat_login_google', rpcParams, sbAccess);
+          userRow = await callSupabaseRpc('find_google_linked_account', {
+            p_google_sub: verified.sub,
+            p_email: verified.email,
+          }, sbAccess);
         } else {
           logSecurityEvent('google_oauth_db_error', { reason: String(firstErr?.message || '').slice(0, 80), ip: getClientIp(req) });
           return failRedirect('google_db_error');
         }
       }
+      if (userRow && typeof userRow === 'object' && !userRow.id) userRow = null;
     } else {
       if (process.env.VERCEL === '1') return failRedirect('db_unconfigured');
-      userRow = {
-        id: `google-local-${verified.sub.slice(0, 12)}`,
-        identifier: googleIdentifier,
-        display_name: verified.name,
-        google_email: verified.email,
-        session_version: 1,
-      };
+      const localPhone = localGoogleSubToPhone.get(verified.sub) || localEmailToPhone.get(verified.email) || null;
+      if (localPhone) {
+        userRow = {
+          id: `google-local-${verified.sub.slice(0, 12)}`,
+          identifier: localPhone,
+          phone_number: localPhone,
+          display_name: verified.name,
+          google_email: verified.email,
+          session_version: getLocalSessionVersion(localPhone),
+        };
+      }
     }
 
+    const hasVerifiedPhone = Boolean(
+      userRow && (validatePhone(userRow.phone_number) || validatePhone(userRow.identifier)),
+    );
+
+    // ZERO PHONELESS ACCOUNTS: If this Google identity isn't linked to a real phone number yet,
+    // route to the 1-step Phone Binding / Account Linking onboarding screen!
+    if (!hasVerifiedPhone) {
+      const onboardingToken = signGoogleOnboardingToken({
+        sub: verified.sub,
+        email: verified.email,
+        name: verified.name,
+      });
+      res.setHeader('Set-Cookie', clearOAuth);
+      logSecurityEvent('google_onboarding_phone_required', { client: saved.client || 'web', ip: getClientIp(req) });
+      const qs = `google_onboarding=${encodeURIComponent(onboardingToken)}&email=${encodeURIComponent(verified.email)}&name=${encodeURIComponent(verified.name)}`;
+      if (saved.client === 'android_tab') {
+        return redirectTo(res, `quantro://oauth?${qs}`);
+      }
+      if (saved.client === 'android') {
+        return redirectTo(res, `/?${qs}&client=android`);
+      }
+      return redirectTo(res, `/?${qs}`);
+    }
+
+    const canonicalPhone = validatePhone(userRow.phone_number) || validatePhone(userRow.identifier);
     const sessionPayload = {
       uid: userRow.id,
-      phone: userRow.identifier || googleIdentifier,
+      phone: userRow.identifier || canonicalPhone,
       name: userRow.display_name || verified.name,
       email: userRow.google_email || verified.email,
       otp: true,
@@ -407,6 +438,7 @@ async function consumeVerifiedOtpSingleUse(check, sbAccess = null) {
 const localPasswordHashes = new Map();
 const localRegisteredPhones = new Set();
 const localEmailToPhone = new Map();
+const localGoogleSubToPhone = new Map();
 const localSessionVersions = new Map();
 
 function getLocalSessionVersion(phone) {
@@ -646,6 +678,28 @@ export default async function handler(req, res) {
     if (dbCfg.configured) {
       try {
         const { userRow } = await restoreVerifiedDbUser(session, req, res);
+        const hasVerifiedPhone = Boolean(
+          userRow && (validatePhone(userRow.phone_number) || validatePhone(userRow.identifier)),
+        );
+        if (!hasVerifiedPhone && (userRow?.google_sub || String(userRow?.identifier || '').startsWith('google:'))) {
+          const gSub = userRow.google_sub || String(userRow.identifier || '').slice(7);
+          const gEmail = userRow.google_email || userRow.recovery_email || '';
+          const gName = userRow.display_name || session.name || 'Kullanıcı';
+          res.setHeader('Set-Cookie', buildClearCookieHeader(isHttps));
+          const onboardingToken = gSub && gEmail
+            ? signGoogleOnboardingToken({ sub: gSub, email: gEmail, name: gName })
+            : null;
+          return res.status(200).json({
+            ok: true,
+            authenticated: false,
+            needs_phone: Boolean(onboardingToken),
+            onboardingToken,
+            googleProfile: onboardingToken ? { email: gEmail, name: gName } : null,
+            dbConfigured: true,
+            authCapabilities,
+            user: null,
+          });
+        }
         return res.status(200).json({
           ok: true,
           authenticated: true,
@@ -774,7 +828,6 @@ export default async function handler(req, res) {
       return res.status(401).json({ ok: false, code: 'GOOGLE_TOKEN_REPLAYED', error: 'Bu Google giriş jetonu daha önce kullanıldı.' });
     }
 
-    const googleIdentifier = `google:${verified.sub}`;
     let userRow = null;
     let sbAccess = null;
     let sbRefresh = null;
@@ -784,45 +837,70 @@ export default async function handler(req, res) {
         const sbAuth = await createAnonymousSupabaseSession();
         sbAccess = sbAuth.accessToken;
         sbRefresh = sbAuth.refreshToken;
-        const rpcParams = {
-          p_google_sub: verified.sub,
-          p_email: verified.email,
-          p_display_name: verified.name,
-          p_avatar_data: null,
-        };
         try {
-          userRow = await callSupabaseRpc('chat_login_google', rpcParams, sbAccess);
+          userRow = await callSupabaseRpc('find_google_linked_account', {
+            p_google_sub: verified.sub,
+            p_email: verified.email,
+          }, sbAccess);
         } catch (firstErr) {
           if (String(firstErr?.message || '').toLowerCase().includes('schema cache')) {
             await new Promise((r) => setTimeout(r, 450));
-            userRow = await callSupabaseRpc('chat_login_google', rpcParams, sbAccess);
+            userRow = await callSupabaseRpc('find_google_linked_account', {
+              p_google_sub: verified.sub,
+              p_email: verified.email,
+            }, sbAccess);
           } else {
             throw firstErr;
           }
         }
+        if (userRow && typeof userRow === 'object' && !userRow.id) userRow = null;
       } catch (dbErr) {
         res.setHeader('Set-Cookie', clearOAuth);
         logSecurityEvent('google_native_db_error', { reason: String(dbErr?.message || '').slice(0, 80), ip: getClientIp(req) });
-        return res.status(502).json({ ok: false, code: 'GOOGLE_DB_ERROR', error: 'Google hesabınız kaydedilirken geçici bir veritabanı hatası oluştu.' });
+        return res.status(502).json({ ok: false, code: 'GOOGLE_DB_ERROR', error: 'Google hesabınız sorgulanırken geçici bir veritabanı hatası oluştu.' });
       }
     } else {
       if (process.env.VERCEL === '1') {
         res.setHeader('Set-Cookie', clearOAuth);
         return res.status(503).json({ ok: false, error: 'Veritabanı yapılandırılmamış.' });
       }
-      userRow = {
-        id: `google-local-${verified.sub.slice(0, 12)}`,
-        identifier: googleIdentifier,
-        display_name: verified.name,
-        google_email: verified.email,
-        auth_provider: 'google',
-        session_version: 1,
-      };
+      const localPhone = localGoogleSubToPhone.get(verified.sub) || localEmailToPhone.get(verified.email) || null;
+      if (localPhone) {
+        userRow = {
+          id: `google-local-${verified.sub.slice(0, 12)}`,
+          identifier: localPhone,
+          phone_number: localPhone,
+          display_name: verified.name,
+          google_email: verified.email,
+          auth_provider: 'google',
+          session_version: getLocalSessionVersion(localPhone),
+        };
+      }
+    }
+
+    const hasVerifiedPhone = Boolean(
+      userRow && (validatePhone(userRow.phone_number) || validatePhone(userRow.identifier)),
+    );
+    if (!hasVerifiedPhone) {
+      const onboardingToken = signGoogleOnboardingToken({
+        sub: verified.sub,
+        email: verified.email,
+        name: verified.name,
+      });
+      res.setHeader('Set-Cookie', clearOAuth);
+      logSecurityEvent('google_onboarding_phone_required', { client: 'android_native', ip: getClientIp(req) });
+      return res.status(200).json({
+        ok: true,
+        authenticated: false,
+        needs_phone: true,
+        onboardingToken,
+        googleProfile: { email: verified.email, name: verified.name },
+      });
     }
 
     const sessionToken = signSessionToken({
       uid: userRow.id,
-      phone: userRow.identifier || googleIdentifier,
+      phone: userRow.identifier || userRow.phone_number,
       name: userRow.display_name || verified.name,
       otp: true,
       sv: Number(userRow.session_version || 1),
@@ -836,6 +914,165 @@ export default async function handler(req, res) {
       authenticated: true,
       user: sanitizeUserRow(userRow),
     });
+  }
+
+  // Complete 1-step Google Onboarding with MANDATORY Phone Number (creates ONE unified account OR links to existing phone account after scrypt password proof!)
+  if (action === 'complete_google_onboarding') {
+    const ob = verifyGoogleOnboardingToken(body.onboardingToken);
+    if (!ob) {
+      return res.status(401).json({
+        ok: false,
+        code: 'ONBOARDING_EXPIRED',
+        error: 'Google doğrulama oturumunun süresi doldu. Lütfen Google ile tekrar devam et.',
+      });
+    }
+    const phone = validatePhone(body.phone);
+    if (!phone) {
+      return res.status(400).json({ ok: false, error: 'Geçerli bir telefon numarası gir (+905xxxxxxxxx).' });
+    }
+    const mergePassword = typeof body.merge_password === 'string' ? body.merge_password : '';
+
+    if (!dbCfg.configured) {
+      if (process.env.VERCEL === '1') return res.status(503).json({ ok: false, error: 'Veritabanı yapılandırılmamış.' });
+      if (localGoogleSubToPhone.has(ob.sub)) {
+        return res.status(401).json({ ok: false, code: 'ONBOARDING_REPLAYED', error: 'Bu doğrulama zaten kullanıldı.' });
+      }
+      const existsLocally = localRegisteredPhones.has(phone) || localPasswordHashes.has(phone);
+      if (existsLocally) {
+        const storedHash = localPasswordHashes.get(phone);
+        if (!mergePassword) {
+          return res.status(409).json({
+            ok: false,
+            code: 'PHONE_EXISTS_VERIFY_PASSWORD',
+            error: 'Bu telefon numarası zaten kayıtlı. Google hesabını bu hesaba bağlamak için mevcut hesap şifreni gir.',
+          });
+        }
+        if (storedHash && !verifyAccountPassword(mergePassword, storedHash)) {
+          return res.status(401).json({ ok: false, error: 'Mevcut hesap şifresi hatalı.' });
+        }
+        const freshOb = await consumeOtpJtiDistributed(`gob_${ob.jti}`, 660);
+        if (!freshOb) return res.status(401).json({ ok: false, code: 'ONBOARDING_REPLAYED', error: 'Bu doğrulama zaten kullanıldı.' });
+        localGoogleSubToPhone.set(ob.sub, phone);
+        localEmailToPhone.set(ob.email, phone);
+        const token = signSessionToken({ uid: 'local-test-uid', phone, name: ob.name, otp: true, sv: getLocalSessionVersion(phone) });
+        res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
+        return res.status(200).json({
+          ok: true,
+          authenticated: true,
+          merged: true,
+          user: { id: 'local-test-uid', identifier: phone, phone_number: phone, display_name: ob.name, google_email: ob.email, otp_verified: true },
+        });
+      }
+      const displayName = validateDisplayName(body.display_name || ob.name);
+      const username = validateUsername(body.username);
+      if (!displayName) return res.status(400).json({ ok: false, error: 'İsim soyisim 2-32 karakter olmalıdır.' });
+      if (!username) return res.status(400).json({ ok: false, error: 'Kullanıcı adı 3-24 karakter (a-z, 0-9, _) olmalıdır.' });
+      const rawPw = typeof body.password === 'string' ? body.password : '';
+      let pwHash = null;
+      if (rawPw) {
+        try { pwHash = hashAccountPassword(rawPw); } catch (e) { return res.status(400).json({ ok: false, error: e.message }); }
+      }
+      const freshOb = await consumeOtpJtiDistributed(`gob_${ob.jti}`, 660);
+      if (!freshOb) return res.status(401).json({ ok: false, code: 'ONBOARDING_REPLAYED', error: 'Bu doğrulama zaten kullanıldı.' });
+      localRegisteredPhones.add(phone);
+      if (pwHash) localPasswordHashes.set(phone, pwHash);
+      localGoogleSubToPhone.set(ob.sub, phone);
+      localEmailToPhone.set(ob.email, phone);
+      const token = signSessionToken({ uid: 'local-test-uid', phone, name: displayName, otp: true, sv: getLocalSessionVersion(phone) });
+      res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
+      return res.status(200).json({
+        ok: true,
+        authenticated: true,
+        merged: false,
+        user: { id: 'local-test-uid', identifier: phone, phone_number: phone, display_name: displayName, username, google_email: ob.email, otp_verified: true },
+      });
+    }
+
+    try {
+      const sbAuth = await createAnonymousSupabaseSession();
+      const challenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: phone }, sbAuth.accessToken);
+      if (challenge?.exists) {
+        if (!mergePassword) {
+          return res.status(409).json({
+            ok: false,
+            code: 'PHONE_EXISTS_VERIFY_PASSWORD',
+            error: 'Bu telefon numarası zaten kayıtlı. Yeni çift hesap açmak yerine Google hesabını bu hesaba bağlamak için mevcut şifreni gir.',
+          });
+        }
+        if (!challenge.has_password || !verifyAccountPassword(mergePassword, challenge.password_hash)) {
+          return res.status(401).json({ ok: false, error: 'Mevcut hesap şifresi hatalı. Bağlama iptal edildi.' });
+        }
+        const freshOb = await consumeVerifiedOtpSingleUse({ valid: true, jti: `gob_${ob.jti}`, exp: ob.exp * 1000 }, sbAuth.accessToken);
+        if (!freshOb) return res.status(401).json({ ok: false, code: 'ONBOARDING_REPLAYED', error: 'Bu doğrulama zaten kullanıldı.' });
+        const linkedRow = await callSupabaseRpc('link_google_to_verified_phone_account', {
+          p_phone: phone,
+          p_google_sub: ob.sub,
+          p_email: ob.email,
+        }, sbAuth.accessToken);
+        const sessionToken = signSessionToken({
+          uid: linkedRow.id,
+          phone: linkedRow.identifier || phone,
+          name: linkedRow.display_name || ob.name,
+          otp: true,
+          sv: Number(linkedRow.session_version || 1),
+          sbAccess: sbAuth.accessToken,
+          sbRefresh: sbAuth.refreshToken,
+        });
+        res.setHeader('Set-Cookie', buildSetCookieHeader(sessionToken, isHttps));
+        logSecurityEvent('google_onboarding_linked_existing', { ip: getClientIp(req) });
+        return res.status(200).json({ ok: true, authenticated: true, merged: true, user: sanitizeUserRow(linkedRow) });
+      }
+
+      // Brand-new unified phone + Google account
+      const displayName = validateDisplayName(body.display_name || ob.name);
+      const username = validateUsername(body.username);
+      if (!displayName) return res.status(400).json({ ok: false, error: 'İsim soyisim 2-32 karakter olmalıdır.' });
+      if (!username) return res.status(400).json({ ok: false, error: 'Kullanıcı adı 3-24 karakter (küçük harf, rakam ve _) olmalıdır.' });
+      const rawPw = typeof body.password === 'string' ? body.password : '';
+      if (rawPw.length < 8) {
+        return res.status(400).json({ ok: false, error: 'Hesabın için en az 8 karakterlik (harf ve rakam içeren) bir şifre belirle.' });
+      }
+      let pwHash;
+      try { pwHash = hashAccountPassword(rawPw); } catch (e) { return res.status(400).json({ ok: false, error: e.message }); }
+
+      const userRow = await callSupabaseRpc('complete_google_registration_with_phone', {
+        p_google_sub: ob.sub,
+        p_email: ob.email,
+        p_phone: phone,
+        p_display_name: displayName,
+        p_username: username,
+        p_password_hash: pwHash,
+      }, sbAuth.accessToken);
+      await consumeVerifiedOtpSingleUse({ valid: true, jti: `gob_${ob.jti}`, exp: ob.exp * 1000 }, sbAuth.accessToken);
+      const sessionToken = signSessionToken({
+        uid: userRow.id,
+        phone: userRow.identifier || phone,
+        name: userRow.display_name || displayName,
+        otp: true,
+        sv: Number(userRow.session_version || 1),
+        sbAccess: sbAuth.accessToken,
+        sbRefresh: sbAuth.refreshToken,
+      });
+      res.setHeader('Set-Cookie', buildSetCookieHeader(sessionToken, isHttps));
+      logSecurityEvent('google_onboarding_created', { ip: getClientIp(req) });
+      return res.status(200).json({ ok: true, authenticated: true, merged: false, user: sanitizeUserRow(userRow) });
+    } catch (err) {
+      const msg = String(err?.message || '');
+      if (msg.includes('google_already_linked')) {
+        return res.status(401).json({ ok: false, code: 'ONBOARDING_REPLAYED', error: 'Bu Google doğrulaması zaten tamamlandı. Google ile doğrudan giriş yapabilirsin.' });
+      }
+      if (msg.includes('username_taken')) {
+        return res.status(409).json({ ok: false, error: 'Bu kullanıcı adı (@) zaten alınmış. Farklı bir kullanıcı adı dene.' });
+      }
+      if (msg.includes('phone_already_in_use')) {
+        return res.status(409).json({
+          ok: false,
+          code: 'PHONE_EXISTS_VERIFY_PASSWORD',
+          error: 'Bu telefon numarası zaten kayıtlı. Google hesabını bu hesaba bağlamak için mevcut şifreni gir.',
+        });
+      }
+      return res.status(502).json({ ok: false, error: msg || 'Google kayıt adımı tamamlanamadı.' });
+    }
   }
 
   // Native Android Credential Manager Password Reset Verification: verifies RS256 Google ID Token & mints single-use 5-min resetGrant

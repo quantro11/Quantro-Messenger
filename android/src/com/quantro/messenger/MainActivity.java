@@ -296,11 +296,21 @@ public final class MainActivity extends Activity {
             Uri data = intent.getData();
             if ("quantro".equalsIgnoreCase(data.getScheme()) && "oauth".equalsIgnoreCase(data.getHost())) {
                 String handoff = data.getQueryParameter("handoff");
+                String googleOnboarding = data.getQueryParameter("google_onboarding");
+                String onboardingEmail = data.getQueryParameter("email");
+                String onboardingName = data.getQueryParameter("name");
                 String resetGrant = data.getQueryParameter("reset_grant");
                 String resetEmail = data.getQueryParameter("reset_email");
                 String linked = data.getQueryParameter("linked");
                 String linkedEmail = data.getQueryParameter("email");
                 String err = data.getQueryParameter("error");
+                if (googleOnboarding != null && !googleOnboarding.isEmpty()) {
+                    String nextUrl = APP_ORIGIN + "/?google_onboarding=" + Uri.encode(googleOnboarding)
+                            + (onboardingEmail != null ? "&email=" + Uri.encode(onboardingEmail) : "")
+                            + (onboardingName != null ? "&name=" + Uri.encode(onboardingName) : "");
+                    webView.loadUrl(nextUrl);
+                    return;
+                }
                 if (linked != null && !linked.isEmpty()) {
                     String nextUrl = APP_ORIGIN + "/?linked=" + Uri.encode(linked)
                             + (linkedEmail != null ? "&email=" + Uri.encode(linkedEmail) : "");
@@ -325,7 +335,9 @@ public final class MainActivity extends Activity {
             }
             if ("https".equalsIgnoreCase(data.getScheme())
                     && "quantro-messenger.vercel.app".equalsIgnoreCase(data.getHost())
-                    && data.getQueryParameter("oauth_handoff") != null) {
+                    && (data.getQueryParameter("oauth_handoff") != null
+                        || data.getQueryParameter("google_onboarding") != null
+                        || data.getQueryParameter("reset_grant") != null)) {
                 webView.loadUrl(data.toString());
                 return;
             }
@@ -338,6 +350,14 @@ public final class MainActivity extends Activity {
         if (intent.getData() != null) {
             Uri data = intent.getData();
             if ("quantro".equalsIgnoreCase(data.getScheme()) && "oauth".equalsIgnoreCase(data.getHost())) {
+                String googleOnboarding = data.getQueryParameter("google_onboarding");
+                String onboardingEmail = data.getQueryParameter("email");
+                String onboardingName = data.getQueryParameter("name");
+                if (googleOnboarding != null && !googleOnboarding.isEmpty()) {
+                    return APP_ORIGIN + "/?google_onboarding=" + Uri.encode(googleOnboarding)
+                            + (onboardingEmail != null ? "&email=" + Uri.encode(onboardingEmail) : "")
+                            + (onboardingName != null ? "&name=" + Uri.encode(onboardingName) : "");
+                }
                 String linked = data.getQueryParameter("linked");
                 String linkedEmail = data.getQueryParameter("email");
                 if (linked != null && !linked.isEmpty()) {
@@ -790,9 +810,9 @@ public final class MainActivity extends Activity {
     private String getInstalledVersionName() {
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return pi.versionName != null ? pi.versionName : "25.8.0";
+            return pi.versionName != null ? pi.versionName : "25.9.0";
         } catch (Exception e) {
-            return "25.8.0";
+            return "25.9.0";
         }
     }
 
@@ -802,7 +822,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 28) return pi.getLongVersionCode();
             return pi.versionCode;
         } catch (Exception e) {
-            return 25800L;
+            return 25900L;
         }
     }
 
