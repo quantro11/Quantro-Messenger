@@ -587,4 +587,104 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       if (prevCsec === undefined) delete process.env.GOOGLE_CLIENT_SECRET; else process.env.GOOGLE_CLIENT_SECRET = prevCsec;
     }
   });
+
+  it('8. Google-verified Password Reset Grant ("Şifremi Unuttum") + Monochrome De-Slop Sheet Contract', async () => {
+    const prevCid = process.env.GOOGLE_CLIENT_ID;
+    const prevCsec = process.env.GOOGLE_CLIENT_SECRET;
+    const origFetch = globalThis.fetch;
+    try {
+      process.env.GOOGLE_CLIENT_ID = '1234567890-reset.apps.googleusercontent.com';
+      process.env.GOOGLE_CLIENT_SECRET = 'GOCSPX-reset-secret-value';
+
+      // Register local account with recovery_email
+      const phone = '+905368887766';
+      const email = 'reset.google@gmail.com';
+      const reg = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.18' },
+        body: { action: 'register', display_name: 'Reset Test', username: 'reset_g26', phone, recovery_email: email, password: 'InitialPassword26!' },
+      }, reg);
+      assert.equal(reg.statusCode, 200);
+
+      // Start Google OAuth in reset_password mode for android_tab
+      const startRes = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_start', client: 'android_tab', mode: 'reset_password' },
+        headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.18' },
+      }, startRes);
+      assert.equal(startRes.statusCode, 302);
+      const rawCookiePair = String(startRes.headers['set-cookie'] || '').split(';')[0];
+      const parsedState = verifyOAuthStateToken(decodeURIComponent(rawCookiePair.split('=')[1]));
+      assert.equal(parsedState.mode, 'reset_password');
+
+      // Callback returns quantro://oauth?reset_grant=...&reset_email=... (NO login session cookie minted!)
+      const makeJwt = (payload) => `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
+      const idToken = makeJwt({
+        iss: 'https://accounts.google.com',
+        aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '77665544332211009988',
+        email,
+        email_verified: true,
+        name: 'Reset Test',
+        nonce: parsedState.nonce,
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      });
+      globalThis.fetch = async (url) => {
+        if (String(url) === 'https://oauth2.googleapis.com/token') {
+          return { ok: true, status: 200, async json() { return { id_token: idToken }; } };
+        }
+        return origFetch(url);
+      };
+      const cbRes = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_callback', code: 'reset_code', state: parsedState.state },
+        headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: rawCookiePair, 'sec-fetch-site': 'cross-site' },
+        socket: { remoteAddress: '10.26.0.18' },
+      }, cbRes);
+      assert.equal(cbRes.statusCode, 302);
+      assert.ok(String(cbRes.headers.location).startsWith('quantro://oauth?reset_grant='));
+      const locUrl = new URL(String(cbRes.headers.location));
+      const resetGrant = locUrl.searchParams.get('reset_grant');
+      assert.ok(resetGrant && resetGrant.length > 30);
+
+      // Reset password succeeds ONCE with Google resetGrant
+      const r1 = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.18' },
+        body: { action: 'reset_password', channel: 'google', resetGrant, new_password: 'UpdatedGooglePass26!' },
+      }, r1);
+      assert.equal(r1.statusCode, 200);
+      assert.equal(r1.body.reset, true);
+      assert.equal(r1.body.channel, 'google');
+
+      // Replaying the same resetGrant MUST fail (401 RESET_GRANT_REPLAYED)
+      const r2 = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.18' },
+        body: { action: 'reset_password', channel: 'google', resetGrant, new_password: 'HijackPassword99!' },
+      }, r2);
+      assert.equal(r2.statusCode, 401);
+      assert.equal(r2.body.code, 'RESET_GRANT_REPLAYED');
+
+      // De-slop monochrome UI contract: zero rainbow avatars or radial glow on Google sheet
+      const css = fs.readFileSync(path.join(ROOT, 'css', 'styles.css'), 'utf8');
+      assert.equal(css.includes('.gs-av-0'), false, 'Rainbow avatar gradients removed');
+      const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+      assert.ok(html.includes('id="reset-ch-google"'));
+      assert.ok(html.includes('id="reset-google-verify-btn"'));
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevCid === undefined) delete process.env.GOOGLE_CLIENT_ID; else process.env.GOOGLE_CLIENT_ID = prevCid;
+      if (prevCsec === undefined) delete process.env.GOOGLE_CLIENT_SECRET; else process.env.GOOGLE_CLIENT_SECRET = prevCsec;
+    }
+  });
 });

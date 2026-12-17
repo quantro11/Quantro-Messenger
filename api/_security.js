@@ -509,6 +509,7 @@ export function signOAuthStateToken(payload, nowSec = Math.floor(Date.now() / 10
     nonce: String(payload.nonce || ''),
     verifier: String(payload.verifier || ''),
     client: (payload.client === 'android_native' || payload.client === 'android_tab' || payload.client === 'android') ? payload.client : 'web',
+    mode: payload.mode === 'reset_password' ? 'reset_password' : 'login',
     returnTo: String(payload.returnTo || '/'),
     iat: nowSec,
     exp: nowSec + OAUTH_STATE_TTL_SEC,
@@ -610,6 +611,53 @@ export function verifyOAuthHandoffToken(token, nowSec = Math.floor(Date.now() / 
     const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
     const parsed = JSON.parse(plain);
     if (!parsed || parsed.v !== 1 || !parsed.jti || !parsed.phone || !parsed.exp || nowSec > parsed.exp) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+const PWD_RESET_GRANT_AAD = Buffer.from('QRSA-V26-PWD-RESET-GRANT', 'utf8');
+const PWD_RESET_GRANT_TTL_SEC = 300; // 5 minutes single-use
+
+export function signPasswordResetGrantToken(payload, nowSec = Math.floor(Date.now() / 1000)) {
+  const key = deriveCookieKey();
+  const iv = randomBytes(12);
+  const jti = randomBytes(12).toString('base64url');
+  const body = {
+    v: 1,
+    purpose: 'google_password_reset',
+    jti,
+    email: String(payload.email || '').trim().toLowerCase(),
+    sub: String(payload.sub || '').trim(),
+    iat: nowSec,
+    exp: nowSec + PWD_RESET_GRANT_TTL_SEC,
+  };
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(PWD_RESET_GRANT_AAD);
+  const ct = Buffer.concat([cipher.update(JSON.stringify(body), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${ct.toString('base64url')}`;
+}
+
+export function verifyPasswordResetGrantToken(token, nowSec = Math.floor(Date.now() / 1000)) {
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const key = deriveCookieKey();
+    const iv = Buffer.from(parts[0], 'base64url');
+    const tag = Buffer.from(parts[1], 'base64url');
+    const ct = Buffer.from(parts[2], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(PWD_RESET_GRANT_AAD);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(plain);
+    if (!parsed || parsed.v !== 1 || parsed.purpose !== 'google_password_reset' || !parsed.jti || !parsed.email || !parsed.exp || nowSec > parsed.exp) {
       return null;
     }
     return parsed;

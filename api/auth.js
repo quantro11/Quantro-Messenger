@@ -23,6 +23,7 @@ import {
   setCachedSessionVersionDistributed,
   signOAuthHandoffToken,
   signOAuthStateToken,
+  signPasswordResetGrantToken,
   signSessionToken,
   validateDisplayName,
   validateEmail,
@@ -32,6 +33,7 @@ import {
   verifyAccountPassword,
   verifyOAuthHandoffToken,
   verifyOAuthStateToken,
+  verifyPasswordResetGrantToken,
 } from './_security.js';
 import {
   callSupabaseRpc,
@@ -198,13 +200,15 @@ async function handleGoogleOAuthStart(req, res, isHttps) {
 
   const rawClient = String(req.query?.client || '').trim().toLowerCase();
   const clientKind = rawClient === 'android_tab' ? 'android_tab' : (rawClient === 'android' ? 'android' : 'web');
+  const rawMode = String(req.query?.mode || '').trim().toLowerCase();
+  const oauthMode = rawMode === 'reset_password' ? 'reset_password' : 'login';
   const statePrefix = clientKind === 'android_tab' ? 'at.' : (clientKind === 'android' ? 'an.' : 'wb.');
   const state = statePrefix + randomBytes(22).toString('base64url');
   const nonce = randomBytes(20).toString('base64url');
   const verifier = randomBytes(32).toString('base64url');
   const codeChallenge = createHash('sha256').update(verifier).digest('base64url');
   const loginHint = String(req.query?.login_hint || '').trim().toLowerCase();
-  const stateCookie = signOAuthStateToken({ state, nonce, verifier, client: clientKind, returnTo: '/' });
+  const stateCookie = signOAuthStateToken({ state, nonce, verifier, client: clientKind, mode: oauthMode, returnTo: '/' });
   res.setHeader('Set-Cookie', buildOAuthStateCookieHeader(stateCookie, isHttps));
   const authUrl = buildGoogleAuthorizationUrl({
     clientId: cfg.clientId,
@@ -276,6 +280,20 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
     if (!verified.valid) {
       logSecurityEvent('google_oauth_claims_rejected', { reason: verified.reason, ip: getClientIp(req) });
       return failRedirect('google_unverified');
+    }
+
+    // Google-verified password reset grant flow (no login session minted — only a 5-min single-use reset grant)
+    if (saved.mode === 'reset_password') {
+      const resetGrant = signPasswordResetGrantToken({ email: verified.email, sub: verified.sub });
+      res.setHeader('Set-Cookie', clearOAuth);
+      logSecurityEvent('google_password_reset_verified', { client: saved.client || 'web', ip: getClientIp(req) });
+      if (saved.client === 'android_tab') {
+        return redirectTo(res, `quantro://oauth?reset_grant=${encodeURIComponent(resetGrant)}&reset_email=${encodeURIComponent(verified.email)}`);
+      }
+      if (saved.client === 'android') {
+        return redirectTo(res, `/?reset_grant=${encodeURIComponent(resetGrant)}&reset_email=${encodeURIComponent(verified.email)}&client=android`);
+      }
+      return redirectTo(res, `/?reset_grant=${encodeURIComponent(resetGrant)}&reset_email=${encodeURIComponent(verified.email)}`);
     }
 
     const googleIdentifier = `google:${verified.sub}`;
@@ -795,6 +813,44 @@ export default async function handler(req, res) {
     });
   }
 
+  // Native Android Credential Manager Password Reset Verification: verifies RS256 Google ID Token & mints single-use 5-min resetGrant
+  if (action === 'google_native_reset_verify') {
+    const clearOAuth = buildClearOAuthStateCookieHeader(isHttps);
+    const cfg = getGoogleOAuthConfig(req);
+    if (!cfg.configured) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      return res.status(503).json({ ok: false, code: 'GOOGLE_OAUTH_NOT_CONFIGURED', error: 'Google doğrulama sunucuda yapılandırılmamış.' });
+    }
+    const idToken = typeof body.id_token === 'string' ? body.id_token.trim() : '';
+    if (!idToken || idToken.length > 8192) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      return res.status(400).json({ ok: false, error: 'Geçersiz Google kimlik jetonu.' });
+    }
+    const cookies = parseCookies(req.headers?.cookie || '');
+    const saved = verifyOAuthStateToken(cookies[OAUTH_STATE_COOKIE_NAME]);
+    if (!saved || saved.state !== 'native_id_token' || !saved.nonce) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      return res.status(401).json({ ok: false, code: 'GOOGLE_NONCE_EXPIRED', error: 'Doğrulama süresi doldu. Tekrar deneyin.' });
+    }
+    const verified = await verifyGoogleIdTokenCryptographically(idToken, {
+      expectedAud: cfg.clientId,
+      expectedNonce: saved.nonce,
+    });
+    if (!verified.valid) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      logSecurityEvent('google_native_reset_rejected', { reason: verified.reason, ip: getClientIp(req) });
+      return res.status(401).json({ ok: false, code: 'GOOGLE_TOKEN_INVALID', error: 'Google kimlik doğrulaması başarısız oldu.' });
+    }
+    const resetGrant = signPasswordResetGrantToken({ email: verified.email, sub: verified.sub });
+    res.setHeader('Set-Cookie', clearOAuth);
+    logSecurityEvent('google_password_reset_verified', { client: 'android_native', ip: getClientIp(req) });
+    return res.status(200).json({
+      ok: true,
+      email: verified.email,
+      resetGrant,
+    });
+  }
+
   // Single-use 90s AES-256-GCM handoff redemption for Android APK Chrome -> WebView Google OAuth return
   if (action === 'redeem_oauth_handoff') {
     const parsed = verifyOAuthHandoffToken(body.token);
@@ -914,8 +970,84 @@ export default async function handler(req, res) {
     }
   }
 
-  // OTP-verified Password Reset ("Şifremi Unuttum") — supports BOTH free Email OTP & SMS OTP (single-use verified!)
+  // OTP-verified OR Google-verified Password Reset ("Şifremi Unuttum") — supports Google OAuth grant, Email OTP & SMS OTP (single-use verified!)
   if (action === 'reset_password') {
+    const isGoogleReset = body.channel === 'google' || Boolean(body.resetGrant);
+    if (isGoogleReset) {
+      const grant = verifyPasswordResetGrantToken(body.resetGrant);
+      if (!grant || !grant.email) {
+        return res.status(401).json({
+          ok: false,
+          code: 'RESET_GRANT_INVALID',
+          error: 'Google şifre sıfırlama doğrulamasının süresi doldu. Lütfen Google hesabını tekrar doğrula.',
+        });
+      }
+      const lockKey = `email:${grant.email}`;
+      const lock = await checkAccountLockoutDistributed(lockKey);
+      if (lock.locked) {
+        res.setHeader('Retry-After', String(lock.retryAfterSec));
+        return res.status(429).json({ ok: false, code: 'ACCOUNT_LOCKED', error: `Çok fazla deneme. ${lock.retryAfterSec} saniye sonra tekrar deneyin.` });
+      }
+      let newHash;
+      try {
+        newHash = hashAccountPassword(typeof body.new_password === 'string' ? body.new_password : '');
+      } catch (pwErr) {
+        return res.status(400).json({ ok: false, error: pwErr.message });
+      }
+      if (!dbCfg.configured) {
+        const freshGrant = await consumeOtpJtiDistributed(`rg_${grant.jti}`, 360);
+        if (!freshGrant) {
+          return res.status(401).json({ ok: false, code: 'RESET_GRANT_REPLAYED', error: 'Bu doğrulama daha önce kullanıldı. Lütfen tekrar Google ile doğrula.' });
+        }
+        const targetPhone = localEmailToPhone.get(grant.email);
+        if (!targetPhone || (!localRegisteredPhones.has(targetPhone) && !localPasswordHashes.has(targetPhone))) {
+          return res.status(404).json({ ok: false, code: 'ACCOUNT_NOT_FOUND', error: 'Bu Gmail adresine bağlı hesap bulunamadı.' });
+        }
+        localPasswordHashes.set(targetPhone, newHash);
+        const nextSv = bumpLocalSessionVersion(targetPhone);
+        await clearAccountFailuresDistributed(lockKey);
+        logSecurityEvent('password_reset_verified', { channel: 'google', sv: nextSv, ip: getClientIp(req) });
+        return res.status(200).json({ ok: true, reset: true, channel: 'google', session_version: nextSv });
+      }
+      try {
+        const sbAuth = await createAnonymousSupabaseSession();
+        const freshGrant = await consumeVerifiedOtpSingleUse({ valid: true, jti: `rg_${grant.jti}`, exp: grant.exp * 1000 }, sbAuth.accessToken);
+        if (!freshGrant) {
+          return res.status(401).json({ ok: false, code: 'RESET_GRANT_REPLAYED', error: 'Bu doğrulama daha önce kullanıldı. Lütfen tekrar Google ile doğrula.' });
+        }
+        let nextSvRaw;
+        try {
+          nextSvRaw = await callSupabaseRpc('reset_account_password_by_email', {
+            p_email: grant.email,
+            p_new_password_hash: newHash,
+          }, sbAuth.accessToken);
+        } catch (firstErr) {
+          if (String(firstErr?.message || '').toLowerCase().includes('schema cache')) {
+            await new Promise((r) => setTimeout(r, 450));
+            nextSvRaw = await callSupabaseRpc('reset_account_password_by_email', {
+              p_email: grant.email,
+              p_new_password_hash: newHash,
+            }, sbAuth.accessToken);
+          } else {
+            throw firstErr;
+          }
+        }
+        const nextSv = Number(nextSvRaw) || 2;
+        await clearAccountFailuresDistributed(lockKey);
+        logSecurityEvent('password_reset_verified', { channel: 'google', sv: nextSv, ip: getClientIp(req) });
+        return res.status(200).json({ ok: true, reset: true, channel: 'google', session_version: nextSv });
+      } catch (err) {
+        if (String(err?.message || '').includes('account_not_found')) {
+          return res.status(404).json({
+            ok: false,
+            code: 'ACCOUNT_NOT_FOUND',
+            error: 'Bu Gmail adresine bağlı hesap bulunamadı. Doğrudan Google ile giriş yapabilir veya kayıtlı e-posta/telefonunu kullanabilirsin.',
+          });
+        }
+        return res.status(502).json({ ok: false, error: err.message || 'Şifre sıfırlanamadı.' });
+      }
+    }
+
     const isEmailReset = body.channel === 'email' || (Boolean(body.email) && !body.phone);
     const email = isEmailReset ? validateEmail(body.email) : null;
     const phone = !isEmailReset ? validatePhone(body.phone) : null;

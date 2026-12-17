@@ -153,6 +153,9 @@ export async function loadPersistedSession() {
   if (typeof fetch !== 'function') return null;
   try {
     const res = await apiFetch('/api/auth');
+    if (res?.authCapabilities) {
+      state.authCapabilities = res.authCapabilities;
+    }
     return res.authenticated ? res.user : null;
   } catch {
     return null;
@@ -588,7 +591,7 @@ function renderQuantroGoogleAccountsList() {
 
     const displayName = formatGoogleDisplayName(acc.email, acc.name);
     const av = document.createElement('span');
-    av.className = `gs-acc-avatar gs-av-${idx % 5}`;
+    av.className = 'gs-acc-avatar';
     av.setAttribute('aria-hidden', 'true');
     av.textContent = (displayName.charAt(0) || acc.email.charAt(0) || 'G').toUpperCase();
 
@@ -664,6 +667,21 @@ if (typeof window !== 'undefined') {
     try {
       clearError('auth-error');
       if (email) rememberGoogleAccount(String(email));
+      if (state.googleAuthPurpose === 'reset_password') {
+        openQuantroGoogleSheet('Google hesabınız şifre sıfırlama için doğrulanıyor...', String(email || ''), true);
+        const res = await apiFetch('/api/auth', {
+          method: 'POST',
+          body: { action: 'google_native_reset_verify', id_token: String(idToken || '') },
+        });
+        if (!res?.ok || !res?.resetGrant) {
+          throw new Error(res?.error || 'Google kimlik doğrulaması tamamlanamadı.');
+        }
+        closeQuantroGoogleSheet();
+        state.googleAuthPurpose = 'login';
+        applyGoogleResetGrantUI(res.resetGrant, res.email || email || '');
+        showAppToast('Google hesabın doğrulandı. Şimdi yeni şifreni belirle.');
+        return;
+      }
       openQuantroGoogleSheet('Google hesabınız güvenle doğrulanıyor...', String(email || ''), true);
       const res = await apiFetch('/api/auth', {
         method: 'POST',
@@ -686,15 +704,77 @@ if (typeof window !== 'undefined') {
       setTimeout(() => showAppToast('Google hesabınla güvenle giriş yapıldı.'), 400);
     } catch (err) {
       closeQuantroGoogleSheet();
-      const msg = err?.message || 'Google ile giriş tamamlanamadı. Lütfen tekrar deneyin.';
+      state.googleAuthPurpose = 'login';
+      const msg = err?.message || 'Google doğrulaması tamamlanamadı. Lütfen tekrar deneyin.';
       showError('auth-error', msg);
       try { showAppToast(msg); } catch { /* ignore */ }
     }
   };
 }
 
+function setResetChannelUI(ch) {
+  const safe = (ch === 'email' || ch === 'sms') ? ch : 'google';
+  state.resetChannel = safe;
+  state.resetOtpToken = null;
+  document.getElementById('reset-ch-google')?.classList.toggle('active', safe === 'google');
+  document.getElementById('reset-ch-email')?.classList.toggle('active', safe === 'email');
+  document.getElementById('reset-ch-sms')?.classList.toggle('active', safe === 'sms');
+  document.getElementById('reset-ch-google')?.setAttribute('aria-selected', safe === 'google' ? 'true' : 'false');
+  document.getElementById('reset-ch-email')?.setAttribute('aria-selected', safe === 'email' ? 'true' : 'false');
+  document.getElementById('reset-ch-sms')?.setAttribute('aria-selected', safe === 'sms' ? 'true' : 'false');
+  document.getElementById('reset-google-wrap')?.classList.toggle('hidden', safe !== 'google');
+  document.getElementById('reset-email-wrap')?.classList.toggle('hidden', safe !== 'email');
+  document.getElementById('reset-phone-wrap')?.classList.toggle('hidden', safe !== 'sms');
+  document.getElementById('reset-otp-field-wrap')?.classList.toggle('hidden', safe === 'google');
+  document.getElementById('reset-sms-status')?.classList.add('hidden');
+  const caps = state.authCapabilities || {};
+  document.getElementById('reset-email-provider-note')?.classList.toggle('hidden', caps.emailOtpConfigured !== false);
+  document.getElementById('reset-sms-provider-note')?.classList.toggle('hidden', caps.smsProviderConfigured !== false);
+}
+
+function applyGoogleResetGrantUI(resetGrant, email) {
+  state.resetGoogleGrant = resetGrant;
+  state.resetGoogleEmail = email || '';
+  setAuthMode('signin');
+  const pane = document.getElementById('auth-reset-pane');
+  if (pane) pane.classList.remove('hidden');
+  setResetChannelUI('google');
+  const verBox = document.getElementById('reset-google-verified');
+  const verTxt = document.getElementById('reset-google-verified-text');
+  if (verTxt) verTxt.textContent = email ? `${email} doğrulandı` : 'Google hesabı doğrulandı';
+  if (verBox) verBox.classList.remove('hidden');
+  document.getElementById('reset-new-password')?.focus();
+}
+
+async function launchGooglePasswordResetFlow() {
+  clearError('auth-error');
+  state.googleAuthPurpose = 'reset_password';
+  openQuantroGoogleSheet('Şifre sıfırlama için Google hesabınızı seçin...', '', true);
+  if (typeof window !== 'undefined' && window.QuantroAndroid) {
+    if (typeof window.QuantroAndroid.startNativeGoogleReset === 'function') {
+      try {
+        const nonceRes = await apiFetch('/api/auth', { method: 'POST', body: { action: 'google_native_nonce' } });
+        if (nonceRes?.ok && nonceRes?.clientId && nonceRes?.nonceHash) {
+          window.QuantroAndroid.startNativeGoogleReset(nonceRes.clientId, nonceRes.nonceHash);
+          return;
+        }
+      } catch { /* fall through */ }
+    }
+    if (typeof window.QuantroAndroid.openGoogleOAuthSheet === 'function') {
+      window.QuantroAndroid.openGoogleOAuthSheet('https://quantro-messenger.vercel.app/api/auth?action=google_start&client=android_tab&mode=reset_password');
+      return;
+    }
+    if (typeof window.QuantroAndroid.openExternalUrl === 'function') {
+      window.QuantroAndroid.openExternalUrl('https://quantro-messenger.vercel.app/api/auth?action=google_start&client=android&mode=reset_password');
+      return;
+    }
+  }
+  window.location.assign('/api/auth?action=google_start&mode=reset_password');
+}
+
 async function launchNativeGoogleCredentialFlow() {
   clearError('auth-error');
+  state.googleAuthPurpose = 'login';
   openQuantroGoogleSheet('Cihazınızdaki Gmail hesapları açılıyor...', '', true);
   if (typeof window !== 'undefined' && window.QuantroAndroid) {
     if (typeof window.QuantroAndroid.startNativeGoogleSignIn === 'function') {
@@ -910,11 +990,21 @@ async function tryAutoRestoreSession() {
   // Seamless Android APK Chrome -> WebView OAuth 2.0 single-use encrypted handoff
   const bootQs = new URLSearchParams(window.location.search);
   const oauthHandoff = bootQs.get('oauth_handoff');
+  const bootResetGrant = bootQs.get('reset_grant');
+  const bootResetEmail = bootQs.get('reset_email') || '';
   const hadGoogleOk = bootQs.get('auth') === 'google_ok';
   const initialOauthErr = bootQs.get('auth_error');
   let oauthHandoffRedeemed = false;
   let redeemedUser = null;
   let oauthRedeemError = null;
+  if (bootResetGrant) {
+    const isNativeApk = Boolean(typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.isNativeApp === 'function' && window.QuantroAndroid.isNativeApp());
+    if (!isNativeApk && bootQs.get('client') === 'android' && /Android/i.test(navigator.userAgent || '')) {
+      window.location.href = `intent://quantro-messenger.vercel.app/?reset_grant=${encodeURIComponent(bootResetGrant)}&reset_email=${encodeURIComponent(bootResetEmail)}#Intent;scheme=https;package=com.quantro.messenger;end`;
+    } else {
+      try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+    }
+  }
   if (oauthHandoff) {
     const isNativeApk = Boolean(typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.isNativeApp === 'function' && window.QuantroAndroid.isNativeApp());
     if (!isNativeApk && bootQs.get('client') === 'android' && /Android/i.test(navigator.userAgent || '')) {
@@ -939,10 +1029,15 @@ async function tryAutoRestoreSession() {
   const user = persistedUser || redeemedUser;
   setSplashProgress(74);
 
-  if (!user) {
+  if (!user || bootResetGrant) {
     const waitMs = Math.max(0, Math.min(MIN_SPLASH_MS, MAX_SPLASH_MS) - (Date.now() - startedAt));
     if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
     show('screen-auth');
+    if (bootResetGrant) {
+      applyGoogleResetGrantUI(bootResetGrant, bootResetEmail);
+      setTimeout(() => showAppToast('Google hesabın doğrulandı. Şimdi yeni şifreni belirle.'), 300);
+      return false;
+    }
     const authQs = new URLSearchParams(window.location.search);
     const oauthErr = initialOauthErr || authQs.get('auth_error');
     if (oauthErr || oauthRedeemError) {
@@ -5379,18 +5474,13 @@ function setupEventDelegation() {
       case 'login-phone': return handlePhoneSignIn();
       case 'set-reset-channel': {
         clearError('auth-error');
-        const ch = arg === 'sms' ? 'sms' : 'email';
-        state.resetChannel = ch;
-        state.resetOtpToken = null;
-        document.getElementById('reset-ch-email')?.classList.toggle('active', ch === 'email');
-        document.getElementById('reset-ch-email')?.setAttribute('aria-selected', String(ch === 'email'));
-        document.getElementById('reset-ch-sms')?.classList.toggle('active', ch === 'sms');
-        document.getElementById('reset-ch-sms')?.setAttribute('aria-selected', String(ch === 'sms'));
-        document.getElementById('reset-email-wrap')?.classList.toggle('hidden', ch !== 'email');
-        document.getElementById('reset-phone-wrap')?.classList.toggle('hidden', ch !== 'sms');
-        document.getElementById('reset-sms-status')?.classList.add('hidden');
-        if (ch === 'email') document.getElementById('reset-email')?.focus();
-        else document.getElementById('reset-phone')?.focus();
+        setResetChannelUI(arg);
+        if (state.resetChannel === 'email') document.getElementById('reset-email')?.focus();
+        else if (state.resetChannel === 'sms') document.getElementById('reset-phone')?.focus();
+        return;
+      }
+      case 'start-reset-google': {
+        void launchGooglePasswordResetFlow();
         return;
       }
       case 'toggle-reset-pane': {
@@ -5400,12 +5490,14 @@ function setupEventDelegation() {
         const willShow = pane.classList.contains('hidden');
         pane.classList.toggle('hidden');
         if (willShow) {
-          state.resetChannel = state.resetChannel || 'email';
+          const caps = state.authCapabilities || {};
+          const defaultCh = state.resetChannel || (caps.googleOAuthConfigured !== false ? 'google' : (caps.emailOtpConfigured ? 'email' : 'sms'));
+          setResetChannelUI(defaultCh);
           const signinPhoneVal = document.getElementById('signin-phone')?.value.trim() || '';
           const resetPhoneEl = document.getElementById('reset-phone');
           if (resetPhoneEl && !resetPhoneEl.value.trim() && signinPhoneVal) resetPhoneEl.value = signinPhoneVal;
           if (state.resetChannel === 'sms') resetPhoneEl?.focus();
-          else document.getElementById('reset-email')?.focus();
+          else if (state.resetChannel === 'email') document.getElementById('reset-email')?.focus();
         }
         return;
       }
@@ -5469,13 +5561,17 @@ function setupEventDelegation() {
       }
       case 'submit-reset-password': {
         clearError('auth-error');
-        const ch = state.resetChannel === 'sms' ? 'sms' : 'email';
+        const ch = (state.resetChannel === 'sms' || state.resetChannel === 'email') ? state.resetChannel : 'google';
         const email = (document.getElementById('reset-email')?.value.trim() || '').toLowerCase();
         const rawResetPhone = document.getElementById('reset-phone')?.value.trim() || document.getElementById('signin-phone')?.value.trim() || '';
         const phone = normalizeTrPhone(rawResetPhone);
         const otpCode = document.getElementById('reset-otp')?.value.trim() || '';
         const newPassword = document.getElementById('reset-new-password')?.value || '';
         const confirmPassword = document.getElementById('reset-confirm-password')?.value || '';
+        if (ch === 'google' && !state.resetGoogleGrant) {
+          showError('auth-error', 'Önce "Google Hesabınla Doğrula" butonuna dokunarak hesabını doğrula.');
+          return;
+        }
         if (ch === 'email' && !/^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$/.test(email)) {
           showError('auth-error', 'Geçerli bir e-posta adresi gir (ör. ad@gmail.com).');
           return;
@@ -5484,7 +5580,7 @@ function setupEventDelegation() {
           showError('auth-error', 'Geçerli bir telefon numarası gir (5xx xxx xx xx).');
           return;
         }
-        if (!state.resetOtpToken || otpCode.length !== 6) {
+        if (ch !== 'google' && (!state.resetOtpToken || otpCode.length !== 6)) {
           showError('auth-error', ch === 'email' ? 'Önce "Kod Gönder" ile e-posta kodunu al ve 6 haneli kodu gir.' : 'Önce "SMS Gönder" ile kodu al ve 6 haneli SMS kodunu gir.');
           return;
         }
@@ -5493,11 +5589,16 @@ function setupEventDelegation() {
         const btn = document.getElementById('reset-submit');
         if (btn) btn.disabled = true;
         try {
-          const payload = ch === 'email'
-            ? { action: 'reset_password', channel: 'email', email, otpCode, otpToken: state.resetOtpToken, new_password: newPassword }
-            : { action: 'reset_password', channel: 'sms', phone, otpCode, otpToken: state.resetOtpToken, new_password: newPassword };
+          const payload = ch === 'google'
+            ? { action: 'reset_password', channel: 'google', resetGrant: state.resetGoogleGrant, new_password: newPassword }
+            : (ch === 'email'
+              ? { action: 'reset_password', channel: 'email', email, otpCode, otpToken: state.resetOtpToken, new_password: newPassword }
+              : { action: 'reset_password', channel: 'sms', phone, otpCode, otpToken: state.resetOtpToken, new_password: newPassword });
           await apiFetch('/api/auth', { method: 'POST', body: payload });
           state.resetOtpToken = null;
+          state.resetGoogleGrant = null;
+          state.resetGoogleEmail = '';
+          document.getElementById('reset-google-verified')?.classList.add('hidden');
           document.getElementById('auth-reset-pane')?.classList.add('hidden');
           document.getElementById('reset-sms-status')?.classList.add('hidden');
           const signinPhoneEl = document.getElementById('signin-phone');

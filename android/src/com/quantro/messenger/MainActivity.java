@@ -87,6 +87,7 @@ public final class MainActivity extends Activity {
     private static final ConcurrentHashMap<String, CountDownLatch> sPendingDecryptLatches = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Boolean> sDecryptSucceeded = new ConcurrentHashMap<>();
 
+    private volatile String pendingGoogleMode = "login";
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermission;
@@ -284,7 +285,15 @@ public final class MainActivity extends Activity {
             Uri data = intent.getData();
             if ("quantro".equalsIgnoreCase(data.getScheme()) && "oauth".equalsIgnoreCase(data.getHost())) {
                 String handoff = data.getQueryParameter("handoff");
+                String resetGrant = data.getQueryParameter("reset_grant");
+                String resetEmail = data.getQueryParameter("reset_email");
                 String err = data.getQueryParameter("error");
+                if (resetGrant != null && !resetGrant.isEmpty()) {
+                    String nextUrl = APP_ORIGIN + "/?reset_grant=" + Uri.encode(resetGrant)
+                            + (resetEmail != null ? "&reset_email=" + Uri.encode(resetEmail) : "");
+                    webView.loadUrl(nextUrl);
+                    return;
+                }
                 if (handoff != null && !handoff.isEmpty()) {
                     try { CookieManager.getInstance().flush(); } catch (Exception ignored) { }
                     webView.loadUrl(APP_ORIGIN + "/?oauth_handoff=" + Uri.encode(handoff) + "&auth=google_ok");
@@ -310,6 +319,12 @@ public final class MainActivity extends Activity {
         if (intent.getData() != null) {
             Uri data = intent.getData();
             if ("quantro".equalsIgnoreCase(data.getScheme()) && "oauth".equalsIgnoreCase(data.getHost())) {
+                String resetGrant = data.getQueryParameter("reset_grant");
+                String resetEmail = data.getQueryParameter("reset_email");
+                if (resetGrant != null && !resetGrant.isEmpty()) {
+                    return APP_ORIGIN + "/?reset_grant=" + Uri.encode(resetGrant)
+                            + (resetEmail != null ? "&reset_email=" + Uri.encode(resetEmail) : "");
+                }
                 String handoff = data.getQueryParameter("handoff");
                 if (handoff != null && !handoff.isEmpty()) {
                     return APP_ORIGIN + "/?oauth_handoff=" + Uri.encode(handoff) + "&auth=google_ok";
@@ -429,7 +444,9 @@ public final class MainActivity extends Activity {
                 if (accountName != null && !accountName.trim().isEmpty()) {
                     String cleanEmail = accountName.trim();
                     emitGoogleAuthEvent("verifying", cleanEmail);
-                    launchInAppGoogleAuthSheet(APP_ORIGIN + "/api/auth?action=google_start&client=android_tab&login_hint=" + Uri.encode(cleanEmail));
+                    String modeParam = "reset_password".equals(pendingGoogleMode) ? "&mode=reset_password" : "";
+                    launchInAppGoogleAuthSheet(APP_ORIGIN + "/api/auth?action=google_start&client=android_tab"
+                            + modeParam + "&login_hint=" + Uri.encode(cleanEmail));
                     return;
                 }
             }
@@ -557,7 +574,8 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void launchZeroChromeGoogleSignIn(final String serverClientId, final String nonceHash) {
+    private void launchZeroChromeGoogleSignIn(final String serverClientId, final String nonceHash, final String mode) {
+        pendingGoogleMode = "reset_password".equals(mode) ? "reset_password" : "login";
         if (Build.VERSION.SDK_INT >= 34
                 && serverClientId != null && serverClientId.endsWith(".apps.googleusercontent.com")
                 && nonceHash != null && nonceHash.length() >= 16) {
@@ -588,9 +606,9 @@ public final class MainActivity extends Activity {
     private String getInstalledVersionName() {
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return pi.versionName != null ? pi.versionName : "25.5.0";
+            return pi.versionName != null ? pi.versionName : "25.6.0";
         } catch (Exception e) {
-            return "25.5.0";
+            return "25.6.0";
         }
     }
 
@@ -600,7 +618,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 28) return pi.getLongVersionCode();
             return pi.versionCode;
         } catch (Exception e) {
-            return 25500L;
+            return 25600L;
         }
     }
 
@@ -880,7 +898,9 @@ public final class MainActivity extends Activity {
             final String clean = email.trim();
             mainHandler.post(() -> {
                 emitGoogleAuthEvent("verifying", clean);
-                launchInAppGoogleAuthSheet(APP_ORIGIN + "/api/auth?action=google_start&client=android_tab&login_hint=" + Uri.encode(clean));
+                String modeParam = "reset_password".equals(pendingGoogleMode) ? "&mode=reset_password" : "";
+                launchInAppGoogleAuthSheet(APP_ORIGIN + "/api/auth?action=google_start&client=android_tab"
+                        + modeParam + "&login_hint=" + Uri.encode(clean));
             });
         }
 
@@ -891,11 +911,17 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public void startNativeGoogleSignIn(final String serverClientId, final String nonceHash) {
-            mainHandler.post(() -> launchZeroChromeGoogleSignIn(serverClientId, nonceHash));
+            mainHandler.post(() -> launchZeroChromeGoogleSignIn(serverClientId, nonceHash, "login"));
+        }
+
+        @JavascriptInterface
+        public void startNativeGoogleReset(final String serverClientId, final String nonceHash) {
+            mainHandler.post(() -> launchZeroChromeGoogleSignIn(serverClientId, nonceHash, "reset_password"));
         }
 
         @JavascriptInterface
         public void openNativeGooglePicker() {
+            pendingGoogleMode = "login";
             mainHandler.post(MainActivity.this::launchNativeGoogleAccountPicker);
         }
 
