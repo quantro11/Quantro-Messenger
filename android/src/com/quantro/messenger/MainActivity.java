@@ -1,6 +1,7 @@
 package com.quantro.messenger;
 
 import android.Manifest;
+import android.accounts.Account;
 import android.accounts.AccountManager;
 import android.annotation.SuppressLint;
 import android.app.Activity;
@@ -587,9 +588,9 @@ public final class MainActivity extends Activity {
     private String getInstalledVersionName() {
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return pi.versionName != null ? pi.versionName : "25.4.0";
+            return pi.versionName != null ? pi.versionName : "25.5.0";
         } catch (Exception e) {
-            return "25.4.0";
+            return "25.5.0";
         }
     }
 
@@ -599,7 +600,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 28) return pi.getLongVersionCode();
             return pi.versionCode;
         } catch (Exception e) {
-            return 25400L;
+            return 25500L;
         }
     }
 
@@ -848,6 +849,38 @@ public final class MainActivity extends Activity {
                 try {
                     stopService(new Intent(MainActivity.this, QuantroBackgroundService.class));
                 } catch (Exception ignored) { }
+            });
+        }
+
+        @JavascriptInterface
+        public String getVisibleGoogleAccounts() {
+            try {
+                AccountManager am = AccountManager.get(MainActivity.this);
+                Account[] accounts = am != null ? am.getAccountsByType("com.google") : null;
+                StringBuilder sb = new StringBuilder("[");
+                if (accounts != null) {
+                    boolean first = true;
+                    for (Account acc : accounts) {
+                        if (acc == null || acc.name == null || acc.name.trim().isEmpty()) continue;
+                        if (!first) sb.append(',');
+                        sb.append('"').append(escapeJson(acc.name.trim())).append('"');
+                        first = false;
+                    }
+                }
+                sb.append(']');
+                return sb.toString();
+            } catch (Exception e) {
+                return "[]";
+            }
+        }
+
+        @JavascriptInterface
+        public void signInWithGoogleHint(final String email) {
+            if (email == null || email.trim().isEmpty()) return;
+            final String clean = email.trim();
+            mainHandler.post(() -> {
+                emitGoogleAuthEvent("verifying", clean);
+                launchInAppGoogleAuthSheet(APP_ORIGIN + "/api/auth?action=google_start&client=android_tab&login_hint=" + Uri.encode(clean));
             });
         }
 

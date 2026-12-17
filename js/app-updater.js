@@ -6,8 +6,8 @@
  *   or native Android container/permission upgrades (with strict SHA-256 verification).
  */
 
-export const APP_VERSION = '25.4.0';
-export const APP_VERSION_CODE = 25400;
+export const APP_VERSION = '25.5.0';
+export const APP_VERSION_CODE = 25500;
 const OTA_BUILD_STORAGE_KEY = 'quantro_ota_build_id_v1';
 
 export function compareSemver(a, b) {

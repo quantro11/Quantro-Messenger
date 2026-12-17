@@ -437,6 +437,7 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       // Quantro-branded in-app Google modal + Android Native AccountManager picker + Custom Tab contract
       const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
       assert.ok(html.includes('id="google-signin-sheet"'));
+      assert.ok(html.includes('id="gs-accounts-list"'));
 
       const manifest = fs.readFileSync(path.join(ROOT, 'android', 'AndroidManifest.xml'), 'utf8');
       assert.ok(manifest.includes('android:scheme="quantro"'));
@@ -445,6 +446,8 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       assert.ok(manifest.includes('android:launchMode="singleTask"'));
 
       const mainAct = fs.readFileSync(path.join(ROOT, 'android', 'src', 'com', 'quantro', 'messenger', 'MainActivity.java'), 'utf8');
+      assert.ok(mainAct.includes('public String getVisibleGoogleAccounts('));
+      assert.ok(mainAct.includes('public void signInWithGoogleHint('));
       assert.ok(mainAct.includes('public void openNativeGooglePicker('));
       assert.ok(mainAct.includes('AccountManager.newChooseAccountIntent'));
       assert.ok(mainAct.includes('public void flushCookies('));
