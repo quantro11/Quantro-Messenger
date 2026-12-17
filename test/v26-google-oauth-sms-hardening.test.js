@@ -989,7 +989,7 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       assert.equal(returningRes.body.authenticated, true);
       assert.equal(returningRes.body.user.identifier, '+905391112233');
 
-      // E. Another unlinked Google identity entering an ALREADY-registered phone -> 409 PHONE_EXISTS_VERIFY_PASSWORD -> scrypt proof -> merges cleanly!
+      // E. Strict 1:1 rule: another Google account trying to bind to +905391112233 (which ALREADY has a Google account) MUST be BLOCKED with 409 PHONE_ALREADY_HAS_GOOGLE!
       const n3 = mockRes();
       await authHandler({
         method: 'POST',
@@ -1017,6 +1017,32 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       }, needPhone2);
       assert.equal(needPhone2.body.needs_phone, true);
 
+      const blockedSecondGmail = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.32' },
+        body: {
+          action: 'complete_google_onboarding',
+          onboardingToken: needPhone2.body.onboardingToken,
+          phone: '+905391112233',
+          merge_password: 'UnifiedPass2026!',
+        },
+      }, blockedSecondGmail);
+      assert.equal(blockedSecondGmail.statusCode, 409);
+      assert.equal(blockedSecondGmail.body.code, 'PHONE_ALREADY_HAS_GOOGLE');
+
+      // F. An existing PHONE-ONLY account (no Google bound yet) CAN link ONE Gmail after proving its scrypt password!
+      const phoneOnly = '+905392223344';
+      const regPhoneOnly = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.33' },
+        body: { action: 'register', display_name: 'Sadece Telefon', username: 'phone_only_33', phone: phoneOnly, password: 'PhoneOnlyPass26!' },
+      }, regPhoneOnly);
+      assert.equal(regPhoneOnly.statusCode, 200);
+
       // Without merge_password -> 409 PHONE_EXISTS_VERIFY_PASSWORD (token NOT burned)
       const askMergePw = mockRes();
       await authHandler({
@@ -1026,7 +1052,7 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
         body: {
           action: 'complete_google_onboarding',
           onboardingToken: needPhone2.body.onboardingToken,
-          phone: '+905391112233',
+          phone: phoneOnly,
         },
       }, askMergePw);
       assert.equal(askMergePw.statusCode, 409);
@@ -1041,13 +1067,13 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
         body: {
           action: 'complete_google_onboarding',
           onboardingToken: needPhone2.body.onboardingToken,
-          phone: '+905391112233',
+          phone: phoneOnly,
           merge_password: 'WrongPassword!',
         },
       }, wrongMergePw);
       assert.equal(wrongMergePw.statusCode, 401);
 
-      // Correct merge_password -> 200 merged: true
+      // Correct merge_password -> 200 merged: true (binds second.gmail@gmail.com <-> +905392223344 1:1)
       const okMerge2 = mockRes();
       await authHandler({
         method: 'POST',
@@ -1056,14 +1082,14 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
         body: {
           action: 'complete_google_onboarding',
           onboardingToken: needPhone2.body.onboardingToken,
-          phone: '+905391112233',
-          merge_password: 'UnifiedPass2026!',
+          phone: phoneOnly,
+          merge_password: 'PhoneOnlyPass26!',
         },
       }, okMerge2);
       assert.equal(okMerge2.statusCode, 200);
       assert.equal(okMerge2.body.authenticated, true);
       assert.equal(okMerge2.body.merged, true);
-      assert.equal(okMerge2.body.user.identifier, '+905391112233');
+      assert.equal(okMerge2.body.user.identifier, phoneOnly);
 
       // Static contract checks across SQL, HTML, and Android
       const sql27 = fs.readFileSync(path.join(ROOT, 'sql', 'v27_unified_identity_and_email_only.sql'), 'utf8');
@@ -1078,6 +1104,257 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
 
       const mainAct = fs.readFileSync(path.join(ROOT, 'android', 'src', 'com', 'quantro', 'messenger', 'MainActivity.java'), 'utf8');
       assert.ok(mainAct.includes('getQueryParameter("google_onboarding")'));
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevCid === undefined) delete process.env.GOOGLE_CLIENT_ID; else process.env.GOOGLE_CLIENT_ID = prevCid;
+      if (prevCsec === undefined) delete process.env.GOOGLE_CLIENT_SECRET; else process.env.GOOGLE_CLIENT_SECRET = prevCsec;
+    }
+  });
+
+  it('12. Strict 1:1 Phone<->Gmail Bijection & Settings "Gmail Değiştir" (Password Proof + Old Gmail Detached + Hijack Blocked)', async () => {
+    const prevCid = process.env.GOOGLE_CLIENT_ID;
+    const prevCsec = process.env.GOOGLE_CLIENT_SECRET;
+    const origFetch = globalThis.fetch;
+    try {
+      process.env.GOOGLE_CLIENT_ID = '1234567890-chg.apps.googleusercontent.com';
+      process.env.GOOGLE_CLIENT_SECRET = 'GOCSPX-chg-secret-value';
+
+      const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const pubJwk = { ...publicKey.export({ format: 'jwk' }), kid: 'quantro-chg-kid', alg: 'RS256', use: 'sig' };
+      const signJwt = (payload) => {
+        const hdr = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'quantro-chg-kid' })).toString('base64url');
+        const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+        const sig = signCrypto('RSA-SHA256', Buffer.from(`${hdr}.${body}`, 'ascii'), privateKey).toString('base64url');
+        return `${hdr}.${body}.${sig}`;
+      };
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      let nextOAuthIdToken = '';
+      globalThis.fetch = async (url) => {
+        if (String(url) === 'https://www.googleapis.com/oauth2/v3/certs') {
+          return { ok: true, status: 200, headers: { get: () => 'public, max-age=3600' }, async json() { return { keys: [pubJwk] }; } };
+        }
+        if (String(url) === 'https://oauth2.googleapis.com/token') {
+          return { ok: true, status: 200, async json() { return { id_token: nextOAuthIdToken, access_token: 'mock-at' }; } };
+        }
+        return origFetch(url);
+      };
+
+      // Log into Phone A (+905391112233, currently bound to brandnew.zpl@gmail.com, password: UnifiedPass2026!)
+      const loginA = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.41' },
+        body: { action: 'login_phone', identifier: '+905391112233', password: 'UnifiedPass2026!' },
+      }, loginA);
+      assert.equal(loginA.statusCode, 200);
+      const sessCookieA = String(loginA.headers['set-cookie'] || '').split(';')[0];
+
+      // 1. authorize_google_change with WRONG password MUST fail (401)
+      const badAuth = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: sessCookieA },
+        socket: { remoteAddress: '10.26.0.41' },
+        body: { action: 'authorize_google_change', current_password: 'WrongPassword!' },
+      }, badAuth);
+      assert.equal(badAuth.statusCode, 401);
+
+      // 2. authorize_google_change with RIGHT password mints encrypted changeGrant + qrsa_gchg cookie
+      const okAuth = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: sessCookieA },
+        socket: { remoteAddress: '10.26.0.41' },
+        body: { action: 'authorize_google_change', current_password: 'UnifiedPass2026!' },
+      }, okAuth);
+      assert.equal(okAuth.statusCode, 200);
+      assert.ok(okAuth.body.changeGrant);
+      const gchgCookie = String(okAuth.headers['set-cookie'] || '').split(';')[0];
+      assert.ok(gchgCookie.startsWith('qrsa_gchg='));
+
+      // Helper to issue native nonce cookie
+      const getNonce = async (ip = '10.26.0.41') => {
+        const nr = mockRes();
+        await authHandler({
+          method: 'POST',
+          headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+          socket: { remoteAddress: ip },
+          body: { action: 'google_native_nonce' },
+        }, nr);
+        return { hash: nr.body.nonceHash, cookie: String(nr.headers['set-cookie'] || '').split(';')[0] };
+      };
+
+      // 3. Picking the EXACT SAME Gmail already bound to Phone A -> 400 SAME_GOOGLE_ACCOUNT
+      const ncSame = await getNonce();
+      const sameJwt = signJwt({
+        iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '44556677889900112233', email: 'brandnew.zpl@gmail.com', email_verified: true,
+        name: 'Yeni Kullanıcı', nonce: ncSame.hash, exp: nowSec + 3600,
+      });
+      const sameRes = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: `${sessCookieA}; ${ncSame.cookie}` },
+        socket: { remoteAddress: '10.26.0.41' },
+        body: { action: 'google_native_change', id_token: sameJwt, changeGrant: okAuth.body.changeGrant },
+      }, sameRes);
+      assert.equal(sameRes.statusCode, 400);
+      assert.equal(sameRes.body.code, 'SAME_GOOGLE_ACCOUNT');
+
+      // 4. Picking a Gmail ALREADY bound to Phone B (+905392223344 -> second.gmail@gmail.com) -> 409 GOOGLE_ALREADY_BOUND_OTHER_ACCOUNT
+      const ncOther = await getNonce();
+      const otherBoundJwt = signJwt({
+        iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '55667788990011223344', email: 'second.gmail@gmail.com', email_verified: true,
+        name: 'İkinci Gmail', nonce: ncOther.hash, exp: nowSec + 3600,
+      });
+      const otherBoundRes = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: `${sessCookieA}; ${ncOther.cookie}` },
+        socket: { remoteAddress: '10.26.0.41' },
+        body: { action: 'google_native_change', id_token: otherBoundJwt, changeGrant: okAuth.body.changeGrant },
+      }, otherBoundRes);
+      assert.equal(otherBoundRes.statusCode, 409);
+      assert.equal(otherBoundRes.body.code, 'GOOGLE_ALREADY_BOUND_OTHER_ACCOUNT');
+
+      // 5. Picking a brand-new unused Gmail (switched.new@gmail.com) -> 200 changed: true + rotated session cookie!
+      const ncNew = await getNonce();
+      const newGmailJwt = signJwt({
+        iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '66778899001122334455', email: 'switched.new@gmail.com', email_verified: true,
+        name: 'Yeni Gmail', nonce: ncNew.hash, exp: nowSec + 3600,
+      });
+      const swapRes = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: `${sessCookieA}; ${ncNew.cookie}` },
+        socket: { remoteAddress: '10.26.0.41' },
+        body: { action: 'google_native_change', id_token: newGmailJwt, changeGrant: okAuth.body.changeGrant },
+      }, swapRes);
+      assert.equal(swapRes.statusCode, 200);
+      assert.equal(swapRes.body.changed, true);
+      assert.equal(swapRes.body.email, 'switched.new@gmail.com');
+      const rotatedSessCookie = (Array.isArray(swapRes.headers['set-cookie']) ? swapRes.headers['set-cookie'][0] : String(swapRes.headers['set-cookie'] || '')).split(';')[0];
+      assert.ok(rotatedSessCookie.startsWith('qrsa_sess='));
+
+      // 6. Replaying the exact same changeGrant MUST fail (401 GOOGLE_CHANGE_REPLAYED)
+      const ncRep = await getNonce();
+      const thirdJwt = signJwt({
+        iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '77889900112233445566', email: 'third.unused@gmail.com', email_verified: true,
+        name: 'Üçüncü', nonce: ncRep.hash, exp: nowSec + 3600,
+      });
+      const repRes = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: `${rotatedSessCookie}; ${ncRep.cookie}` },
+        socket: { remoteAddress: '10.26.0.41' },
+        body: { action: 'google_native_change', id_token: thirdJwt, changeGrant: okAuth.body.changeGrant },
+      }, repRes);
+      assert.equal(repRes.statusCode, 401);
+      assert.equal(repRes.body.code, 'GOOGLE_CHANGE_REPLAYED');
+
+      // 7. OLD detached Gmail (brandnew.zpl@gmail.com) can NO LONGER log into Phone A!
+      const ncOld = await getNonce();
+      const oldJwtLogin = signJwt({
+        iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '44556677889900112233', email: 'brandnew.zpl@gmail.com', email_verified: true,
+        name: 'Eski Gmail', nonce: ncOld.hash, exp: nowSec + 3600,
+      });
+      const oldLoginRes = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: ncOld.cookie },
+        socket: { remoteAddress: '10.26.0.41' },
+        body: { action: 'google_native_login', id_token: oldJwtLogin },
+      }, oldLoginRes);
+      assert.equal(oldLoginRes.statusCode, 200);
+      assert.equal(oldLoginRes.body.authenticated, false, 'Old detached Gmail must NOT authenticate into Phone A');
+      assert.equal(oldLoginRes.body.needs_phone, true);
+
+      // 8. NEW bound Gmail (switched.new@gmail.com) logs straight into Phone A in 1 tap!
+      const ncGood = await getNonce();
+      const newLoginJwt = signJwt({
+        iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '66778899001122334455', email: 'switched.new@gmail.com', email_verified: true,
+        name: 'Yeni Gmail', nonce: ncGood.hash, exp: nowSec + 3600,
+      });
+      const newLoginRes = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: ncGood.cookie },
+        socket: { remoteAddress: '10.26.0.41' },
+        body: { action: 'google_native_login', id_token: newLoginJwt },
+      }, newLoginRes);
+      assert.equal(newLoginRes.statusCode, 200);
+      assert.equal(newLoginRes.body.authenticated, true);
+      assert.equal(newLoginRes.body.user.identifier, '+905391112233');
+
+      // 9. OAuth mode=change_google without grant fails closed; WITH valid grant works cleanly over android_tab
+      const noGrantStart = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_start', client: 'android_tab', mode: 'change_google' },
+        headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.42' },
+      }, noGrantStart);
+      assert.equal(noGrantStart.statusCode, 302);
+      assert.equal(noGrantStart.headers.location, 'quantro://oauth?error=google_change_auth_required');
+
+      const authAgain = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: rotatedSessCookie },
+        socket: { remoteAddress: '10.26.0.42' },
+        body: { action: 'authorize_google_change', current_password: 'UnifiedPass2026!' },
+      }, authAgain);
+      assert.equal(authAgain.statusCode, 200);
+
+      const tabStart = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_start', client: 'android_tab', mode: 'change_google', grant: authAgain.body.changeGrant },
+        headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.42' },
+      }, tabStart);
+      assert.equal(tabStart.statusCode, 302);
+      const tabCookie = String(tabStart.headers['set-cookie'] || '').split(';')[0];
+      const tabState = verifyOAuthStateToken(decodeURIComponent(tabCookie.split('=')[1]));
+      assert.equal(tabState.mode, 'change_google');
+
+      nextOAuthIdToken = signJwt({
+        iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '88990011223344556677', email: 'final.tab.gmail@gmail.com', email_verified: true,
+        name: 'Final Tab Gmail', nonce: tabState.nonce, exp: nowSec + 3600,
+      });
+      const tabCb = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_callback', code: 'chg_tab_code', state: tabState.state },
+        headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: tabCookie, 'sec-fetch-site': 'cross-site' },
+        socket: { remoteAddress: '10.26.0.42' },
+      }, tabCb);
+      assert.equal(tabCb.statusCode, 302);
+      assert.ok(String(tabCb.headers.location).includes('quantro://oauth?handoff='));
+      assert.ok(String(tabCb.headers.location).includes('linked=google_changed'));
+
+      // 10. Static SQL, Settings UI & Android bridge contract checks
+      const sql27 = fs.readFileSync(path.join(ROOT, 'sql', 'v27_unified_identity_and_email_only.sql'), 'utf8');
+      assert.ok(sql27.includes('FUNCTION public.replace_my_google_account'));
+      assert.ok(sql27.includes('phone_already_has_google'));
+      assert.ok(sql27.includes('google_already_in_use'));
+      assert.ok(sql27.includes('same_google_account'));
+
+      const wpJs = fs.readFileSync(path.join(ROOT, 'js', 'wp-settings.js'), 'utf8');
+      assert.ok(wpJs.includes("route === 'account:change_gmail'"));
+      assert.ok(wpJs.includes('data-wp-action="start-change-google-email"'));
+      assert.ok(wpJs.includes('id="wp-change-gmail-pw"'));
+
+      const mainAct = fs.readFileSync(path.join(ROOT, 'android', 'src', 'com', 'quantro', 'messenger', 'MainActivity.java'), 'utf8');
+      assert.ok(mainAct.includes('public void startNativeGoogleChange('));
     } finally {
       globalThis.fetch = origFetch;
       if (prevCid === undefined) delete process.env.GOOGLE_CLIENT_ID; else process.env.GOOGLE_CLIENT_ID = prevCid;

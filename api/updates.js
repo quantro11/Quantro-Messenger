@@ -32,8 +32,8 @@ const OTA_CORE_ASSETS = [
 ];
 
 const FALLBACK_MANIFEST = Object.freeze({
-  latest_version: '25.9.0',
-  version_code: 25900,
+  latest_version: '26.0.0',
+  version_code: 26000,
   release_date: '2026-12-17',
   channel: 'stable',
   min_supported_version: '10.0.0',
@@ -42,28 +42,38 @@ const FALLBACK_MANIFEST = Object.freeze({
   landing_url: 'https://quantro-messenger-site.vercel.app',
   github_release_url: 'https://github.com/quantro11/Quantro-Messenger/releases',
   ota: {
-    version: '25.9.0',
-    build_id: 'v25.9.0',
+    version: '26.0.0',
+    build_id: 'v26.0.0',
     requires_apk_update: false,
     assets: OTA_CORE_ASSETS,
   },
   apk: {
-    filename: 'quantro-messenger-v25.9.0.apk',
-    url: '/downloads/quantro-messenger-v25.9.0.apk',
+    filename: 'quantro-messenger-v26.0.0.apk',
+    url: '/downloads/quantro-messenger-v26.0.0.apk',
     latest_url: '/downloads/quantro-messenger-latest.apk',
     package_id: 'com.quantro.messenger',
-    size_bytes: 74561,
-    size_label: '72.8 KB',
-    sha256: '59c4fd8a5f7bc8a02465839c804ccad1c141e6703a44febfb17708a7de723247',
+    size_bytes: 78657,
+    size_label: '76.8 KB',
+    sha256: '661e34275169ac3219f22c69995a5b567d2d7f93c104059a26850e9cc88fa1bb',
     min_android: 'Android 8.0+ (API 26)',
     target_android: 'Android 14 (API 34)',
     signed_schemes: ['APK Signature v2', 'APK Signature v3'],
   },
   web: {
-    version: '25.9.0',
-    sw_cache: 'quantro-messenger-v25.9.0',
+    version: '26.0.0',
+    sw_cache: 'quantro-messenger-v26.0.0',
   },
   releases: [
+    {
+      version: '26.0.0',
+      version_code: 26000,
+      date: '2026-12-17',
+      title: 'Kesin 1:1 Numara ↔ Gmail Kuralı & Ayarlar\'dan Şifre Doğrulamalı Gmail Değiştirme',
+      highlights: [
+        'Her telefon numarası yalnızca tek bir Gmail hesabına bağlanabilir; ikinci Gmail ile aynı numaraya giriş engellenir',
+        'Ayarlar → Hesap → Gmail Değiştir üzerinden mevcut şifre doğrulanarak bağlı Gmail değiştirilebilir',
+      ],
+    },
     {
       version: '25.9.0',
       version_code: 25900,

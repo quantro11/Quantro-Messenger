@@ -1,9 +1,12 @@
 import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify as verifyCryptoSignature } from 'node:crypto';
 import {
+  GOOGLE_CHANGE_GRANT_COOKIE_NAME,
   OAUTH_STATE_COOKIE_NAME,
   applySecurityHeaders,
   buildClearCookieHeader,
+  buildClearGoogleChangeCookieHeader,
   buildClearOAuthStateCookieHeader,
+  buildGoogleChangeCookieHeader,
   buildOAuthStateCookieHeader,
   buildSetCookieHeader,
   checkAccountLockoutDistributed,
@@ -21,6 +24,7 @@ import {
   parseJsonBody,
   recordAccountFailureDistributed,
   setCachedSessionVersionDistributed,
+  signGoogleChangeGrantToken,
   signGoogleOnboardingToken,
   signOAuthHandoffToken,
   signOAuthStateToken,
@@ -32,6 +36,7 @@ import {
   validateSafeText,
   validateUsername,
   verifyAccountPassword,
+  verifyGoogleChangeGrantToken,
   verifyGoogleOnboardingToken,
   verifyOAuthHandoffToken,
   verifyOAuthStateToken,
@@ -203,14 +208,33 @@ async function handleGoogleOAuthStart(req, res, isHttps) {
   const rawClient = String(req.query?.client || '').trim().toLowerCase();
   const clientKind = rawClient === 'android_tab' ? 'android_tab' : (rawClient === 'android' ? 'android' : 'web');
   const rawMode = String(req.query?.mode || '').trim().toLowerCase();
-  const oauthMode = (rawMode === 'reset_password' || rawMode === 'link_google') ? rawMode : 'login';
+  const oauthMode = (rawMode === 'reset_password' || rawMode === 'link_google' || rawMode === 'change_google') ? rawMode : 'login';
+  let verifiedChangeGrantRaw = null;
+  if (oauthMode === 'change_google') {
+    const cookies = parseCookies(req.headers?.cookie || '');
+    const rawGrant = String(req.query?.grant || cookies[GOOGLE_CHANGE_GRANT_COOKIE_NAME] || '').trim();
+    const parsedGrant = verifyGoogleChangeGrantToken(rawGrant);
+    if (!parsedGrant) {
+      if (clientKind === 'android_tab') return redirectTo(res, 'quantro://oauth?error=google_change_auth_required');
+      return redirectTo(res, '/?auth_error=google_change_auth_required');
+    }
+    verifiedChangeGrantRaw = rawGrant;
+  }
   const statePrefix = clientKind === 'android_tab' ? 'at.' : (clientKind === 'android' ? 'an.' : 'wb.');
   const state = statePrefix + randomBytes(22).toString('base64url');
   const nonce = randomBytes(20).toString('base64url');
   const verifier = randomBytes(32).toString('base64url');
   const codeChallenge = createHash('sha256').update(verifier).digest('base64url');
   const loginHint = String(req.query?.login_hint || '').trim().toLowerCase();
-  const stateCookie = signOAuthStateToken({ state, nonce, verifier, client: clientKind, mode: oauthMode, returnTo: '/' });
+  const stateCookie = signOAuthStateToken({
+    state,
+    nonce,
+    verifier,
+    client: clientKind,
+    mode: oauthMode,
+    changeGrant: verifiedChangeGrantRaw,
+    returnTo: '/',
+  });
   res.setHeader('Set-Cookie', buildOAuthStateCookieHeader(stateCookie, isHttps));
   const authUrl = buildGoogleAuthorizationUrl({
     clientId: cfg.clientId,
@@ -298,7 +322,115 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
       return redirectTo(res, `/?reset_grant=${encodeURIComponent(resetGrant)}&reset_email=${encodeURIComponent(verified.email)}`);
     }
 
-    // Link verified Google account to currently logged-in user (auto-merges duplicate Google-only row safely)
+    // Password-verified Settings "Gmail Değiştir": replace bound 1:1 Google identity with a new Gmail
+    if (saved.mode === 'change_google') {
+      const clearChange = buildClearGoogleChangeCookieHeader(isHttps);
+      const rawGrant = saved.changeGrant || cookies[GOOGLE_CHANGE_GRANT_COOKIE_NAME] || '';
+      const grant = verifyGoogleChangeGrantToken(rawGrant);
+      if (!grant) {
+        res.setHeader('Set-Cookie', [clearOAuth, clearChange]);
+        if (isAndroidTab) return redirectTo(res, 'quantro://oauth?error=google_change_auth_required');
+        return redirectTo(res, '/?auth_error=google_change_auth_required');
+      }
+      const activeSession = await ensureFreshDbSession(req, res).catch(() => null);
+      if (activeSession && activeSession.phone !== grant.phone) {
+        res.setHeader('Set-Cookie', [clearOAuth, clearChange]);
+        if (isAndroidTab) return redirectTo(res, 'quantro://oauth?error=google_change_auth_required');
+        return redirectTo(res, '/?auth_error=google_change_auth_required');
+      }
+      let updatedRow = null;
+      let nextSbAccess = activeSession?.sbAccess || grant.sbAccess || null;
+      let nextSbRefresh = activeSession?.sbRefresh || grant.sbRefresh || null;
+      if (dbCfg.configured) {
+        try {
+          if (!nextSbAccess) {
+            const restored = await restoreVerifiedDbUser(grant, req, res);
+            nextSbAccess = restored.accessToken;
+            nextSbRefresh = restored.refreshToken;
+          }
+          updatedRow = await callSupabaseRpc('replace_my_google_account', {
+            p_google_sub: verified.sub,
+            p_email: verified.email,
+          }, nextSbAccess);
+        } catch (chgErr) {
+          const em = String(chgErr?.message || '');
+          if (em.includes('same_google_account')) {
+            res.setHeader('Set-Cookie', clearOAuth);
+            return failRedirect('google_same_account');
+          }
+          if (em.includes('google_already_in_use')) {
+            res.setHeader('Set-Cookie', clearOAuth);
+            return failRedirect('google_already_bound_other');
+          }
+          logSecurityEvent('google_change_failed', { reason: em.slice(0, 80), ip: getClientIp(req) });
+          res.setHeader('Set-Cookie', [clearOAuth, clearChange]);
+          return failRedirect('google_db_error');
+        }
+        const freshGrant = await consumeVerifiedOtpSingleUse({ valid: true, jti: `gchg_${grant.jti}`, exp: grant.exp * 1000 }, nextSbAccess);
+        if (!freshGrant) {
+          res.setHeader('Set-Cookie', [clearOAuth, clearChange]);
+          return failRedirect('google_change_auth_required');
+        }
+        if (updatedRow?.id) await invalidateCachedSessionVersionDistributed(updatedRow.id);
+      } else {
+        const curSub = localPhoneToGoogleSub.get(grant.phone) || null;
+        const curEmail = localPhoneToGoogleEmail.get(grant.phone) || null;
+        if (curSub === verified.sub || (curEmail && curEmail === verified.email)) {
+          res.setHeader('Set-Cookie', clearOAuth);
+          return failRedirect('google_same_account');
+        }
+        const ownerBySub = localGoogleSubToPhone.get(verified.sub);
+        const ownerByEmail = localEmailToPhone.get(verified.email);
+        if ((ownerBySub && ownerBySub !== grant.phone) || (ownerByEmail && ownerByEmail !== grant.phone)) {
+          res.setHeader('Set-Cookie', clearOAuth);
+          return failRedirect('google_already_bound_other');
+        }
+        const freshGrant = await consumeOtpJtiDistributed(`gchg_${grant.jti}`, 360);
+        if (!freshGrant) {
+          res.setHeader('Set-Cookie', [clearOAuth, clearChange]);
+          return failRedirect('google_change_auth_required');
+        }
+        if (curSub) localGoogleSubToPhone.delete(curSub);
+        if (curEmail) localEmailToPhone.delete(curEmail);
+        localGoogleSubToPhone.set(verified.sub, grant.phone);
+        localEmailToPhone.set(verified.email, grant.phone);
+        localPhoneToGoogleSub.set(grant.phone, verified.sub);
+        localPhoneToGoogleEmail.set(grant.phone, verified.email);
+        const nextSv = bumpLocalSessionVersion(grant.phone);
+        updatedRow = {
+          id: grant.uid || 'local-test-uid',
+          identifier: grant.phone,
+          phone_number: grant.phone,
+          display_name: grant.name || verified.name,
+          google_email: verified.email,
+          session_version: nextSv,
+        };
+      }
+      const nextPayload = {
+        uid: updatedRow?.id || grant.uid,
+        phone: updatedRow?.identifier || grant.phone,
+        name: updatedRow?.display_name || grant.name || verified.name,
+        email: verified.email,
+        otp: true,
+        sv: Number(updatedRow?.session_version || grant.sv || 1),
+        sbAccess: nextSbAccess,
+        sbRefresh: nextSbRefresh,
+      };
+      const rotatedToken = signSessionToken(nextPayload);
+      res.setHeader('Set-Cookie', [buildSetCookieHeader(rotatedToken, isHttps), clearOAuth, clearChange]);
+      logSecurityEvent('google_account_changed', { client: saved.client || 'web', ip: getClientIp(req) });
+      if (saved.client === 'android_tab') {
+        const handoff = signOAuthHandoffToken(nextPayload);
+        return redirectTo(res, `quantro://oauth?handoff=${encodeURIComponent(handoff)}&linked=google_changed&email=${encodeURIComponent(verified.email)}`);
+      }
+      if (saved.client === 'android') {
+        const handoff = signOAuthHandoffToken(nextPayload);
+        return redirectTo(res, `/?oauth_handoff=${encodeURIComponent(handoff)}&linked=google_changed&email=${encodeURIComponent(verified.email)}&client=android`);
+      }
+      return redirectTo(res, `/?linked=google_changed&email=${encodeURIComponent(verified.email)}`);
+    }
+
+    // Link verified Google account to currently logged-in user (strict 1:1 — blocks silent overwrite or hijacking another phone's Gmail)
     if (saved.mode === 'link_google') {
       const activeSession = await ensureFreshDbSession(req, res);
       if (!activeSession) {
@@ -311,7 +443,10 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
             p_email: verified.email,
           }, activeSession.sbAccess);
         } catch (linkErr) {
-          logSecurityEvent('google_link_failed', { reason: String(linkErr?.message || '').slice(0, 80), ip: getClientIp(req) });
+          const em = String(linkErr?.message || '');
+          if (em.includes('google_change_requires_password')) return failRedirect('google_change_requires_password');
+          if (em.includes('google_already_in_use')) return failRedirect('google_already_bound_other');
+          logSecurityEvent('google_link_failed', { reason: em.slice(0, 80), ip: getClientIp(req) });
           return failRedirect('google_db_error');
         }
       }
@@ -351,7 +486,7 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
       if (userRow && typeof userRow === 'object' && !userRow.id) userRow = null;
     } else {
       if (process.env.VERCEL === '1') return failRedirect('db_unconfigured');
-      const localPhone = localGoogleSubToPhone.get(verified.sub) || localEmailToPhone.get(verified.email) || null;
+      const localPhone = findLocalGooglePhone(verified.sub, verified.email);
       if (localPhone) {
         userRow = {
           id: `google-local-${verified.sub.slice(0, 12)}`,
@@ -439,7 +574,20 @@ const localPasswordHashes = new Map();
 const localRegisteredPhones = new Set();
 const localEmailToPhone = new Map();
 const localGoogleSubToPhone = new Map();
+const localPhoneToGoogleSub = new Map();
+const localPhoneToGoogleEmail = new Map();
 const localSessionVersions = new Map();
+
+function findLocalGooglePhone(sub, email) {
+  const bySub = localGoogleSubToPhone.get(sub);
+  if (bySub) return bySub;
+  const byEmail = localEmailToPhone.get(email);
+  if (byEmail) {
+    const boundSub = localPhoneToGoogleSub.get(byEmail);
+    if (!boundSub || boundSub === sub) return byEmail;
+  }
+  return null;
+}
 
 function getLocalSessionVersion(phone) {
   return localSessionVersions.get(phone) || 1;
@@ -864,7 +1012,7 @@ export default async function handler(req, res) {
         res.setHeader('Set-Cookie', clearOAuth);
         return res.status(503).json({ ok: false, error: 'Veritabanı yapılandırılmamış.' });
       }
-      const localPhone = localGoogleSubToPhone.get(verified.sub) || localEmailToPhone.get(verified.email) || null;
+      const localPhone = findLocalGooglePhone(verified.sub, verified.email);
       if (localPhone) {
         userRow = {
           id: `google-local-${verified.sub.slice(0, 12)}`,
@@ -937,8 +1085,26 @@ export default async function handler(req, res) {
       if (localGoogleSubToPhone.has(ob.sub)) {
         return res.status(401).json({ ok: false, code: 'ONBOARDING_REPLAYED', error: 'Bu doğrulama zaten kullanıldı.' });
       }
+      const existingEmailOwner = localEmailToPhone.get(ob.email);
+      if (existingEmailOwner && existingEmailOwner !== phone) {
+        return res.status(409).json({
+          ok: false,
+          code: 'GOOGLE_ALREADY_BOUND_OTHER_ACCOUNT',
+          error: 'Bu Gmail adresi başka bir telefon numarasına bağlı. Her Gmail yalnızca tek bir telefon numarasına bağlanabilir.',
+        });
+      }
       const existsLocally = localRegisteredPhones.has(phone) || localPasswordHashes.has(phone);
       if (existsLocally) {
+        // Strict 1:1 rule: a phone that ALREADY has a bound Google account CANNOT be bound to a second Gmail here!
+        const boundSub = localPhoneToGoogleSub.get(phone);
+        const boundEmail = localPhoneToGoogleEmail.get(phone);
+        if ((boundSub && boundSub !== ob.sub) || (boundEmail && boundEmail !== ob.email)) {
+          return res.status(409).json({
+            ok: false,
+            code: 'PHONE_ALREADY_HAS_GOOGLE',
+            error: 'Bu telefon numarası zaten başka bir Google hesabına bağlı. Bir numara yalnızca tek bir Gmail ile kullanılabilir. Bağlı Gmail\'i değiştirmek için mevcut hesabına girip Ayarlar → Hesap → Gmail Değiştir bölümünü kullan.',
+          });
+        }
         const storedHash = localPasswordHashes.get(phone);
         if (!mergePassword) {
           return res.status(409).json({
@@ -954,6 +1120,8 @@ export default async function handler(req, res) {
         if (!freshOb) return res.status(401).json({ ok: false, code: 'ONBOARDING_REPLAYED', error: 'Bu doğrulama zaten kullanıldı.' });
         localGoogleSubToPhone.set(ob.sub, phone);
         localEmailToPhone.set(ob.email, phone);
+        localPhoneToGoogleSub.set(phone, ob.sub);
+        localPhoneToGoogleEmail.set(phone, ob.email);
         const token = signSessionToken({ uid: 'local-test-uid', phone, name: ob.name, otp: true, sv: getLocalSessionVersion(phone) });
         res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
         return res.status(200).json({
@@ -978,6 +1146,8 @@ export default async function handler(req, res) {
       if (pwHash) localPasswordHashes.set(phone, pwHash);
       localGoogleSubToPhone.set(ob.sub, phone);
       localEmailToPhone.set(ob.email, phone);
+      localPhoneToGoogleSub.set(phone, ob.sub);
+      localPhoneToGoogleEmail.set(phone, ob.email);
       const token = signSessionToken({ uid: 'local-test-uid', phone, name: displayName, otp: true, sv: getLocalSessionVersion(phone) });
       res.setHeader('Set-Cookie', buildSetCookieHeader(token, isHttps));
       return res.status(200).json({
@@ -992,6 +1162,14 @@ export default async function handler(req, res) {
       const sbAuth = await createAnonymousSupabaseSession();
       const challenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: phone }, sbAuth.accessToken);
       if (challenge?.exists) {
+        // Strict 1:1 rule: refuse attaching a second/different Gmail to a phone that ALREADY has a linked Google account!
+        if (challenge.has_google && challenge.google_sub !== ob.sub) {
+          return res.status(409).json({
+            ok: false,
+            code: 'PHONE_ALREADY_HAS_GOOGLE',
+            error: 'Bu telefon numarası zaten başka bir Google hesabına bağlı. Bir numara yalnızca tek bir Gmail ile kullanılabilir. Bağlı Gmail\'i değiştirmek için mevcut hesabına girip Ayarlar → Hesap → Gmail Değiştir bölümünü kullan.',
+          });
+        }
         if (!mergePassword) {
           return res.status(409).json({
             ok: false,
@@ -1002,13 +1180,12 @@ export default async function handler(req, res) {
         if (!challenge.has_password || !verifyAccountPassword(mergePassword, challenge.password_hash)) {
           return res.status(401).json({ ok: false, error: 'Mevcut hesap şifresi hatalı. Bağlama iptal edildi.' });
         }
-        const freshOb = await consumeVerifiedOtpSingleUse({ valid: true, jti: `gob_${ob.jti}`, exp: ob.exp * 1000 }, sbAuth.accessToken);
-        if (!freshOb) return res.status(401).json({ ok: false, code: 'ONBOARDING_REPLAYED', error: 'Bu doğrulama zaten kullanıldı.' });
         const linkedRow = await callSupabaseRpc('link_google_to_verified_phone_account', {
           p_phone: phone,
           p_google_sub: ob.sub,
           p_email: ob.email,
         }, sbAuth.accessToken);
+        await consumeVerifiedOtpSingleUse({ valid: true, jti: `gob_${ob.jti}`, exp: ob.exp * 1000 }, sbAuth.accessToken);
         const sessionToken = signSessionToken({
           uid: linkedRow.id,
           phone: linkedRow.identifier || phone,
@@ -1058,6 +1235,20 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, authenticated: true, merged: false, user: sanitizeUserRow(userRow) });
     } catch (err) {
       const msg = String(err?.message || '');
+      if (msg.includes('phone_already_has_google')) {
+        return res.status(409).json({
+          ok: false,
+          code: 'PHONE_ALREADY_HAS_GOOGLE',
+          error: 'Bu telefon numarası zaten başka bir Google hesabına bağlı. Bir numara yalnızca tek bir Gmail ile kullanılabilir. Gmail değiştirmek için Ayarlar → Hesap → Gmail Değiştir bölümünü kullan.',
+        });
+      }
+      if (msg.includes('google_already_in_use')) {
+        return res.status(409).json({
+          ok: false,
+          code: 'GOOGLE_ALREADY_BOUND_OTHER_ACCOUNT',
+          error: 'Bu Gmail adresi başka bir telefon numarasına bağlı. Her Gmail yalnızca tek bir telefon numarasına bağlanabilir.',
+        });
+      }
       if (msg.includes('google_already_linked')) {
         return res.status(401).json({ ok: false, code: 'ONBOARDING_REPLAYED', error: 'Bu Google doğrulaması zaten tamamlandı. Google ile doğrudan giriş yapabilirsin.' });
       }
@@ -1149,13 +1340,200 @@ export default async function handler(req, res) {
           p_email: verified.email,
         }, session.sbAccess);
       } catch (err) {
+        const em = String(err?.message || '');
         res.setHeader('Set-Cookie', clearOAuth);
-        return res.status(502).json({ ok: false, error: err.message || 'Google hesabı bağlanamadı.' });
+        if (em.includes('google_change_requires_password')) {
+          return res.status(409).json({
+            ok: false,
+            code: 'GOOGLE_CHANGE_REQUIRES_PASSWORD',
+            error: 'Bu hesaba zaten bir Gmail bağlı. Değiştirmek için Ayarlar → Hesap → Gmail Değiştir bölümünden şifreni doğrula.',
+          });
+        }
+        if (em.includes('google_already_in_use')) {
+          return res.status(409).json({
+            ok: false,
+            code: 'GOOGLE_ALREADY_BOUND_OTHER_ACCOUNT',
+            error: 'Bu Gmail adresi başka bir telefon numarasına bağlı. Her Gmail yalnızca tek bir telefon numarasına bağlanabilir.',
+          });
+        }
+        return res.status(502).json({ ok: false, error: em || 'Google hesabı bağlanamadı.' });
       }
+    } else {
+      const existingBoundSub = localPhoneToGoogleSub.get(session.phone);
+      if (existingBoundSub && existingBoundSub !== verified.sub) {
+        res.setHeader('Set-Cookie', clearOAuth);
+        return res.status(409).json({
+          ok: false,
+          code: 'GOOGLE_CHANGE_REQUIRES_PASSWORD',
+          error: 'Bu hesaba zaten bir Gmail bağlı. Değiştirmek için Ayarlar → Hesap → Gmail Değiştir bölümünü kullan.',
+        });
+      }
+      const ownerBySub = localGoogleSubToPhone.get(verified.sub);
+      if (ownerBySub && ownerBySub !== session.phone) {
+        res.setHeader('Set-Cookie', clearOAuth);
+        return res.status(409).json({
+          ok: false,
+          code: 'GOOGLE_ALREADY_BOUND_OTHER_ACCOUNT',
+          error: 'Bu Gmail adresi başka bir telefon numarasına bağlı.',
+        });
+      }
+      localGoogleSubToPhone.set(verified.sub, session.phone);
+      localEmailToPhone.set(verified.email, session.phone);
+      localPhoneToGoogleSub.set(session.phone, verified.sub);
+      localPhoneToGoogleEmail.set(session.phone, verified.email);
     }
     res.setHeader('Set-Cookie', clearOAuth);
     logSecurityEvent('google_account_linked', { client: 'android_native', ip: getClientIp(req) });
     return res.status(200).json({ ok: true, linked: true, email: verified.email, user: sanitizeUserRow(updatedUser) });
+  }
+
+  // Settings "Gmail Değiştir" Step 1: Verify current password (scrypt) and mint 5-min single-use encrypted changeGrant
+  if (action === 'authorize_google_change') {
+    const session = await ensureFreshDbSession(req, res);
+    if (!session) {
+      return res.status(401).json({ ok: false, error: 'Gmail değiştirmek için oturum açık olmalıdır.' });
+    }
+    const currentPassword = typeof body.current_password === 'string' ? body.current_password : '';
+    if (dbCfg.configured && session.sbAccess) {
+      const challenge = await callSupabaseRpc('get_account_auth_challenge', { p_identifier: session.phone }, session.sbAccess).catch(() => null);
+      if (challenge?.has_password) {
+        if (!currentPassword || !verifyAccountPassword(currentPassword, challenge.password_hash)) {
+          return res.status(401).json({ ok: false, error: 'Mevcut hesap şifresi hatalı. Gmail değiştirme yetkisi verilmedi.' });
+        }
+      }
+    } else {
+      const storedHash = localPasswordHashes.get(session.phone);
+      if (storedHash && (!currentPassword || !verifyAccountPassword(currentPassword, storedHash))) {
+        return res.status(401).json({ ok: false, error: 'Mevcut hesap şifresi hatalı. Gmail değiştirme yetkisi verilmedi.' });
+      }
+    }
+    const changeGrant = signGoogleChangeGrantToken({
+      uid: session.uid,
+      phone: session.phone,
+      name: session.name,
+      sv: Number(session.sv || 1),
+      sbAccess: session.sbAccess || null,
+      sbRefresh: session.sbRefresh || null,
+    });
+    res.setHeader('Set-Cookie', buildGoogleChangeCookieHeader(changeGrant, isHttps));
+    logSecurityEvent('google_change_authorized', { ip: getClientIp(req) });
+    return res.status(200).json({ ok: true, changeGrant });
+  }
+
+  // Settings "Gmail Değiştir" Step 2 (Android Native Credential Manager): Verify RS256 ID Token + changeGrant -> atomic 1:1 Gmail swap
+  if (action === 'google_native_change') {
+    const clearOAuth = buildClearOAuthStateCookieHeader(isHttps);
+    const clearChange = buildClearGoogleChangeCookieHeader(isHttps);
+    const session = await ensureFreshDbSession(req, res);
+    if (!session) {
+      res.setHeader('Set-Cookie', [clearOAuth, clearChange]);
+      return res.status(401).json({ ok: false, error: 'Gmail değiştirmek için oturum açık olmalıdır.' });
+    }
+    const cfg = getGoogleOAuthConfig(req);
+    if (!cfg.configured) {
+      res.setHeader('Set-Cookie', [clearOAuth, clearChange]);
+      return res.status(503).json({ ok: false, error: 'Google doğrulama sunucuda yapılandırılmamış.' });
+    }
+    const cookies = parseCookies(req.headers?.cookie || '');
+    const rawGrant = String(body.changeGrant || cookies[GOOGLE_CHANGE_GRANT_COOKIE_NAME] || '').trim();
+    const grant = verifyGoogleChangeGrantToken(rawGrant);
+    if (!grant || grant.phone !== session.phone) {
+      res.setHeader('Set-Cookie', [clearOAuth, clearChange]);
+      return res.status(401).json({ ok: false, code: 'GOOGLE_CHANGE_AUTH_REQUIRED', error: 'Gmail değiştirme doğrulamasının süresi doldu. Şifreni tekrar doğrulayıp dene.' });
+    }
+    const idToken = typeof body.id_token === 'string' ? body.id_token.trim() : '';
+    const saved = verifyOAuthStateToken(cookies[OAUTH_STATE_COOKIE_NAME]);
+    if (!idToken || !saved || saved.state !== 'native_id_token' || !saved.nonce) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      return res.status(401).json({ ok: false, error: 'Google doğrulama oturumu zaman aşımına uğradı. Tekrar deneyin.' });
+    }
+    const verified = await verifyGoogleIdTokenCryptographically(idToken, {
+      expectedAud: cfg.clientId,
+      expectedNonce: saved.nonce,
+    });
+    if (!verified.valid) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      return res.status(401).json({ ok: false, error: 'Google kimlik doğrulaması başarısız oldu.' });
+    }
+    const tokenDigest = createHash('sha256').update(idToken).digest('hex').slice(0, 32);
+    const freshToken = await consumeOtpJtiDistributed(`gid_${tokenDigest}`, 3600);
+    if (!freshToken) {
+      res.setHeader('Set-Cookie', clearOAuth);
+      return res.status(401).json({ ok: false, code: 'GOOGLE_TOKEN_REPLAYED', error: 'Bu Google kimlik jetonu daha önce kullanıldı.' });
+    }
+
+    let updatedUser = null;
+    if (dbCfg.configured && session.sbAccess) {
+      try {
+        updatedUser = await callSupabaseRpc('replace_my_google_account', {
+          p_google_sub: verified.sub,
+          p_email: verified.email,
+        }, session.sbAccess);
+      } catch (err) {
+        const em = String(err?.message || '');
+        res.setHeader('Set-Cookie', clearOAuth);
+        if (em.includes('same_google_account')) {
+          return res.status(400).json({ ok: false, code: 'SAME_GOOGLE_ACCOUNT', error: 'Seçtiğin Gmail zaten bu hesaba bağlı. Lütfen farklı bir Gmail seç.' });
+        }
+        if (em.includes('google_already_in_use')) {
+          return res.status(409).json({ ok: false, code: 'GOOGLE_ALREADY_BOUND_OTHER_ACCOUNT', error: 'Bu Gmail adresi başka bir telefon numarasına bağlı. Her Gmail yalnızca tek bir telefon numarasına bağlanabilir.' });
+        }
+        return res.status(502).json({ ok: false, error: em || 'Gmail değiştirilemedi.' });
+      }
+      const freshGrant = await consumeVerifiedOtpSingleUse({ valid: true, jti: `gchg_${grant.jti}`, exp: grant.exp * 1000 }, session.sbAccess);
+      if (!freshGrant) {
+        res.setHeader('Set-Cookie', [clearOAuth, clearChange]);
+        return res.status(401).json({ ok: false, code: 'GOOGLE_CHANGE_REPLAYED', error: 'Bu Gmail değiştirme onayı zaten kullanıldı.' });
+      }
+      if (updatedUser?.id) await invalidateCachedSessionVersionDistributed(updatedUser.id);
+    } else {
+      const curSub = localPhoneToGoogleSub.get(session.phone) || null;
+      const curEmail = localPhoneToGoogleEmail.get(session.phone) || null;
+      if (curSub === verified.sub || (curEmail && curEmail === verified.email)) {
+        res.setHeader('Set-Cookie', clearOAuth);
+        return res.status(400).json({ ok: false, code: 'SAME_GOOGLE_ACCOUNT', error: 'Seçtiğin Gmail zaten bu hesaba bağlı. Lütfen farklı bir Gmail seç.' });
+      }
+      const ownerBySub = localGoogleSubToPhone.get(verified.sub);
+      const ownerByEmail = localEmailToPhone.get(verified.email);
+      if ((ownerBySub && ownerBySub !== session.phone) || (ownerByEmail && ownerByEmail !== session.phone)) {
+        res.setHeader('Set-Cookie', clearOAuth);
+        return res.status(409).json({ ok: false, code: 'GOOGLE_ALREADY_BOUND_OTHER_ACCOUNT', error: 'Bu Gmail adresi başka bir telefon numarasına bağlı. Her Gmail yalnızca tek bir telefon numarasına bağlanabilir.' });
+      }
+      const freshGrant = await consumeOtpJtiDistributed(`gchg_${grant.jti}`, 360);
+      if (!freshGrant) {
+        res.setHeader('Set-Cookie', [clearOAuth, clearChange]);
+        return res.status(401).json({ ok: false, code: 'GOOGLE_CHANGE_REPLAYED', error: 'Bu Gmail değiştirme onayı zaten kullanıldı.' });
+      }
+      if (curSub) localGoogleSubToPhone.delete(curSub);
+      if (curEmail) localEmailToPhone.delete(curEmail);
+      localGoogleSubToPhone.set(verified.sub, session.phone);
+      localEmailToPhone.set(verified.email, session.phone);
+      localPhoneToGoogleSub.set(session.phone, verified.sub);
+      localPhoneToGoogleEmail.set(session.phone, verified.email);
+      const nextSv = bumpLocalSessionVersion(session.phone);
+      updatedUser = {
+        id: session.uid,
+        identifier: session.phone,
+        phone_number: session.phone,
+        display_name: session.name,
+        google_email: verified.email,
+        session_version: nextSv,
+      };
+    }
+
+    const rotatedToken = signSessionToken({
+      uid: updatedUser?.id || session.uid,
+      phone: updatedUser?.identifier || session.phone,
+      name: updatedUser?.display_name || session.name,
+      email: verified.email,
+      otp: true,
+      sv: Number(updatedUser?.session_version || session.sv || 1),
+      sbAccess: session.sbAccess || null,
+      sbRefresh: session.sbRefresh || null,
+    });
+    res.setHeader('Set-Cookie', [buildSetCookieHeader(rotatedToken, isHttps), clearOAuth, clearChange]);
+    logSecurityEvent('google_account_changed', { client: 'android_native', ip: getClientIp(req) });
+    return res.status(200).json({ ok: true, changed: true, email: verified.email, user: sanitizeUserRow(updatedUser) });
   }
 
   // Link Phone Number to currently authenticated account (with scrypt-verified safe merge if duplicate phone account exists)

@@ -122,6 +122,7 @@ export const WP_SEARCH_INDEX = [
   { label: 'Sistem Sağlığı, ML-KEM-768 & SLA Metrikleri', parent: 'Yardım ve geri bildirim', route: 'help:sla', keywords: 'sla metrik gecikme ml-kem post kuantum websocket saglik performans' },
   { label: 'Cihaz Bağla (QR / Eşleştirme Kodu)', parent: 'Bağlı cihazlar', route: 'devices', keywords: 'cihaz bagla kod qr oturum' },
   { label: 'Bağlı Giriş Yöntemleri (Google ↔ Telefon)', parent: 'Hesap', route: 'account:linked_identities', keywords: 'google gmail telefon bagla birlestir tek hesap kimlik' },
+  { label: 'Gmail Değiştir (Bağlı Google Hesabı)', parent: 'Hesap', route: 'account:change_gmail', keywords: 'gmail google degistir eposta hesap 1:1' },
   { label: 'Güvenlik Bildirimleri', parent: 'Hesap', route: 'account:security_notifications', keywords: 'guvenlik kodu degisimi safety number' },
   { label: 'Geçiş Anahtarları (Passkeys)', parent: 'Hesap', route: 'account:passkeys', keywords: 'passkey webauthn parmak izi yuz tanima' },
   { label: 'E-posta Adresi (Kurtarma)', parent: 'Hesap', route: 'account:email', keywords: 'eposta mail kurtarma' },
@@ -695,6 +696,7 @@ export function createWhatsAppSettingsController(ctx) {
         : (linkedGoogle ? `Google bağlı (${linkedGoogle}) · Telefon ekle` : (linkedPhone ? `Telefon bağlı (${linkedPhone}) · Google bağla` : 'Giriş yöntemlerini bağla'));
       box.innerHTML = `
         ${subRowHtml('Bağlı giriş yöntemleri', esc(linkedSummary), 'account:linked_identities', linkedPhone && linkedGoogle ? 'Birleşik' : '')}
+        ${subRowHtml('Gmail değiştir', esc(linkedGoogle ? `${linkedGoogle} · 1:1 kilitli` : 'Bağlı Gmail yok'), 'account:change_gmail', linkedGoogle ? 'Değiştir' : '')}
         ${subRowHtml('Hesap şifresi', 'Giriş şifreni belirle veya değiştir (scrypt korumalı)', 'account:password')}
         ${subRowHtml('Güvenlik bildirimleri', prefs.security_notifications ? 'Açık — RSA-4096 kod değişiminde uyar' : 'Kapalı', 'account:security_notifications')}
         ${subRowHtml('Geçiş anahtarları (Passkeys)', `${(prefs.passkeys || []).length} kayıtlı anahtar`, 'account:passkeys')}
@@ -720,9 +722,11 @@ export function createWhatsAppSettingsController(ctx) {
           <div class="wp-t-sub">Telefonunu ve Google hesabını aynı kimliğe bağladığında hangi yöntemle girersen gir aynı sohbetlerin açılır; arkadaşların seni @${esc(u.username || 'kullaniciadi')}, telefon veya e-posta ile bulabilir.</div>
         </div>
         <div class="wp-card" style="margin-bottom:12px;">
-          <div class="wp-t-title" style="margin-bottom:4px;">Google Hesabı (Gmail)</div>
-          <div class="wp-t-sub" style="margin-bottom:10px;">${linkedGoogle ? `${esc(linkedGoogle)} bu hesaba bağlı.` : 'Henüz bağlı değil. Google hesabını bağlarsan varsa eski Google sohbetlerin de bu hesapta birleşir.'}</div>
-          <button type="button" class="btn ${linkedGoogle ? 'btn-secondary' : 'btn-primary'}" data-wp-action="link-google-account">${linkedGoogle ? 'Farklı Google Hesabı Bağla' : 'Google Hesabını Bağla'}</button>
+          <div class="wp-t-title" style="margin-bottom:4px;">Google Hesabı (Gmail · 1:1 Kilitli)</div>
+          <div class="wp-t-sub" style="margin-bottom:10px;">${linkedGoogle ? `${esc(linkedGoogle)} bu numaraya kilitli olarak bağlı. Bir numara yalnızca tek bir Gmail ile kullanılabilir.` : 'Henüz bağlı değil. Google hesabını bağlarsan bu numarayla tek kimlik olarak kilitlenir.'}</div>
+          ${linkedGoogle
+            ? '<button type="button" class="btn btn-secondary" data-wp-route="account:change_gmail">Gmail Hesabını Değiştir</button>'
+            : '<button type="button" class="btn btn-primary" data-wp-action="link-google-account">Google Hesabını Bağla</button>'}
         </div>
         <div class="wp-card">
           <div class="wp-t-title" style="margin-bottom:4px;">Telefon Numarası</div>
@@ -734,6 +738,30 @@ export function createWhatsAppSettingsController(ctx) {
             <input type="password" id="wp-link-merge-pass" placeholder="Eski telefon hesabının şifresi" autocomplete="current-password">
           </div>
           <button type="button" class="btn btn-primary" style="margin-top:10px;" data-wp-action="link-phone-account">${linkedPhone ? 'Telefon Numarasını Güncelle' : 'Telefon Numarasını Bağla'}</button>
+        </div>`;
+      return;
+    }
+
+    if (route === 'account:change_gmail') {
+      setDetailTitle('Gmail değiştir');
+      const linkedPhone = u.phone_number || (/^\+905\d{9}$/.test(u.identifier || '') ? u.identifier : '');
+      const linkedGoogle = u.google_email || '';
+      box.innerHTML = `
+        <div class="wp-info-banner">
+          <strong>Tek numara, tek Gmail kuralı (1:1)</strong>
+          <div class="wp-t-sub">Bir telefon numarası yalnızca tek bir Google hesabına bağlı olabilir. Yeni bir Gmail seçtiğinde eski Gmail bağlantısı tamamen kaldırılır ve artık bu numaraya giriş yapamaz.</div>
+        </div>
+        <div class="wp-card" style="margin-bottom:12px;">
+          <div class="wp-t-title" style="margin-bottom:6px;">Mevcut Kimlik Bilgileri</div>
+          <div class="wp-t-sub">Telefon: <strong style="color:var(--text);">${esc(linkedPhone || 'Bağlı değil')}</strong></div>
+          <div class="wp-t-sub" style="margin-top:4px;">Bağlı Gmail: <strong style="color:var(--text);">${esc(linkedGoogle || 'Henüz bağlı değil')}</strong></div>
+        </div>
+        <div class="wp-card">
+          <div class="wp-t-title" style="margin-bottom:4px;">${linkedGoogle ? 'Yeni Gmail Hesabına Geç' : 'İlk Gmail Hesabını Bağla'}</div>
+          <div class="wp-t-sub" style="margin-bottom:10px;">Güvenlik için önce mevcut hesap şifreni doğrula, ardından bağlamak istediğin yeni Gmail hesabını seç.</div>
+          <label class="field-label" for="wp-change-gmail-pw">Mevcut Hesap Şifresi</label>
+          <input type="password" id="wp-change-gmail-pw" placeholder="Mevcut Quantro şifren" maxlength="128" autocomplete="current-password">
+          <button type="button" class="btn btn-primary" id="wp-change-gmail-btn" style="margin-top:10px;" data-wp-action="start-change-google-email">${linkedGoogle ? 'Şifreyi Doğrula ve Yeni Gmail Seç' : 'Şifreyi Doğrula ve Gmail Bağla'}</button>
         </div>`;
       return;
     }
@@ -2246,6 +2274,18 @@ export function createWhatsAppSettingsController(ctx) {
           return ctx.linkGoogleAccount();
         }
         return toast('Google bağlama akışı başlatılamadı.', true);
+      }
+      case 'start-change-google-email': {
+        if (ctx.isDemoMode()) return toast('Demo modunda Gmail değiştirilemez.', true);
+        const curPw = document.getElementById('wp-change-gmail-pw')?.value || '';
+        if (!curPw) {
+          document.getElementById('wp-change-gmail-pw')?.focus();
+          return toast('Gmail değiştirmek için mevcut hesap şifreni gir.', true);
+        }
+        if (typeof ctx.changeGoogleAccount === 'function') {
+          return ctx.changeGoogleAccount(curPw);
+        }
+        return toast('Gmail değiştirme akışı başlatılamadı.', true);
       }
       case 'link-phone-account': {
         if (ctx.isDemoMode()) return toast('Demo modunda telefon bağlanamaz.', true);

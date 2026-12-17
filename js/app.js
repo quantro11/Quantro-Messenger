@@ -955,6 +955,13 @@ async function handleSubmitGoogleOnboarding() {
         : 'Tek hesabın oluşturuldu ve telefon numaran bağlandı.',
     ), 400);
   } catch (err) {
+    if (err?.code === 'PHONE_ALREADY_HAS_GOOGLE') {
+      ob.mergeMode = false;
+      document.getElementById('gob-merge-wrap')?.classList.add('hidden');
+      document.getElementById('gob-new-fields')?.classList.remove('hidden');
+      showError('auth-error', err.message || 'Bu telefon numarası zaten başka bir Gmail hesabına bağlı.');
+      return;
+    }
     if (err?.code === 'PHONE_EXISTS_VERIFY_PASSWORD') {
       ob.mergeMode = true;
       document.getElementById('gob-new-fields')?.classList.add('hidden');
@@ -1001,6 +1008,27 @@ if (typeof window !== 'undefined') {
     try {
       clearError('auth-error');
       if (email) rememberGoogleAccount(String(email));
+      if (state.googleAuthPurpose === 'change_google') {
+        openQuantroGoogleSheet('Bağlı Gmail hesabınız değiştiriliyor...', String(email || ''), true);
+        const res = await apiFetch('/api/auth', {
+          method: 'POST',
+          body: {
+            action: 'google_native_change',
+            id_token: String(idToken || ''),
+            changeGrant: state.pendingGoogleChangeGrant || '',
+          },
+        });
+        if (!res?.ok) throw new Error(res?.error || 'Gmail değiştirilemedi.');
+        if (res.user && state.user) Object.assign(state.user, res.user);
+        if (res.email || email) rememberGoogleAccount(res.email || email, state.user?.display_name || '');
+        try { window.QuantroAndroid?.flushCookies?.(); } catch { /* ignore */ }
+        closeQuantroGoogleSheet();
+        state.googleAuthPurpose = 'login';
+        state.pendingGoogleChangeGrant = null;
+        showAppToast('Bağlı Gmail hesabın başarıyla değiştirildi.');
+        if (wpSettings && typeof wpSettings.open === 'function') wpSettings.open('account:change_gmail');
+        return;
+      }
       if (state.googleAuthPurpose === 'link_google') {
         openQuantroGoogleSheet('Google hesabınız mevcut hesabınıza bağlanıyor...', String(email || ''), true);
         const res = await apiFetch('/api/auth', {
@@ -1106,6 +1134,49 @@ async function launchGoogleLinkFlow() {
     }
   }
   window.location.assign('/api/auth?action=google_start&mode=link_google');
+}
+
+async function launchGoogleChangeFlow(currentPassword) {
+  const btn = document.getElementById('wp-change-gmail-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Şifre doğrulanıyor...'; }
+  try {
+    const authRes = await apiFetch('/api/auth', {
+      method: 'POST',
+      body: { action: 'authorize_google_change', current_password: String(currentPassword || '') },
+    });
+    if (!authRes?.ok || !authRes?.changeGrant) {
+      throw new Error(authRes?.error || 'Şifre doğrulaması başarısız.');
+    }
+    state.pendingGoogleChangeGrant = authRes.changeGrant;
+    state.googleAuthPurpose = 'change_google';
+    if (typeof window !== 'undefined' && window.QuantroAndroid) {
+      if (typeof window.QuantroAndroid.startNativeGoogleChange === 'function') {
+        try {
+          const nonceRes = await apiFetch('/api/auth', { method: 'POST', body: { action: 'google_native_nonce' } });
+          if (nonceRes?.ok && nonceRes?.clientId && nonceRes?.nonceHash) {
+            window.QuantroAndroid.startNativeGoogleChange(nonceRes.clientId, nonceRes.nonceHash, authRes.changeGrant);
+            return;
+          }
+        } catch { /* fall through */ }
+      }
+      if (typeof window.QuantroAndroid.openGoogleOAuthSheet === 'function') {
+        window.QuantroAndroid.openGoogleOAuthSheet(
+          `https://quantro-messenger.vercel.app/api/auth?action=google_start&client=android_tab&mode=change_google&grant=${encodeURIComponent(authRes.changeGrant)}`,
+        );
+        return;
+      }
+    }
+    window.location.assign(`/api/auth?action=google_start&mode=change_google&grant=${encodeURIComponent(authRes.changeGrant)}`);
+  } catch (err) {
+    state.googleAuthPurpose = 'login';
+    state.pendingGoogleChangeGrant = null;
+    showAppToast(err?.message || 'Gmail değiştirme başlatılamadı.', true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = state.user?.google_email ? 'Şifreyi Doğrula ve Yeni Gmail Seç' : 'Şifreyi Doğrula ve Gmail Bağla';
+    }
+  }
 }
 
 function applyGoogleResetGrantUI(resetGrant, email) {
@@ -1453,6 +1524,10 @@ async function tryAutoRestoreSession() {
         google_token_failed: 'Google kimlik doğrulama jetonu alınamadı. Lütfen tekrar deneyin.',
         google_db_error: 'Google hesabınız veritabanına kaydedilirken geçici bir hata oluştu. Lütfen tekrar deneyin.',
         google_callback_error: 'Google giriş yanıtı işlenemedi. Lütfen tekrar deneyin.',
+        google_same_account: 'Seçtiğin Gmail zaten bu hesaba bağlı. Lütfen farklı bir Gmail hesabı seç.',
+        google_already_bound_other: 'Bu Gmail adresi başka bir telefon numarasına bağlı. Her Gmail yalnızca tek bir telefon numarasına bağlanabilir.',
+        google_change_auth_required: 'Gmail değiştirme doğrulamasının süresi doldu. Ayarlar → Hesap → Gmail Değiştir bölümünden şifreni tekrar doğrula.',
+        google_change_requires_password: 'Bu hesaba zaten bir Gmail bağlı. Değiştirmek için Ayarlar → Hesap → Gmail Değiştir bölümünü kullan.',
       };
       const msg = oauthRedeemError || errMap[oauthErr] || 'Google ile giriş tamamlanamadı. Lütfen tekrar deneyin.';
       showError('auth-error', msg);
@@ -1477,6 +1552,28 @@ async function tryAutoRestoreSession() {
   if (bootQs.get('linked') === 'google_ok') {
     setTimeout(() => showAppToast('Google hesabın mevcut hesabına güvenle bağlandı.'), 500);
     try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+  }
+  if (bootQs.get('linked') === 'google_changed') {
+    const newEm = bootQs.get('email') || user.google_email || '';
+    if (newEm) {
+      state.user.google_email = newEm;
+      rememberGoogleAccount(newEm, user.display_name || '');
+    }
+    setTimeout(() => showAppToast(newEm ? `Bağlı Gmail hesabın ${newEm} olarak değiştirildi.` : 'Bağlı Gmail hesabın başarıyla değiştirildi.'), 500);
+    try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+  }
+  if (initialOauthErr) {
+    const loggedInErrMap = {
+      google_same_account: 'Seçtiğin Gmail zaten bu hesaba bağlı. Farklı bir Gmail seç.',
+      google_already_bound_other: 'Bu Gmail adresi başka bir telefon numarasına bağlı. Her Gmail tek bir numaraya bağlanabilir.',
+      google_change_auth_required: 'Gmail değiştirme doğrulamasının süresi doldu. Ayarlar → Hesap → Gmail Değiştir üzerinden şifreni tekrar doğrula.',
+      google_change_requires_password: 'Bu hesaba zaten bir Gmail bağlı. Ayarlar → Hesap → Gmail Değiştir üzerinden şifreni doğrulayarak değiştirebilirsin.',
+      google_cancelled: 'Google işlemi iptal edildi.',
+    };
+    if (loggedInErrMap[initialOauthErr]) {
+      setTimeout(() => showAppToast(loggedInErrMap[initialOauthErr], true), 500);
+      try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+    }
   }
 
   // Race initial rooms fetch against the strict 1.15s budget so launch NEVER exceeds 1.5s total
@@ -4976,6 +5073,7 @@ function initWhatsAppSettings() {
       getCachedDeviceContacts: () => cachedDeviceContacts,
       saveContactToDevice: (name, phone, email) => saveContactToPhoneBook(name, phone, email),
       linkGoogleAccount: () => launchGoogleLinkFlow(),
+      changeGoogleAccount: (pw) => launchGoogleChangeFlow(pw),
       mergeUserState: (updated) => {
         if (updated && state.user) Object.assign(state.user, updated);
         if (state.user?.display_name) {

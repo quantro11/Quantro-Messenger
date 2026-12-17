@@ -531,7 +531,8 @@ export function signOAuthStateToken(payload, nowSec = Math.floor(Date.now() / 10
     nonce: String(payload.nonce || ''),
     verifier: String(payload.verifier || ''),
     client: (payload.client === 'android_native' || payload.client === 'android_tab' || payload.client === 'android') ? payload.client : 'web',
-    mode: (payload.mode === 'reset_password' || payload.mode === 'link_google') ? payload.mode : 'login',
+    mode: (payload.mode === 'reset_password' || payload.mode === 'link_google' || payload.mode === 'change_google') ? payload.mode : 'login',
+    changeGrant: payload.changeGrant ? String(payload.changeGrant) : null,
     returnTo: String(payload.returnTo || '/'),
     iat: nowSec,
     exp: nowSec + OAUTH_STATE_TTL_SEC,
@@ -734,6 +735,82 @@ export function verifyGoogleOnboardingToken(token, nowSec = Math.floor(Date.now(
   } catch {
     return null;
   }
+}
+
+export const GOOGLE_CHANGE_GRANT_COOKIE_NAME = 'qrsa_gchg';
+const GOOGLE_CHANGE_GRANT_AAD = Buffer.from('QRSA-V27-GOOGLE-CHANGE-GRANT', 'utf8');
+const GOOGLE_CHANGE_GRANT_TTL_SEC = 300; // 5 minutes single-use
+
+export function signGoogleChangeGrantToken(payload, nowSec = Math.floor(Date.now() / 1000)) {
+  const key = deriveCookieKey();
+  const iv = randomBytes(12);
+  const jti = randomBytes(12).toString('base64url');
+  const body = {
+    v: 1,
+    purpose: 'google_account_change',
+    jti,
+    uid: String(payload.uid || ''),
+    phone: String(payload.phone || ''),
+    name: String(payload.name || ''),
+    sv: Math.max(1, Number(payload.sv || 1)),
+    sbAccess: payload.sbAccess ? String(payload.sbAccess) : null,
+    sbRefresh: payload.sbRefresh ? String(payload.sbRefresh) : null,
+    iat: nowSec,
+    exp: nowSec + GOOGLE_CHANGE_GRANT_TTL_SEC,
+  };
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(GOOGLE_CHANGE_GRANT_AAD);
+  const ct = Buffer.concat([cipher.update(JSON.stringify(body), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${ct.toString('base64url')}`;
+}
+
+export function verifyGoogleChangeGrantToken(token, nowSec = Math.floor(Date.now() / 1000)) {
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const key = deriveCookieKey();
+    const iv = Buffer.from(parts[0], 'base64url');
+    const tag = Buffer.from(parts[1], 'base64url');
+    const ct = Buffer.from(parts[2], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(GOOGLE_CHANGE_GRANT_AAD);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(plain);
+    if (!parsed || parsed.v !== 1 || parsed.purpose !== 'google_account_change' || !parsed.jti || !parsed.phone || !parsed.exp || nowSec > parsed.exp) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function buildGoogleChangeCookieHeader(token, isSecure = true) {
+  const attrs = [
+    `${GOOGLE_CHANGE_GRANT_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/api/auth',
+    `Max-Age=${GOOGLE_CHANGE_GRANT_TTL_SEC}`,
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+  if (isSecure) attrs.push('Secure');
+  return attrs.join('; ');
+}
+
+export function buildClearGoogleChangeCookieHeader(isSecure = true) {
+  const attrs = [
+    `${GOOGLE_CHANGE_GRANT_COOKIE_NAME}=`,
+    'Path=/api/auth',
+    'Max-Age=0',
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+  if (isSecure) attrs.push('Secure');
+  return attrs.join('; ');
 }
 
 // ---------------- Single-Use OTP Consumption & Per-Phone SMS Cooldown (v26) ----------------

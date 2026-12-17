@@ -404,7 +404,7 @@ BEGIN
     RETURN jsonb_build_object('exists', false, 'has_password', false);
   END IF;
 
-  SELECT id, identifier, password_hash, auth_provider
+  SELECT id, identifier, password_hash, auth_provider, google_sub, google_email
     INTO v_row
     FROM public.chat_users
    WHERE identifier = v_clean
@@ -415,7 +415,7 @@ BEGIN
    LIMIT 1;
 
   IF NOT FOUND THEN
-    RETURN jsonb_build_object('exists', false, 'has_password', false);
+    RETURN jsonb_build_object('exists', false, 'has_password', false, 'has_google', false);
   END IF;
 
   RETURN jsonb_build_object(
@@ -423,7 +423,9 @@ BEGIN
     'identifier', v_row.identifier,
     'auth_provider', coalesce(v_row.auth_provider, 'phone'),
     'has_password', (v_row.password_hash IS NOT NULL AND length(v_row.password_hash) >= 32),
-    'password_hash', v_row.password_hash
+    'password_hash', v_row.password_hash,
+    'has_google', (v_row.google_sub IS NOT NULL OR (v_row.google_email IS NOT NULL AND length(v_row.google_email) > 3)),
+    'google_sub', v_row.google_sub
   );
 END;
 $$;
@@ -489,6 +491,8 @@ DECLARE
   v_uid uuid := auth.uid();
   v_sub text := trim(coalesce(p_google_sub, ''));
   v_email text := lower(trim(coalesce(p_email, '')));
+  v_me public.chat_users;
+  v_other_phone_id uuid;
   v_dup public.chat_users;
   v_row public.chat_users;
 BEGIN
@@ -497,10 +501,33 @@ BEGIN
   IF v_sub !~ '^[a-zA-Z0-9._-]{8,64}$' THEN RAISE EXCEPTION 'invalid_google_sub'; END IF;
   IF v_email !~ '^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$' THEN RAISE EXCEPTION 'invalid_google_email'; END IF;
 
+  SELECT * INTO v_me FROM public.chat_users WHERE id = v_uid LIMIT 1;
+  IF v_me.id IS NULL THEN RAISE EXCEPTION 'account_not_found'; END IF;
+
+  -- Strict 1:1 rule: once a phone account already has a Google account linked, changing it requires the password-verified Gmail Change flow
+  IF (v_me.google_sub IS NOT NULL AND v_me.google_sub <> v_sub)
+     OR (v_me.google_email IS NOT NULL AND lower(v_me.google_email) <> v_email) THEN
+    RAISE EXCEPTION 'google_change_requires_password';
+  END IF;
+
+  -- Strict 1:1 inverse rule: refuse if this Gmail is already bound to a different phone-bearing account
+  SELECT id INTO v_other_phone_id
+    FROM public.chat_users
+   WHERE id <> v_uid
+     AND (google_sub = v_sub OR lower(coalesce(google_email, '')) = v_email)
+     AND (phone_number IS NOT NULL OR identifier ~ '^\+905[0-9]{9}$')
+   LIMIT 1;
+  IF v_other_phone_id IS NOT NULL THEN
+    RAISE EXCEPTION 'google_already_in_use';
+  END IF;
+
+  -- Only merge an old legacy phoneless Google row (never hijack another phone account)
   SELECT * INTO v_dup
     FROM public.chat_users
    WHERE id <> v_uid
      AND (google_sub = v_sub OR identifier = ('google:' || v_sub))
+     AND phone_number IS NULL
+     AND identifier !~ '^\+905[0-9]{9}$'
    LIMIT 1;
 
   IF v_dup.id IS NOT NULL THEN
@@ -698,12 +725,13 @@ BEGIN
    ORDER BY (phone_number IS NOT NULL) DESC, created_at ASC
    LIMIT 1;
 
-  -- Priority 2: Phone account that registered this verified email
+  -- Priority 2: Phone account that registered this verified email and has NOT yet bound a different Google sub
   IF v_existing.id IS NULL THEN
     SELECT * INTO v_existing
       FROM public.chat_users
-     WHERE lower(coalesce(google_email, '')) = v_email
-        OR lower(coalesce(recovery_email, '')) = v_email
+     WHERE google_sub IS NULL
+       AND (lower(coalesce(google_email, '')) = v_email
+         OR lower(coalesce(recovery_email, '')) = v_email)
      ORDER BY (phone_number IS NOT NULL) DESC, created_at ASC
      LIMIT 1;
   END IF;
@@ -772,10 +800,10 @@ BEGIN
   IF char_length(v_name) < 2 THEN RAISE EXCEPTION 'invalid_display_name'; END IF;
   IF v_handle !~ '^[a-z0-9_]{3,24}$' THEN RAISE EXCEPTION 'invalid_username'; END IF;
 
-  -- Guarantee a Google identity already bound to a phone account cannot create a second account
+  -- Guarantee a Google identity (sub or email) already bound to a phone account cannot create a second account
   IF EXISTS (
     SELECT 1 FROM public.chat_users
-     WHERE google_sub = v_sub
+     WHERE (google_sub = v_sub OR lower(coalesce(google_email, '')) = v_email)
        AND (phone_number IS NOT NULL OR identifier ~ '^\+905[0-9]{9}$')
   ) THEN
     RAISE EXCEPTION 'google_already_linked';
@@ -878,11 +906,30 @@ BEGIN
    LIMIT 1;
   IF v_target.id IS NULL THEN RAISE EXCEPTION 'account_not_found'; END IF;
 
+  -- Strict 1:1 rule: ONE phone number can ONLY ever be bound to ONE Gmail!
+  -- If this phone ALREADY has a different Gmail linked, refuse binding during onboarding (user must use Settings -> Gmail Değiştir)
+  IF (v_target.google_sub IS NOT NULL AND v_target.google_sub <> v_sub)
+     OR (v_target.google_email IS NOT NULL AND lower(v_target.google_email) <> v_email) THEN
+    RAISE EXCEPTION 'phone_already_has_google';
+  END IF;
+
+  -- Strict 1:1 inverse rule: refuse if this Gmail already belongs to another phone-bound account
+  IF EXISTS (
+    SELECT 1 FROM public.chat_users
+     WHERE id <> v_target.id
+       AND (google_sub = v_sub OR lower(coalesce(google_email, '')) = v_email)
+       AND (phone_number IS NOT NULL OR identifier ~ '^\+905[0-9]{9}$')
+  ) THEN
+    RAISE EXCEPTION 'google_already_in_use';
+  END IF;
+
   -- If an old legacy phoneless Google row existed, merge its history into the target phone account first
   SELECT * INTO v_legacy
     FROM public.chat_users
    WHERE id <> v_target.id
      AND (google_sub = v_sub OR identifier = ('google:' || v_sub))
+     AND phone_number IS NULL
+     AND identifier !~ '^\+905[0-9]{9}$'
    LIMIT 1;
   IF v_legacy.id IS NOT NULL THEN
     PERFORM public.merge_duplicate_chat_user(v_legacy.id, v_target.id);
@@ -910,3 +957,83 @@ $$;
 
 REVOKE ALL ON FUNCTION public.link_google_to_verified_phone_account(text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.link_google_to_verified_phone_account(text, text, text) TO authenticated;
+
+-- 15. Password-verified Settings "Gmail Değiştir": Atomically replaces caller's 1:1 Google binding (detaches old Gmail, blocks hijack of another phone's Gmail)
+CREATE OR REPLACE FUNCTION public.replace_my_google_account(
+  p_google_sub text,
+  p_email text
+) RETURNS public.chat_users
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_sub text := trim(coalesce(p_google_sub, ''));
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_me public.chat_users;
+  v_other_phone_id uuid;
+  v_legacy public.chat_users;
+  v_row public.chat_users;
+BEGIN
+  IF v_uid IS NULL THEN RAISE EXCEPTION 'unauthenticated'; END IF;
+  PERFORM public.enforce_rate_limit('change_google', 10);
+  IF v_sub !~ '^[a-zA-Z0-9._-]{8,64}$' THEN RAISE EXCEPTION 'invalid_google_sub'; END IF;
+  IF v_email !~ '^[^@\s<>`]+@[^@\s<>`]+\.[^@\s<>`]+$' THEN RAISE EXCEPTION 'invalid_google_email'; END IF;
+
+  SELECT * INTO v_me FROM public.chat_users WHERE id = v_uid LIMIT 1;
+  IF v_me.id IS NULL THEN RAISE EXCEPTION 'account_not_found'; END IF;
+
+  IF (v_me.google_sub IS NOT NULL AND v_me.google_sub = v_sub)
+     OR (v_me.google_email IS NOT NULL AND lower(v_me.google_email) = v_email) THEN
+    RAISE EXCEPTION 'same_google_account';
+  END IF;
+
+  -- Strict 1:1 bijection: refuse if target Gmail is already linked to a different phone-bearing account
+  SELECT id INTO v_other_phone_id
+    FROM public.chat_users
+   WHERE id <> v_uid
+     AND (google_sub = v_sub OR lower(coalesce(google_email, '')) = v_email)
+     AND (phone_number IS NOT NULL OR identifier ~ '^\+905[0-9]{9}$')
+   LIMIT 1;
+  IF v_other_phone_id IS NOT NULL THEN
+    RAISE EXCEPTION 'google_already_in_use';
+  END IF;
+
+  -- Cleanly absorb any legacy phoneless Google row for the newly chosen Gmail
+  SELECT * INTO v_legacy
+    FROM public.chat_users
+   WHERE id <> v_uid
+     AND (google_sub = v_sub OR identifier = ('google:' || v_sub))
+     AND phone_number IS NULL
+     AND identifier !~ '^\+905[0-9]{9}$'
+   LIMIT 1;
+  IF v_legacy.id IS NOT NULL THEN
+    PERFORM public.merge_duplicate_chat_user(v_legacy.id, v_uid);
+  END IF;
+
+  UPDATE public.chat_users
+     SET google_sub = v_sub,
+         google_email = v_email,
+         recovery_email = CASE
+           WHEN recovery_email IS NULL OR lower(recovery_email) = lower(coalesce(v_me.google_email, ''))
+           THEN v_email
+           ELSE recovery_email
+         END,
+         session_version = coalesce(session_version, 1) + 1,
+         last_seen = now()
+   WHERE id = v_uid
+   RETURNING * INTO v_row;
+
+  BEGIN
+    INSERT INTO public.security_audit_log (actor_uid, action, meta)
+    VALUES (v_uid, 'google_account_changed', jsonb_build_object('had_previous', v_me.google_sub IS NOT NULL));
+  EXCEPTION WHEN others THEN NULL;
+  END;
+
+  RETURN v_row;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.replace_my_google_account(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.replace_my_google_account(text, text) TO authenticated;
