@@ -239,7 +239,45 @@ body.large-targets .room-item { min-height: 68px; }
 }
 
 /* ---------------- auth / onboarding ---------------- */
-.brand { display: flex; align-items: center; gap: 10px; padding: 18px 22px 6px; }
+.brand { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 18px 22px 6px; }
+.brand-left { display: flex; align-items: center; gap: 10px; }
+.auth-update-pill {
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; padding: 0 12px; border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--line);
+  color: var(--text); font-family: inherit; font-size: 12.5px; font-weight: 500;
+  cursor: pointer; transition: background .15s var(--ease), border-color .15s var(--ease);
+}
+.auth-update-pill:hover { background: var(--panel-2); border-color: var(--line-strong); }
+.auth-update-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); flex-shrink: 0;
+}
+.auth-upd-meta {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 12px; border-radius: 14px;
+  background: var(--panel-2); border: 1px solid var(--line);
+  font-size: 12.5px; color: var(--muted);
+}
+.auth-upd-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.auth-upd-val { color: var(--text); font-weight: 600; font-family: var(--mono); font-size: 12px; }
+.auth-upd-highlights {
+  margin: 10px 0 0; padding: 10px 12px 10px 26px; border-radius: 14px;
+  background: var(--bg-subtle); border: 1px solid var(--line);
+  font-size: 12.2px; color: var(--muted); line-height: 1.5;
+}
+.auth-upd-highlights li + li { margin-top: 4px; }
+.auth-upd-progress-wrap { margin-top: 12px; }
+.auth-upd-progress-track {
+  height: 5px; border-radius: 999px; background: var(--panel-2); overflow: hidden;
+  border: 1px solid var(--line);
+}
+.auth-upd-progress-fill {
+  height: 100%; width: 0%; background: var(--cyan);
+  transition: width .2s var(--ease);
+}
+.auth-upd-progress-text { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.auth-upd-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.auth-upd-actions .btn { margin-top: 0; }
 .brand-mark {
   width: 32px; height: 32px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line);
   display: flex; align-items: center; justify-content: center; color: var(--text); flex-shrink: 0;

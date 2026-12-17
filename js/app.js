@@ -74,7 +74,15 @@ import {
   searchEmojis,
 } from './emoji-data.js';
 import { createWhatsAppSettingsController } from './wp-settings.js';
-import { checkForAppUpdates, checkPwaServiceWorkerUpdate } from './app-updater.js';
+import {
+  APP_VERSION,
+  applyOtaInAppUpdate,
+  checkForAppUpdates,
+  checkPwaServiceWorkerUpdate,
+  downloadAndVerifyApk,
+  getInstalledVersionInfo,
+  isAndroidNativeBridge,
+} from './app-updater.js';
 import {
   recordCryptoTiming,
   recordObservabilityError,
@@ -892,6 +900,185 @@ function closeGoogleOnboardingPane() {
   document.getElementById('auth-entry-chrome')?.classList.remove('hidden');
   document.getElementById('demo-submit')?.classList.remove('hidden');
   setAuthMode('register');
+}
+
+// ---------------- Login-Screen In-App Updater (OTA + Signed Native APK) ----------------
+let authUpdateManifest = null;
+let authUpdateAbortCtrl = null;
+let authUpdateBusy = false;
+
+function setAuthUpdaterProgress(percent, message, visible = true) {
+  const wrap = document.getElementById('auth-upd-progress-wrap');
+  const fill = document.getElementById('auth-upd-progress-fill');
+  const txt = document.getElementById('auth-upd-progress-text');
+  if (wrap) wrap.classList.toggle('hidden', !visible);
+  if (fill) fill.style.width = `${Math.max(0, Math.min(100, Number(percent) || 0))}%`;
+  if (txt && message) txt.textContent = String(message);
+}
+
+function renderAuthUpdaterState(manifest, { checking = false, error = '' } = {}) {
+  const installed = getInstalledVersionInfo();
+  const statusEl = document.getElementById('auth-upd-status');
+  const versionsEl = document.getElementById('auth-upd-versions');
+  const hlEl = document.getElementById('auth-upd-highlights');
+  const otaBtn = document.getElementById('auth-upd-ota-btn');
+  const apkBtn = document.getElementById('auth-upd-apk-btn');
+
+  const isNative = isAndroidNativeBridge();
+  const latestVer = manifest?.latest_version || APP_VERSION;
+  const apkShellNewer = Boolean(manifest?.apk_shell_newer);
+  const otaNewer = Boolean(manifest?.ota_update_available || manifest?.update_available);
+
+  if (statusEl) {
+    if (checking) {
+      statusEl.textContent = 'Güncelleme sunucusu kontrol ediliyor...';
+    } else if (error) {
+      statusEl.textContent = error;
+    } else if (otaNewer) {
+      statusEl.textContent = `Yeni sürüm hazır: v${latestVer} (anında uygulama içi güncellenebilir).`;
+    } else if (isNative && apkShellNewer) {
+      statusEl.textContent = `Yeni Android APK paketi hazır (APK v${installed.apkVersion} → v${latestVer}).`;
+    } else {
+      statusEl.textContent = `Uygulama güncel (v${installed.version}).`;
+    }
+  }
+
+  if (versionsEl) {
+    const apkSize = manifest?.apk?.size_label ? ` · ${manifest.apk.size_label}` : '';
+    const installedLine = isNative
+      ? `v${installed.version} (APK v${installed.apkVersion})`
+      : `v${installed.version}`;
+    versionsEl.innerHTML = `
+      <div class="auth-upd-row"><span>Kurulu sürüm</span><span class="auth-upd-val">${escapeHtml(installedLine)}</span></div>
+      <div class="auth-upd-row"><span>Son sürüm</span><span class="auth-upd-val">v${escapeHtml(latestVer)}${escapeHtml(apkSize)}</span></div>
+      <div class="auth-upd-row"><span>Platform</span><span class="auth-upd-val">${escapeHtml(installed.platformLabel)}</span></div>`;
+  }
+
+  if (hlEl) {
+    const latestRelease = Array.isArray(manifest?.releases) ? manifest.releases[0] : null;
+    const notes = Array.isArray(latestRelease?.highlights) ? latestRelease.highlights.slice(0, 3) : [];
+    if (notes.length) {
+      hlEl.innerHTML = notes.map((n) => `<li>${escapeHtml(String(n))}</li>`).join('');
+      hlEl.classList.remove('hidden');
+    } else {
+      hlEl.classList.add('hidden');
+    }
+  }
+
+  if (otaBtn) {
+    otaBtn.disabled = authUpdateBusy || checking;
+    otaBtn.textContent = otaNewer
+      ? `v${latestVer} Uygulama İçi Güncelle (OTA)`
+      : 'Uygulama İçi Yenile (OTA)';
+    otaBtn.className = `btn ${(!isNative || !apkShellNewer || otaNewer) ? 'btn-primary' : 'btn-secondary'}`;
+  }
+  if (apkBtn) {
+    apkBtn.disabled = authUpdateBusy || checking || !manifest?.apk?.url;
+    apkBtn.textContent = isNative
+      ? (apkShellNewer ? `Yeni APK'yı İndir ve Kur (v${latestVer})` : `Android APK Yeniden Kur (v${latestVer})`)
+      : `Android APK İndir (v${latestVer})`;
+    apkBtn.className = `btn ${(isNative && apkShellNewer && !otaNewer) ? 'btn-primary' : 'btn-secondary'}`;
+  }
+}
+
+async function runAuthUpdaterCheck() {
+  if (authUpdateBusy) return;
+  renderAuthUpdaterState(authUpdateManifest, { checking: true });
+  setAuthUpdaterProgress(0, '', false);
+  try {
+    const [res, sw] = await Promise.all([
+      checkForAppUpdates({ channel: 'stable', seedBaseline: false }),
+      checkPwaServiceWorkerUpdate().catch(() => ({ hasWaiting: false })),
+    ]);
+    authUpdateManifest = res;
+    if (sw?.hasWaiting) authUpdateManifest = { ...res, update_available: true, ota_update_available: true };
+    renderAuthUpdaterState(authUpdateManifest, { checking: false });
+  } catch (err) {
+    renderAuthUpdaterState(authUpdateManifest, { checking: false, error: err?.message || 'Güncelleme sunucusuna ulaşılamadı.' });
+  }
+}
+
+function openAuthUpdaterSheet() {
+  const sheet = document.getElementById('auth-update-sheet');
+  if (!sheet) return;
+  sheet.classList.remove('hidden');
+  void runAuthUpdaterCheck();
+}
+
+function closeAuthUpdaterSheet() {
+  if (authUpdateAbortCtrl) {
+    try { authUpdateAbortCtrl.abort(); } catch { /* ignore */ }
+    authUpdateAbortCtrl = null;
+  }
+  authUpdateBusy = false;
+  document.getElementById('auth-update-sheet')?.classList.add('hidden');
+}
+
+async function runAuthApplyOta() {
+  if (authUpdateBusy) return;
+  authUpdateBusy = true;
+  authUpdateAbortCtrl = new AbortController();
+  renderAuthUpdaterState(authUpdateManifest);
+  setAuthUpdaterProgress(6, 'Uygulama içi güncelleme başlatılıyor...', true);
+  try {
+    const result = await applyOtaInAppUpdate({
+      manifest: authUpdateManifest,
+      signal: authUpdateAbortCtrl.signal,
+      onProgress: (p) => {
+        setAuthUpdaterProgress(p?.percent ?? 15, p?.message || 'İndiriliyor...', true);
+      },
+    });
+    window.dispatchEvent(new CustomEvent('quantro-update-cleared'));
+    showAppToast(`v${result.version} uygulandı, yeniden başlatılıyor...`);
+    setTimeout(() => result.reloadNow(), 550);
+  } catch (err) {
+    if (err?.name !== 'AbortError') {
+      setAuthUpdaterProgress(0, err?.message || 'OTA güncellemesi uygulanamadı.', true);
+      showAppToast(err?.message || 'OTA güncellemesi uygulanamadı.', true);
+    }
+  } finally {
+    authUpdateBusy = false;
+    authUpdateAbortCtrl = null;
+    renderAuthUpdaterState(authUpdateManifest);
+  }
+}
+
+async function runAuthInstallApk() {
+  if (authUpdateBusy) return;
+  const manifest = authUpdateManifest || await checkForAppUpdates({ channel: 'stable' }).catch(() => null);
+  if (!manifest?.apk?.url) {
+    showAppToast('APK indirme bağlantısı bulunamadı.', true);
+    return;
+  }
+  authUpdateManifest = manifest;
+  authUpdateBusy = true;
+  authUpdateAbortCtrl = new AbortController();
+  renderAuthUpdaterState(authUpdateManifest);
+  setAuthUpdaterProgress(4, 'İmzalı APK paketi indiriliyor...', true);
+  try {
+    await downloadAndVerifyApk({
+      url: manifest.apk.url,
+      filename: manifest.apk.filename || `quantro-messenger-v${manifest.latest_version}.apk`,
+      expectedSha256: manifest.apk.sha256 || '',
+      version: manifest.latest_version || APP_VERSION,
+      signal: authUpdateAbortCtrl.signal,
+      onProgress: (p) => {
+        const msg = p?.message || (p?.status === 'verifying' ? 'SHA-256 doğrulanıyor...' : `APK indiriliyor (%${p?.percent ?? 0})...`);
+        setAuthUpdaterProgress(p?.percent ?? 10, msg, true);
+      },
+    });
+    window.dispatchEvent(new CustomEvent('quantro-update-cleared'));
+    showAppToast(isAndroidNativeBridge() ? 'APK doğrulandı, Android kurulum ekranı açılıyor.' : 'APK doğrulandı ve indirildi.');
+  } catch (err) {
+    if (err?.name !== 'AbortError') {
+      setAuthUpdaterProgress(0, err?.message || 'APK indirilemedi.', true);
+      showAppToast(err?.message || 'APK indirilemedi.', true);
+    }
+  } finally {
+    authUpdateBusy = false;
+    authUpdateAbortCtrl = null;
+    renderAuthUpdaterState(authUpdateManifest);
+  }
 }
 
 async function handleSubmitGoogleOnboarding() {
@@ -7160,9 +7347,19 @@ function setupEventDelegation() {
       }
       case 'open-updates': {
         document.getElementById('update-available-banner')?.classList.add('hidden');
+        if (!state.user) return openAuthUpdaterSheet();
         if (wpSettings) return wpSettings.openRoute('updates');
         return openSettingsDetail('updates');
       }
+      case 'open-auth-updater': return openAuthUpdaterSheet();
+      case 'close-auth-updater': return closeAuthUpdaterSheet();
+      case 'auth-updater-backdrop': {
+        if (ev.target && ev.target.id === 'auth-update-sheet') closeAuthUpdaterSheet();
+        return;
+      }
+      case 'auth-check-updates': return runAuthUpdaterCheck();
+      case 'auth-apply-ota': return runAuthApplyOta();
+      case 'auth-install-apk': return runAuthInstallApk();
       case 'dismiss-update-banner':
         document.getElementById('update-available-banner')?.classList.add('hidden');
         return;
@@ -7494,16 +7691,24 @@ if (typeof window !== 'undefined') {
     tryAutoRestoreSession();
     let lastUpdatePollAt = 0;
     const setSettingsUpdateDot = (hasUpdate, manifest = null) => {
+      if (manifest) authUpdateManifest = manifest;
       const desktopDot = document.getElementById('settings-update-dot');
       const mobileDot = document.getElementById('bn-settings-update-dot');
+      const authDot = document.getElementById('auth-update-dot');
+      const authBtn = document.getElementById('auth-update-btn');
       const settingsBtn = document.getElementById('btn-open-settings');
       desktopDot?.classList.toggle('hidden', !hasUpdate);
       mobileDot?.classList.toggle('hidden', !hasUpdate);
+      authDot?.classList.toggle('hidden', !hasUpdate);
       if (settingsBtn) {
         const verLabel = manifest?.latest_version ? ` (v${manifest.latest_version} güncellemesi hazır)` : ' (Yeni güncelleme hazır)';
         settingsBtn.title = hasUpdate ? `Ayarlar${verLabel}` : 'Ayarlar';
       }
-      // Keep top intrusive banner hidden; notify cleanly via blue dot on Settings.
+      if (authBtn) {
+        const verLabel = manifest?.latest_version ? `v${manifest.latest_version} güncellemesi hazır` : 'Uygulama güncellemelerini denetle';
+        authBtn.title = hasUpdate ? verLabel : 'Uygulama güncellemelerini denetle';
+      }
+      // Keep top intrusive banner hidden; notify cleanly via blue dot on Settings & Login header.
       document.getElementById('update-available-banner')?.classList.add('hidden');
       window.dispatchEvent(new CustomEvent('quantro-update-status', {
         detail: { hasUpdate: Boolean(hasUpdate), manifest },

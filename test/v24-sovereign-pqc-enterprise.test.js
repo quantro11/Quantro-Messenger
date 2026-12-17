@@ -214,8 +214,14 @@ describe('Quantro v24.0 — Real NIST FIPS 203 ML-KEM-768, PreKeys, Push Dispatc
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
     assert.ok(html.includes('id="settings-update-dot"'));
     assert.ok(html.includes('id="bn-settings-update-dot"'));
+    assert.ok(html.includes('id="auth-update-btn"'));
+    assert.ok(html.includes('id="auth-update-dot"'));
+    assert.ok(html.includes('id="auth-update-sheet"'));
+    assert.ok(html.includes('data-action="open-auth-updater"'));
+    assert.ok(html.includes('data-action="auth-apply-ota"'));
+    assert.ok(html.includes('data-action="auth-install-apk"'));
 
-    // Older Android APK shell (apkCode=22000) already running current OTA (24.0.0) must NOT loop update_available=true
+    // Older Android APK shell (apkCode=22000) already running current OTA must NOT loop update_available=true
     const mockRes = () => {
       const r = { statusCode: 200, headers: {}, body: null };
       r.setHeader = (k, v) => { r.headers[k.toLowerCase()] = v; };
@@ -229,7 +235,7 @@ describe('Quantro v24.0 — Real NIST FIPS 203 ML-KEM-768, PreKeys, Push Dispatc
       method: 'GET',
       headers: {},
       socket: { remoteAddress: '10.24.0.99' },
-      query: { current: '26.0.0', apkCode: '22000' },
+      query: { current: '26.1.0', apkCode: '22000' },
     }, res);
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.update_available, false, 'OTA-updated older APK shell must not loop update_available=true');

@@ -107,14 +107,21 @@
 <!-- ======================= AUTH / FIRST-TIME ONBOARDING SCREEN ======================= -->
 <div id="screen-auth" class="screen hidden">
   <header class="brand">
-    <div class="brand-mark">
-      <svg viewBox="0 0 64 64" fill="none" style="width:20px;height:20px;">
-        <path d="M11.5 40.5 C 7.5 30, 23 15.5, 51.5 22.5" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity="0.55"/>
-        <circle cx="32" cy="31" r="15.5" stroke="currentColor" stroke-width="4.8"/>
-        <path d="M40.5 39.5 L48.5 47.5" stroke="currentColor" stroke-width="4.8" stroke-linecap="round"/>
-      </svg>
+    <div class="brand-left">
+      <div class="brand-mark">
+        <svg viewBox="0 0 64 64" fill="none" style="width:20px;height:20px;">
+          <path d="M11.5 40.5 C 7.5 30, 23 15.5, 51.5 22.5" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity="0.55"/>
+          <circle cx="32" cy="31" r="15.5" stroke="currentColor" stroke-width="4.8"/>
+          <path d="M40.5 39.5 L48.5 47.5" stroke="currentColor" stroke-width="4.8" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="brand-name">Quantro</div>
     </div>
-    <div class="brand-name">Quantro</div>
+    <button type="button" class="auth-update-pill" id="auth-update-btn" data-action="open-auth-updater" aria-label="Uygulama güncellemeleri" title="Uygulama güncellemelerini denetle">
+      <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <span id="auth-update-btn-label">Güncelle</span>
+      <span id="auth-update-dot" class="auth-update-dot hidden" aria-hidden="true"></span>
+    </button>
   </header>
   <main class="content">
     <div class="stage auth-card">
@@ -345,6 +352,42 @@
           <span>Google şifreniz paylaşılmaz</span>
         </div>
         <button type="button" class="gs-btn-cancel" id="gs-cancel-btn" data-action="google-oauth-cancel">Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- QUANTRO MONOCHROME LOGIN-SCREEN IN-APP UPDATER SHEET -->
+  <div id="auth-update-sheet" class="google-auth-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="auth-upd-title" data-action="auth-updater-backdrop">
+    <div class="google-auth-card">
+      <div class="gs-drag-handle" aria-hidden="true"></div>
+      <div class="gs-header">
+        <div class="gs-logo-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;stroke:var(--text);"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </div>
+        <div class="gs-header-text">
+          <h2 id="auth-upd-title" class="gs-title">Uygulama Güncellemeleri</h2>
+          <p id="auth-upd-status" class="gs-status">Güncelleme durumu kontrol ediliyor...</p>
+        </div>
+      </div>
+
+      <div id="auth-upd-versions" class="auth-upd-meta"></div>
+      <ul id="auth-upd-highlights" class="auth-upd-highlights hidden"></ul>
+
+      <div id="auth-upd-progress-wrap" class="auth-upd-progress-wrap hidden">
+        <div class="auth-upd-progress-track">
+          <div id="auth-upd-progress-fill" class="auth-upd-progress-fill"></div>
+        </div>
+        <div id="auth-upd-progress-text" class="auth-upd-progress-text">Hazırlanıyor...</div>
+      </div>
+
+      <div class="auth-upd-actions">
+        <button type="button" class="btn btn-primary" id="auth-upd-ota-btn" data-action="auth-apply-ota">Uygulama İçi Güncelle (OTA)</button>
+        <button type="button" class="btn btn-secondary" id="auth-upd-apk-btn" data-action="auth-install-apk">Android APK İndir ve Kur</button>
+      </div>
+
+      <div class="gs-footer">
+        <button type="button" class="gs-btn-cancel" id="auth-upd-check-btn" data-action="auth-check-updates">Tekrar Denetle</button>
+        <button type="button" class="gs-btn-cancel" id="auth-upd-close-btn" data-action="close-auth-updater">Kapat</button>
       </div>
     </div>
   </div>

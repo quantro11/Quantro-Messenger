@@ -825,9 +825,9 @@ public final class MainActivity extends Activity {
     private String getInstalledVersionName() {
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return pi.versionName != null ? pi.versionName : "26.0.0";
+            return pi.versionName != null ? pi.versionName : "26.1.0";
         } catch (Exception e) {
-            return "26.0.0";
+            return "26.1.0";
         }
     }
 
@@ -837,7 +837,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 28) return pi.getLongVersionCode();
             return pi.versionCode;
         } catch (Exception e) {
-            return 26000L;
+            return 26100L;
         }
     }
 

@@ -1,6 +1,6 @@
 {
-  "latest_version": "26.0.0",
-  "version_code": 26000,
+  "latest_version": "26.1.0",
+  "version_code": 26100,
   "release_date": "2026-12-17",
   "channel": "stable",
   "min_supported_version": "10.0.0",
@@ -8,13 +8,13 @@
   "landing_url": "/tanitim/",
   "github_release_url": "https://github.com/quantro11/Quantro-Messenger/releases",
   "apk": {
-    "filename": "quantro-messenger-v26.0.0.apk",
-    "url": "/downloads/quantro-messenger-v26.0.0.apk",
+    "filename": "quantro-messenger-v26.1.0.apk",
+    "url": "/downloads/quantro-messenger-v26.1.0.apk",
     "latest_url": "/downloads/quantro-messenger-latest.apk",
     "package_id": "com.quantro.messenger",
     "size_bytes": 78657,
     "size_label": "76.8 KB",
-    "sha256": "661e34275169ac3219f22c69995a5b567d2d7f93c104059a26850e9cc88fa1bb",
+    "sha256": "8603715bfbd60315fcfd250ababebb42ee6e2cbb598954e5d96b33ede3eaba09",
     "min_android": "Android 8.0+ (API 26)",
     "target_android": "Android 14 (API 34)",
     "signed_schemes": [
@@ -23,10 +23,20 @@
     ]
   },
   "web": {
-    "version": "26.0.0",
-    "sw_cache": "quantro-messenger-v26.0.0"
+    "version": "26.1.0",
+    "sw_cache": "quantro-messenger-v26.1.0"
   },
   "releases": [
+    {
+      "version": "26.1.0",
+      "version_code": 26100,
+      "date": "2026-12-17",
+      "title": "Giriş Ekranından Doğrudan Uygulama İçi (OTA) ve İmzalı APK Güncellemesi",
+      "highlights": [
+        "Giriş ekranı üst çubuğuna tek renkli Güncelle düğmesi ve gerçek zamanlı mavi bildirim noktası eklendi",
+        "Oturum açmadan önce bile doğrudan giriş ekranından OTA modül yenileme veya SHA-256 doğrulamalı Android APK kurulumu yapılabilir"
+      ]
+    },
     {
       "version": "26.0.0",
       "version_code": 26000,
@@ -236,8 +246,8 @@
     }
   ],
   "ota": {
-    "version": "26.0.0",
-    "build_id": "v26.0.0-a1058828",
+    "version": "26.1.0",
+    "build_id": "v26.1.0-f676bf88",
     "requires_apk_update": false
   }
 }
