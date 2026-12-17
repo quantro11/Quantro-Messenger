@@ -133,7 +133,8 @@ async function handleGoogleOAuthStart(req, res, isHttps) {
   const nonce = randomBytes(20).toString('base64url');
   const verifier = randomBytes(32).toString('base64url');
   const codeChallenge = createHash('sha256').update(verifier).digest('base64url');
-  const clientKind = String(req.query?.client || '').trim().toLowerCase() === 'android' ? 'android' : 'web';
+  const rawClient = String(req.query?.client || '').trim().toLowerCase();
+  const clientKind = rawClient === 'android_tab' ? 'android_tab' : (rawClient === 'android' ? 'android' : 'web');
   const stateCookie = signOAuthStateToken({ state, nonce, verifier, client: clientKind, returnTo: '/' });
   res.setHeader('Set-Cookie', buildOAuthStateCookieHeader(stateCookie, isHttps));
   const authUrl = buildGoogleAuthorizationUrl({
@@ -148,8 +149,12 @@ async function handleGoogleOAuthStart(req, res, isHttps) {
 
 async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = globalThis.fetch) {
   const clearOAuth = buildClearOAuthStateCookieHeader(isHttps);
+  const cookies = parseCookies(req.headers?.cookie || '');
+  const saved = verifyOAuthStateToken(cookies[OAUTH_STATE_COOKIE_NAME]);
+  const isAndroidTab = saved?.client === 'android_tab';
   const failRedirect = (code) => {
     res.setHeader('Set-Cookie', clearOAuth);
+    if (isAndroidTab) return redirectTo(res, `quantro://oauth?error=${encodeURIComponent(code)}`);
     return redirectTo(res, `/?auth_error=${encodeURIComponent(code)}`);
   };
 
@@ -161,8 +166,6 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
   const cfg = getGoogleOAuthConfig(req);
   if (!cfg.configured) return failRedirect('google_not_configured');
 
-  const cookies = parseCookies(req.headers?.cookie || '');
-  const saved = verifyOAuthStateToken(cookies[OAUTH_STATE_COOKIE_NAME]);
   const incomingState = String(req.query?.state || '');
   const authCode = String(req.query?.code || '');
   if (!saved || !incomingState || !authCode) {
@@ -252,6 +255,10 @@ async function handleGoogleOAuthCallback(req, res, isHttps, dbCfg, fetchImpl = g
     const sessionToken = signSessionToken(sessionPayload);
     res.setHeader('Set-Cookie', [buildSetCookieHeader(sessionToken, isHttps), clearOAuth]);
     logSecurityEvent('google_oauth_login_ok', { client: saved.client || 'web', ip: getClientIp(req) });
+    if (saved.client === 'android_tab') {
+      const handoff = signOAuthHandoffToken(sessionPayload);
+      return redirectTo(res, `quantro://oauth?handoff=${encodeURIComponent(handoff)}`);
+    }
     if (saved.client === 'android') {
       const handoff = signOAuthHandoffToken(sessionPayload);
       return redirectTo(res, `/?oauth_handoff=${encodeURIComponent(handoff)}&client=android`);

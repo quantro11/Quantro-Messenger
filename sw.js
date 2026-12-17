@@ -1,7 +1,7 @@
 import { decryptMessage, importIdentityBackup, isEncryptedWire } from './js/quantum-rsa.js';
 import { vaultGet, vaultLoadCryptoIdentity } from './js/storage.js';
 
-const CACHE_NAME = 'quantro-messenger-v25.1.0';
+const CACHE_NAME = 'quantro-messenger-v25.2.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

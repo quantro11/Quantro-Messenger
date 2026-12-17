@@ -323,4 +323,110 @@ describe('Quantro v26.0 — Google OAuth 2.0 (PKCE+State+Nonce), Login Hardening
       }
     }
   });
+
+  it('6. Android In-App Partial Custom Tab (client=android_tab): redirects to quantro://oauth?handoff=..., redeems once, blocks replay', async () => {
+    const prevCid = process.env.GOOGLE_CLIENT_ID;
+    const prevCsec = process.env.GOOGLE_CLIENT_SECRET;
+    const origFetch = globalThis.fetch;
+    try {
+      process.env.GOOGLE_CLIENT_ID = '1234567890-tab.apps.googleusercontent.com';
+      process.env.GOOGLE_CLIENT_SECRET = 'GOCSPX-tab-secret-value';
+
+      // Start OAuth with client=android_tab
+      const startRes = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_start', client: 'android_tab' },
+        headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.12' },
+      }, startRes);
+      assert.equal(startRes.statusCode, 302);
+      const rawCookiePair = String(startRes.headers['set-cookie'] || '').split(';')[0];
+      const encToken = decodeURIComponent(rawCookiePair.split('=')[1]);
+      const parsedState = verifyOAuthStateToken(encToken);
+      assert.equal(parsedState.client, 'android_tab');
+
+      // Cancelled OAuth from in-app tab redirects back to quantro://oauth?error=google_cancelled
+      const cancelRes = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_callback', error: 'access_denied' },
+        headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: rawCookiePair, 'sec-fetch-site': 'cross-site' },
+        socket: { remoteAddress: '10.26.0.12' },
+      }, cancelRes);
+      assert.equal(cancelRes.statusCode, 302);
+      assert.equal(cancelRes.headers.location, 'quantro://oauth?error=google_cancelled');
+
+      // Successful callback redirects straight to quantro://oauth?handoff=<encrypted-token>
+      const makeJwt = (payload) => `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const validIdToken = makeJwt({
+        iss: 'https://accounts.google.com',
+        aud: process.env.GOOGLE_CLIENT_ID,
+        sub: '99887766554433221100',
+        email: 'android.sheet@gmail.com',
+        email_verified: true,
+        name: 'Android Sheet User',
+        nonce: parsedState.nonce,
+        exp: nowSec + 3600,
+      });
+      globalThis.fetch = async (url) => {
+        if (String(url) === 'https://oauth2.googleapis.com/token') {
+          return { ok: true, status: 200, async json() { return { id_token: validIdToken, access_token: 'mock-at' }; } };
+        }
+        return origFetch(url);
+      };
+
+      const cbRes = mockRes();
+      await authHandler({
+        method: 'GET',
+        query: { action: 'google_callback', code: 'tab_auth_code', state: parsedState.state },
+        headers: { host: 'quantro-messenger.vercel.app', 'x-forwarded-proto': 'https', cookie: rawCookiePair, 'sec-fetch-site': 'cross-site' },
+        socket: { remoteAddress: '10.26.0.12' },
+      }, cbRes);
+      assert.equal(cbRes.statusCode, 302);
+      assert.ok(String(cbRes.headers.location).startsWith('quantro://oauth?handoff='), 'android_tab must redirect to quantro://oauth?handoff=');
+
+      const handoffToken = decodeURIComponent(String(cbRes.headers.location).split('handoff=')[1]);
+      assert.ok(handoffToken.length > 30);
+
+      // First redemption succeeds and issues 365-day HttpOnly session cookie
+      const redeem1 = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.12' },
+        body: { action: 'redeem_oauth_handoff', token: handoffToken },
+      }, redeem1);
+      assert.equal(redeem1.statusCode, 200);
+      assert.equal(redeem1.body.authenticated, true);
+      assert.ok(String(redeem1.headers['set-cookie'] || '').includes('qrsa_sess='));
+
+      // Replay of the exact same handoff token MUST be rejected (401)
+      const redeem2 = mockRes();
+      await authHandler({
+        method: 'POST',
+        headers: { origin: 'https://quantro-messenger.vercel.app', 'x-forwarded-proto': 'https' },
+        socket: { remoteAddress: '10.26.0.12' },
+        body: { action: 'redeem_oauth_handoff', token: handoffToken },
+      }, redeem2);
+      assert.equal(redeem2.statusCode, 401);
+
+      // Android Manifest + Java Custom Tabs Partial Sheet contract
+      const manifest = fs.readFileSync(path.join(ROOT, 'android', 'AndroidManifest.xml'), 'utf8');
+      assert.ok(manifest.includes('android:scheme="quantro"'));
+      assert.ok(manifest.includes('android:host="oauth"'));
+      assert.ok(manifest.includes('android.support.customtabs.action.CustomTabsService'));
+      assert.ok(manifest.includes('android:launchMode="singleTask"'));
+
+      const mainAct = fs.readFileSync(path.join(ROOT, 'android', 'src', 'com', 'quantro', 'messenger', 'MainActivity.java'), 'utf8');
+      assert.ok(mainAct.includes('public void openGoogleOAuthSheet('));
+      assert.ok(mainAct.includes('INITIAL_ACTIVITY_HEIGHT_PX'));
+      assert.ok(mainAct.includes('startActivityForResult(customTab, REQ_GOOGLE_OAUTH)'));
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevCid === undefined) delete process.env.GOOGLE_CLIENT_ID; else process.env.GOOGLE_CLIENT_ID = prevCid;
+      if (prevCsec === undefined) delete process.env.GOOGLE_CLIENT_SECRET; else process.env.GOOGLE_CLIENT_SECRET = prevCsec;
+    }
+  });
 });

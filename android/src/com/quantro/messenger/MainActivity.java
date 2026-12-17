@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -13,6 +14,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.DisplayMetrics;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
@@ -45,8 +47,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Quantro Messenger Android Host Activity (v25.0.0)
+ * Quantro Messenger Android Host Activity (v25.2.0)
  * - Hardened obsidian WebView hosting https://quantro-messenger.vercel.app
+ * - In-App Partial Chrome Custom Tab Bottom Sheet for Google OAuth 2.0 (RFC 8252) + quantro://oauth instant return
  * - WebRTC HD camera/microphone + screen keep-awake during active calls
  * - Native Android Notification Channels (WhatsApp-grade MessagingStyle, Direct Reply, Full-Screen Incoming Calls)
  * - Background Sync Foreground Service for lock-screen & other-app delivery
@@ -58,6 +61,7 @@ public final class MainActivity extends Activity {
     private static final int REQ_RUNTIME_PERMS = 4102;
     private static final int REQ_INSTALL_UNKNOWN = 4103;
     private static final int REQ_NOTIF_PERM = 4104;
+    private static final int REQ_GOOGLE_OAUTH = 4105;
     private static final Set<String> ALLOWED_APK_HOSTS = new HashSet<>(Arrays.asList(
             "quantro-messenger.vercel.app",
             "quantro-messenger-site.vercel.app",
@@ -160,6 +164,10 @@ public final class MainActivity extends Activity {
                 Uri uri = request.getUrl();
                 String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
                 if ("https".equalsIgnoreCase(uri.getScheme()) && "quantro-messenger.vercel.app".equals(host)) {
+                    if ("/api/auth".equals(uri.getPath()) && "google_start".equalsIgnoreCase(uri.getQueryParameter("action"))) {
+                        launchInAppGoogleAuthSheet(APP_ORIGIN + "/api/auth?action=google_start&client=android_tab");
+                        return true;
+                    }
                     return false;
                 }
                 if ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme())) {
@@ -259,23 +267,48 @@ public final class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && intent.getData() != null
-                && "https".equalsIgnoreCase(intent.getData().getScheme())
-                && "quantro-messenger.vercel.app".equalsIgnoreCase(intent.getData().getHost())
-                && intent.getData().getQueryParameter("oauth_handoff") != null
-                && webView != null) {
-            webView.loadUrl(intent.getData().toString());
-            return;
+        if (intent != null && intent.getData() != null && webView != null) {
+            Uri data = intent.getData();
+            if ("quantro".equalsIgnoreCase(data.getScheme()) && "oauth".equalsIgnoreCase(data.getHost())) {
+                String handoff = data.getQueryParameter("handoff");
+                String err = data.getQueryParameter("error");
+                if (handoff != null && !handoff.isEmpty()) {
+                    webView.loadUrl(APP_ORIGIN + "/?oauth_handoff=" + Uri.encode(handoff) + "&auth=google_ok");
+                    return;
+                }
+                if (err != null && !err.isEmpty()) {
+                    webView.loadUrl(APP_ORIGIN + "/?auth_error=" + Uri.encode(err));
+                    return;
+                }
+            }
+            if ("https".equalsIgnoreCase(data.getScheme())
+                    && "quantro-messenger.vercel.app".equalsIgnoreCase(data.getHost())
+                    && data.getQueryParameter("oauth_handoff") != null) {
+                webView.loadUrl(data.toString());
+                return;
+            }
         }
         handleNotificationIntent(intent);
     }
 
     private String resolveStartUrlFromIntent(Intent intent) {
         if (intent == null) return APP_ORIGIN;
-        if (intent.getData() != null
-                && "https".equalsIgnoreCase(intent.getData().getScheme())
-                && "quantro-messenger.vercel.app".equalsIgnoreCase(intent.getData().getHost())) {
-            return intent.getData().toString();
+        if (intent.getData() != null) {
+            Uri data = intent.getData();
+            if ("quantro".equalsIgnoreCase(data.getScheme()) && "oauth".equalsIgnoreCase(data.getHost())) {
+                String handoff = data.getQueryParameter("handoff");
+                if (handoff != null && !handoff.isEmpty()) {
+                    return APP_ORIGIN + "/?oauth_handoff=" + Uri.encode(handoff) + "&auth=google_ok";
+                }
+                String err = data.getQueryParameter("error");
+                if (err != null && !err.isEmpty()) {
+                    return APP_ORIGIN + "/?auth_error=" + Uri.encode(err);
+                }
+            }
+            if ("https".equalsIgnoreCase(data.getScheme())
+                    && "quantro-messenger.vercel.app".equalsIgnoreCase(data.getHost())) {
+                return data.toString();
+            }
         }
         String roomId = intent.getStringExtra(QuantroNotificationHelper.EXTRA_ROOM_ID);
         String action = intent.getStringExtra(QuantroNotificationHelper.EXTRA_ACTION);
@@ -382,9 +415,9 @@ public final class MainActivity extends Activity {
     private String getInstalledVersionName() {
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return pi.versionName != null ? pi.versionName : "25.0.0";
+            return pi.versionName != null ? pi.versionName : "25.2.0";
         } catch (Exception e) {
-            return "25.0.0";
+            return "25.2.0";
         }
     }
 
@@ -394,7 +427,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 28) return pi.getLongVersionCode();
             return pi.versionCode;
         } catch (Exception e) {
-            return 25000L;
+            return 25200L;
         }
     }
 
@@ -445,6 +478,69 @@ public final class MainActivity extends Activity {
         install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
         emitProgressJson("{\"status\":\"installing\",\"percent\":100,\"message\":\"Android paket yükleyici açılıyor...\"}");
         startActivity(install);
+    }
+
+    /**
+     * Opens Google OAuth 2.0 as an in-app Partial Chrome Custom Tab Bottom Sheet
+     * right on top of Quantro Messenger (RFC 8252 compliant, shows user's logged-in
+     * Gmail accounts immediately inside the app without switching to Chrome).
+     */
+    private void launchInAppGoogleAuthSheet(final String url) {
+        try {
+            Intent customTab = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            Bundle extras = new Bundle();
+            // Putting the EXTRA_SESSION binder marks this intent as an in-app Custom Tab!
+            extras.putBinder("android.support.customtabs.extra.SESSION", null);
+            customTab.putExtras(extras);
+
+            int obsidian = Color.parseColor("#0A0B0E");
+            customTab.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", obsidian);
+            customTab.putExtra("androidx.browser.customtabs.extra.NAVIGATION_BAR_COLOR", obsidian);
+            customTab.putExtra("androidx.browser.customtabs.extra.COLOR_SCHEME", 2); // COLOR_SCHEME_DARK
+            customTab.putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1);
+            customTab.putExtra("android.support.customtabs.extra.ENABLE_URLBAR_HIDING", true);
+            customTab.putExtra("android.support.customtabs.extra.SHARE_MENU_ITEM", false);
+            customTab.putExtra("androidx.browser.customtabs.extra.SHARE_STATE", 2); // SHARE_STATE_OFF
+
+            // Partial Custom Tab (In-App Modal Bottom Sheet ~82% height with rounded 16dp corners)
+            // Chrome requires startActivityForResult() (without NEW_TASK) to render as a partial bottom sheet.
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            int sheetHeightPx = Math.max(600, (int) (dm.heightPixels * 0.82f));
+            customTab.putExtra("androidx.browser.customtabs.extra.INITIAL_ACTIVITY_HEIGHT_PX", sheetHeightPx);
+            customTab.putExtra("androidx.browser.customtabs.extra.ACTIVITY_HEIGHT_RESIZE_BEHAVIOR", 1);
+            customTab.putExtra("androidx.browser.customtabs.extra.TOOLBAR_CORNER_RADIUS_DP", 16);
+            customTab.putExtra(Intent.EXTRA_REFERRER, Uri.parse("android-app://" + getPackageName()));
+
+            // Pick a browser package that supports CustomTabsService (prefer Chrome)
+            String customTabPkg = findCustomTabsPackage();
+            if (customTabPkg != null) {
+                customTab.setPackage(customTabPkg);
+            }
+            startActivityForResult(customTab, REQ_GOOGLE_OAUTH);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (Exception ignored) { }
+        }
+    }
+
+    private String findCustomTabsPackage() {
+        try {
+            PackageManager pm = getPackageManager();
+            Intent svc = new Intent("android.support.customtabs.action.CustomTabsService");
+            java.util.List<ResolveInfo> list = pm.queryIntentServices(svc, 0);
+            if (list == null || list.isEmpty()) return null;
+            String fallback = null;
+            for (ResolveInfo ri : list) {
+                if (ri.serviceInfo == null) continue;
+                String pkg = ri.serviceInfo.packageName;
+                if ("com.android.chrome".equals(pkg)) return pkg;
+                if (fallback == null) fallback = pkg;
+            }
+            return fallback;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private final class QuantroAndroidBridge {
@@ -584,13 +680,15 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void openGoogleOAuthSheet(final String rawUrl) {
+            if (rawUrl == null || !rawUrl.startsWith(APP_ORIGIN + "/api/auth?action=google_start")) return;
+            mainHandler.post(() -> launchInAppGoogleAuthSheet(rawUrl));
+        }
+
+        @JavascriptInterface
         public void openExternalUrl(final String rawUrl) {
             if (rawUrl == null || !rawUrl.startsWith(APP_ORIGIN + "/api/auth?action=google_start")) return;
-            mainHandler.post(() -> {
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)));
-                } catch (Exception ignored) { }
-            });
+            mainHandler.post(() -> launchInAppGoogleAuthSheet(rawUrl));
         }
 
         @JavascriptInterface

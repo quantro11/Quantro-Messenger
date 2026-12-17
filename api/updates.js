@@ -32,9 +32,9 @@ const OTA_CORE_ASSETS = [
 ];
 
 const FALLBACK_MANIFEST = Object.freeze({
-  latest_version: '25.1.0',
-  version_code: 25100,
-  release_date: '2026-12-16',
+  latest_version: '25.2.0',
+  version_code: 25200,
+  release_date: '2026-12-17',
   channel: 'stable',
   min_supported_version: '10.0.0',
   mandatory: false,
@@ -42,28 +42,39 @@ const FALLBACK_MANIFEST = Object.freeze({
   landing_url: 'https://quantro-messenger-site.vercel.app',
   github_release_url: 'https://github.com/quantro11/Quantro-Messenger/releases',
   ota: {
-    version: '25.1.0',
-    build_id: 'v25.1.0',
+    version: '25.2.0',
+    build_id: 'v25.2.0',
     requires_apk_update: false,
     assets: OTA_CORE_ASSETS,
   },
   apk: {
-    filename: 'quantro-messenger-v25.1.0.apk',
-    url: '/downloads/quantro-messenger-v25.1.0.apk',
+    filename: 'quantro-messenger-v25.2.0.apk',
+    url: '/downloads/quantro-messenger-v25.2.0.apk',
     latest_url: '/downloads/quantro-messenger-latest.apk',
     package_id: 'com.quantro.messenger',
-    size_bytes: 67500,
-    size_label: '66.0 KB',
-    sha256: '7133f17349ea83411b6219a579c7809a234be543e470d24be71c23296cffc906',
+    size_bytes: 66369,
+    size_label: '64.8 KB',
+    sha256: '768060c47c682df4ce550c7ff4c2dfeb152e48e410a984958b2a40e8dab57427',
     min_android: 'Android 8.0+ (API 26)',
     target_android: 'Android 14 (API 34)',
     signed_schemes: ['APK Signature v2', 'APK Signature v3'],
   },
   web: {
-    version: '25.1.0',
-    sw_cache: 'quantro-messenger-v25.1.0',
+    version: '25.2.0',
+    sw_cache: 'quantro-messenger-v25.2.0',
   },
   releases: [
+    {
+      version: '25.2.0',
+      version_code: 25200,
+      date: '2026-12-17',
+      title: 'Uygulama İçi Google Hesap Seçici Alt Paneli, Google OAuth 2.0 (PKCE) & E-posta Şifre Sıfırlama',
+      highlights: [
+        'Uygulama içi koyu temalı Google hesap seçici alt paneli (Partial Chrome Custom Tab) ve quantro://oauth anında dönüş',
+        'Sunucu taraflı Google OAuth 2.0 (PKCE S256 + Nonce + AES-256-GCM) ve tek kullanımlık 90 sn oturum aktarım jetonu',
+        'Ücretsiz E-posta OTP şifre sıfırlama ve sıfır kod sızıntılı üretim güvenlik koruması',
+      ],
+    },
     {
       version: '25.0.0',
       version_code: 25000,
