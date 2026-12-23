@@ -34,7 +34,28 @@ if (lintErrors.length) {
   console.error('[ci-check] STATIC LINT FAILED:\n - ' + lintErrors.join('\n - '));
   process.exit(1);
 }
-console.log(`[ci-check] Syntax & static lint OK across ${checked} JS/MJS files.`);
+
+// Guard 1: Vercel Hobby 12-Serverless-Function cap (exclude private _*.js helpers)
+const apiFunctions = fs.readdirSync(path.join(ROOT, 'api'))
+  .filter((f) => f.endsWith('.js') && !f.startsWith('_'));
+if (apiFunctions.length > 12) {
+  console.error(`[ci-check] VERCEL HOBBY LIMIT EXCEEDED: ${apiFunctions.length}/12 serverless functions in api/ (${apiFunctions.join(', ')})`);
+  process.exit(1);
+}
+
+// Guard 2: Keep /tanitim/downloads APK checksum in sync with /downloads
+const rootSumsPath = path.join(ROOT, 'downloads', 'SHA256SUMS.txt');
+const tanitimSumsPath = path.join(ROOT, 'tanitim', 'downloads', 'SHA256SUMS.txt');
+if (fs.existsSync(rootSumsPath) && fs.existsSync(tanitimSumsPath)) {
+  const rootSums = fs.readFileSync(rootSumsPath, 'utf8').trim();
+  const tanitimSums = fs.readFileSync(tanitimSumsPath, 'utf8').trim();
+  if (rootSums !== tanitimSums) {
+    console.error('[ci-check] APK PARITY FAILED: tanitim/downloads/SHA256SUMS.txt is out of sync with downloads/SHA256SUMS.txt');
+    process.exit(1);
+  }
+}
+
+console.log(`[ci-check] Syntax, static lint, Vercel 12-fn cap (${apiFunctions.length}/12) & APK parity OK across ${checked} JS/MJS files.`);
 
 execFileSync(nodeBin, [path.join(ROOT, 'scripts', 'migrate.mjs')], { cwd: ROOT, stdio: 'inherit' });
 

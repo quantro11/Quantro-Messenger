@@ -1,20 +1,20 @@
 {
-  "latest_version": "24.0.0",
-  "version_code": 24000,
-  "release_date": "2026-12-16",
+  "latest_version": "26.1.0",
+  "version_code": 26100,
+  "release_date": "2026-12-17",
   "channel": "stable",
   "min_supported_version": "10.0.0",
   "mandatory": false,
   "landing_url": "/tanitim/",
   "github_release_url": "https://github.com/quantro11/Quantro-Messenger/releases",
   "apk": {
-    "filename": "quantro-messenger-v24.0.0.apk",
-    "url": "/downloads/quantro-messenger-v24.0.0.apk",
+    "filename": "quantro-messenger-v26.1.0.apk",
+    "url": "/downloads/quantro-messenger-v26.1.0.apk",
     "latest_url": "/downloads/quantro-messenger-latest.apk",
     "package_id": "com.quantro.messenger",
-    "size_bytes": 54081,
-    "size_label": "52.8 KB",
-    "sha256": "7133f17349ea83411b6219a579c7809a234be543e470d24be71c23296cffc906",
+    "size_bytes": 78657,
+    "size_label": "76.8 KB",
+    "sha256": "8603715bfbd60315fcfd250ababebb42ee6e2cbb598954e5d96b33ede3eaba09",
     "min_android": "Android 8.0+ (API 26)",
     "target_android": "Android 14 (API 34)",
     "signed_schemes": [
@@ -23,10 +23,140 @@
     ]
   },
   "web": {
-    "version": "24.0.0",
-    "sw_cache": "quantro-messenger-v24.0.0"
+    "version": "26.1.0",
+    "sw_cache": "quantro-messenger-v26.1.0"
   },
   "releases": [
+    {
+      "version": "26.1.0",
+      "version_code": 26100,
+      "date": "2026-12-17",
+      "title": "Giriş Ekranından Doğrudan Uygulama İçi (OTA) ve İmzalı APK Güncellemesi",
+      "highlights": [
+        "Giriş ekranı üst çubuğuna tek renkli Güncelle düğmesi ve gerçek zamanlı mavi bildirim noktası eklendi",
+        "Oturum açmadan önce bile doğrudan giriş ekranından OTA modül yenileme veya SHA-256 doğrulamalı Android APK kurulumu yapılabilir"
+      ]
+    },
+    {
+      "version": "26.0.0",
+      "version_code": 26000,
+      "date": "2026-12-17",
+      "title": "Kesin 1:1 Numara ↔ Gmail Kuralı & Ayarlar'dan Şifre Doğrulamalı Gmail Değiştirme",
+      "highlights": [
+        "Her telefon numarası yalnızca tek bir Gmail hesabına bağlanabilir; numarası dolu olan bir hesaba başka bir Gmail ile giriş veya ekleme kesin olarak engellenir",
+        "Ayarlar → Hesap → Gmail Değiştir bölümü ile mevcut şifreyi doğrulayıp bağlı Gmail güvenle değiştirilebilir; eski Gmail bağlantısı anında kaldırılır"
+      ]
+    },
+    {
+      "version": "25.9.0",
+      "version_code": 25900,
+      "date": "2026-12-17",
+      "title": "Numarasız Google Hesaplarını Tamamen Engelleme & Tek Kimlik Zorunlu Telefon Bağlama",
+      "highlights": [
+        "Google ile girişte artık asla numarasız çift hesap açılmaz; bağlı hesaplar tek dokunuşla açılır, yeni kullanıcılar 1 adımlık Telefon Numaranı Bağla ekranından tek birleşik hesap oluşturur",
+        "Girilen numara zaten kayıtlıysa şifre doğrulaması ile Google hesabı doğrudan mevcut telefon hesabına bağlanır ve varsa eski numarasız Google oturumları da tek kimliğe yükseltilir"
+      ]
+    },
+    {
+      "version": "25.8.0",
+      "version_code": 25800,
+      "date": "2026-12-17",
+      "title": "Cihaz Rehberine Erişim, Quantro Kişi Eşleştirme & Telefon Rehberine Kaydetme",
+      "highlights": [
+        "Android READ_CONTACTS & WRITE_CONTACTS desteği ile cihazdaki kayıtlı kişileri doğrudan Yeni Sohbet ve Ayarlar → Rehber içinden listeleyip Quantro kullananları tek tıkla bulma",
+        "Yeni kişi eklerken veya sohbet bilgisinden tek dokunuşla numara ve isimle doğrudan telefonun kendi rehberine kaydetme (Android ContactsContract + Web .vcf vCard yedeği)"
+      ]
+    },
+    {
+      "version": "25.7.0",
+      "version_code": 25700,
+      "date": "2026-12-17",
+      "title": "Tek Birleşik Kimlik (Google ↔ Telefon Bağlama), Evrensel Sohbet Başlatıcı & Yalnızca E-posta/Google Şifre Sıfırlama",
+      "highlights": [
+        "Evrensel Yeni Sohbet ve Grup Üye Ekleme: karşı taraf telefonla mı yoksa Gmail ile mi girdi ayrımı bitti — tek kutudan @kullanıcıadı, telefon numarası veya e-posta ile herkesi bulup mesaj atabilirsin",
+        "Ayarlar → Hesap → Bağlı Giriş Yöntemleri: telefon ve Google hesabını tek kimlikte birleştir (varsa eski çift hesap sohbet geçmişi kaybolmadan güvenle tek hesaba aktarılır)",
+        "SMS doğrulama tamamen kaldırıldı: kayıt ve Şifremi Unuttum akışları yalnızca E-posta Kodu ve Google ile Doğrula üzerinden çalışır; giriş ekranı telefon veya e-posta + şifre kabul eder"
+      ]
+    },
+    {
+      "version": "25.6.0",
+      "version_code": 25600,
+      "date": "2026-12-17",
+      "title": "Sade Tek Renkli Google Hesap Seçici & Google Doğrulamalı Şifremi Unuttum",
+      "highlights": [
+        "Google hesap seçici ekranındaki tüm renkli gradyanlar ve parlamalar kaldırıldı; sitenin sade tek renkli (#111318 / #181b22) tasarımına birebir uyarlandı",
+        "Şifremi Unuttum bölümü tamamen yenilendi: harici SMTP/SMS anahtarı gerektirmeden canlı çalışan Google ile Doğrula & Şifre Sıfırla (tek kullanımlık AES-256-GCM 5 dk yetki + oturum iptali) akışı eklendi",
+        "E-posta ve SMS kod sekmeleri canlı sunucu durumunu akıllıca gösterir; Android Credential Manager ile sıfır-Chrome şifre sıfırlama desteği eklendi"
+      ]
+    },
+    {
+      "version": "25.5.0",
+      "version_code": 25500,
+      "date": "2026-12-17",
+      "title": "Quantro Obsidian Uygulama İçi Google Hesap Seçici Tasarımı",
+      "highlights": [
+        "Gmail hesaplarının sıralandığı ekran Quantro'nun koyu Obsidian cam tasarım diline uygun, dairesel gradyan avatarlı, yuvarlatılmış alt kart (bottom sheet) olarak yenilendi",
+        "Android cihazdaki görünür ve daha önce kullanılan Gmail hesapları doğrudan Quantro alt kartında şık satırlar halinde listelenir; tek dokunuşla doğrudan o hesapla giriş yapılır",
+        "Android QuantroTheme renk paleti (#0A0B0E / #5B8CFF / #3ED6C4) ile yerel sistem Google diyalogları koyu tema uyumlu hale getirildi"
+      ]
+    },
+    {
+      "version": "25.4.0",
+      "version_code": 25400,
+      "date": "2026-12-17",
+      "title": "Sıfır-Chrome %100 Uygulama İçi Yerel Google Girişi (Android Credential Manager + RS256 JWKS)",
+      "highlights": [
+        "Hiçbir Chrome penceresi açmadan doğrudan uygulama içinde Android Credential Manager (Sign in with Google) yerel alt kartı ile tek dokunuşta Gmail girişi",
+        "Sunucu tarafında Google OIDC JWKS (RS256) kriptografik imza doğrulaması, tek kullanımlık sunucu nonce koruması ve tekrar oynatma engeli",
+        "Android 8–13 cihazlar veya SHA-1 tanımlı değilse otomatik kesintisiz yedek akışa düşme koruması"
+      ]
+    },
+    {
+      "version": "25.3.0",
+      "version_code": 25300,
+      "date": "2026-12-17",
+      "title": "Quantro Özel Google Giriş Ekranı, Yerel Android Gmail Seçici & Kesin Google Oturum Düzeltmesi",
+      "highlights": [
+        "Google ile girişte başlangıç ekranına geri atma hatası kökünden çözüldü: Supabase chat_login_google RPC'deki gen_random_bytes şema hatası saf PostgreSQL md5 ile değiştirildi, yabancı anahtar kaskadları tamamlandı ve oturum aktarımı doğrudan WebView çerez diskiyle senkronize edildi",
+        "Uygulamaya özel koyu temalı Quantro · Google giriş ekranı ve Android'in yerel sistem Gmail seçicisi (AccountManager) eklendi; Gmail seçildikten sonra login_hint ile doğrudan doğrulama yapılıp anında sohbetlere geçilir"
+      ]
+    },
+    {
+      "version": "25.2.0",
+      "version_code": 25200,
+      "date": "2026-12-17",
+      "title": "Uygulama İçi Google Hesap Seçici Alt Paneli, Google OAuth 2.0 (PKCE) & E-posta Şifre Sıfırlama",
+      "highlights": [
+        "Uygulama içi Google giriş deneyimi: Chrome'a çıkmadan doğrudan Quantro Messenger üzerinde açılan koyu temalı alt panelde (RFC 8252 Partial Chrome Custom Tab) cihazdaki Gmail hesapları listelenir; tek dokunuşla panel kapanır ve quantro://oauth üzerinden anında oturum açılır",
+        "Sunucu taraflı Google OAuth 2.0 + PKCE S256 + Nonce + AES-256-GCM HttpOnly oturum koruması ve tek kullanımlık 90 sn şifreli aktarım jetonu",
+        "Ücretsiz uzun vadeli E-posta OTP ile şifre sıfırlama desteği, kayıt sırasında kurtarma e-postası ve üretim ortamında sıfır kod sızıntısı (fail-closed) güvenlik kilidi"
+      ]
+    },
+    {
+      "version": "25.1.0",
+      "version_code": 25100,
+      "date": "2026-12-16",
+      "title": "Donanım H.264 30fps HD Akıcı Görüntülü Arama & Okunabilir Üst/Uygulama Dışı Bildirim Motoru",
+      "highlights": [
+        "Görüntülü aramalarda yazılımsal CPU darboğazı kaldırıldı: donanım hızlandırmalı H.264 önceliği, SDP bant genişliği (3.5 Mbps kamera / 5.5 Mbps ekran, 2.4 Mbps anında HD başlangıç), 50ms düşük gecikme tamponu ve canlı çözünürlük/FPS göstergesi",
+        "16 kat daha hızlı GPU-dostu arka plan bulanıklaştırma ve önbellekli portre maskesi ile mobilde takılmadan 30fps stüdyo efektleri",
+        "Uygulama içi ve uygulama dışı bildirimlerde tam eşitlik: Android arka plan servisi artık gelen şifreli mesajı canlı WebView üzerinde yerel olarak çözüp gerçek gönderici + okunabilir mesaj metnini Android IMPORTANCE_HIGH üst açılır pencere (heads-up) olarak gösterir",
+        "Eski kurulumlardaki eksik ML-KEM-768 gizli anahtarları otomatik onarılır; üst bildirim kartı çentik uyumlu ve 2 satır net okunabilir hale getirildi"
+      ]
+    },
+    {
+      "version": "25.0.0",
+      "version_code": 25000,
+      "date": "2026-12-16",
+      "title": "Kesintisiz HD 1080p Aramalar, WhatsApp Kilit Ekranı & Arka Plan Bildirim Motoru + Saf Arayüz",
+      "highlights": [
+        "Aramaların kendi kendine kapanma sorunu kalıcı olarak giderildi: geçici ağ kopmalarında 16 sn yeniden bağlanma penceresi, otomatik ICE Restart, sinyal tekrar deneme ve arama sırasında ekran uyanık tutma (Wake Lock)",
+        "WhatsApp kalitesinde kilit ekranı, ana ekran ve uygulama dışı bildirimler: Service Worker cihaz içi E2EE şifre çözme (ML-KEM-768 / RSA-4096), gerçek gönderici ve mesaj/medya önizlemesi, Hızlı Yanıtla, Okundu ve Cevapla/Reddet",
+        "Android Yerel Bildirim & Arka Plan Servisi (v25 APK): Android Notification.MessagingStyle, RemoteInput doğrudan yanıtlama, kilit ekranı tam ekran gelen arama uyandırma ve uygulama kapalıyken arka plan senkronizasyonu",
+        "HD 1080p görüntülü arama (2.5 Mbps), 4.5 Mbps net ekran paylaşımı, 6 gerçek zamanlı stüdyo arka plan efekti, donanım aynalama düzeltici ve dokunmatik kendi görüntünü büyütme",
+        "Sesli mesaj gönderimi 5 katmanda onarıldı (private chat-attachments bucket + satır içi E2EE yedek), ekran kilidi (100dvh) ve ferah WhatsApp mesaj barı"
+      ]
+    },
     {
       "version": "24.0.0",
       "version_code": 24000,
@@ -116,8 +246,8 @@
     }
   ],
   "ota": {
-    "version": "24.0.0",
-    "build_id": "v24.0.0-f414f9db",
+    "version": "26.1.0",
+    "build_id": "v26.1.0-f676bf88",
     "requires_apk_update": false
   }
 }

@@ -546,7 +546,7 @@ export function createWhatsAppSettingsController(ctx) {
         <div class="wp-info-banner">
           <strong>Aktif Plan: ${esc(activePlanObj.name)}</strong> (${activePlanObj.maxFileMb >= 1024 ? `${(activePlanObj.maxFileMb / 1024).toFixed(0)} GB` : `${activePlanObj.maxFileMb} MB`} E2EE dosya · ${activePlanObj.maxWorkspaces} çalışma alanı)
           <div class="wp-t-sub">NIST FIPS 203 ML-KEM-768 + RSA-4096 uçtan uca şifreleme tüm planlarda standarttır.</div>
-          <div class="wp-t-sub" style="margin-top:6px;">Ödeme Altyapısı: <strong>${liveBillingReady ? `Canlı Tahsilat Aktif (${esc(activeProviderNames)})` : 'Canlı Tahsilat Beklemede (iyzico / Paddle / Stripe anahtarları bekleniyor)'}</strong></div>
+          <div class="wp-t-sub" style="margin-top:6px;">Ödeme Altyapısı: <strong>${liveBillingReady ? `Canlı Tahsilat Aktif (${esc(activeProviderNames)})` : 'Erken Erişim · Tüm Temel Özellikler Ücretsiz (Pro & Teams Yakında)'}</strong></div>
         </div>
 
         <div class="wp-section-cap">Planlar & Lisanslama (Bireysel · KOBİ · On-Premise)</div>
@@ -558,7 +558,7 @@ export function createWhatsAppSettingsController(ctx) {
                 <div class="wp-plan-price">${esc(p.priceTr)} <span style="font-size:11px;opacity:.75;">${esc(p.period)} · ${esc(p.priceUsd)}</span></div>
               </div>
               <button type="button" class="wp-pill-btn ${curPlan === p.id ? 'active' : ''}" data-wp-action="checkout-plan" data-arg="${p.id}">
-                ${curPlan === p.id ? 'Aktif' : (p.id === 'sovereign' ? 'On-Premise' : (p.id === 'free' ? 'Ücretsiz Plan' : (liveBillingReady ? 'Öde & Geç' : 'Ödeme Bekliyor')))}
+                ${curPlan === p.id ? 'Aktif' : (p.id === 'sovereign' ? 'On-Premise' : (p.id === 'free' ? 'Ücretsiz Plan' : (liveBillingReady ? 'Öde & Geç' : 'Yakında')))}
               </button>
             </div>
             <ul class="wp-perk-list">${p.features.map((k) => `<li>✓ ${esc(k)}</li>`).join('')}</ul>
@@ -1365,7 +1365,16 @@ export function createWhatsAppSettingsController(ctx) {
     // ---- 8. BİLDİRİMLER ----
     if (route === 'notifications') {
       setDetailTitle('Bildirimler');
+      const isIosBrowser = typeof navigator !== 'undefined'
+        && /iPad|iPhone|iPod/.test(navigator.userAgent || '')
+        && !window.navigator?.standalone
+        && !window.matchMedia?.('(display-mode: standalone)')?.matches;
       box.innerHTML = `
+        ${isIosBrowser ? `
+          <div class="wp-info-banner" style="margin-bottom:12px;">
+            <strong>iPhone / iPad Bildirim Rehberi</strong>
+            <div class="wp-t-sub">iOS Safari, anlık bildirimleri yalnızca uygulama ana ekrana eklendiğinde etkinleştirir. Alt çubuktan <strong>Paylaş → Ana Ekrana Ekle</strong> yapıp uygulamayı oradan açın.</div>
+          </div>` : ''}
         ${toggleHtml('Konuşma sesleri', 'Gelen ve giden mesajlarda hafif tıklama sesi çal.', 'conversation_tones', prefs.conversation_tones)}
         ${toggleHtml('Hatırlatıcılar', 'Görmediğiniz önemli mesajlar için periyodik hatırlatma.', 'reminders', prefs.reminders)}
         <div class="wp-section-cap">Mesajlar</div>
@@ -1859,6 +1868,10 @@ export function createWhatsAppSettingsController(ctx) {
       setDetailTitle('Kuantum RSA Güvenlik');
       const bits = ctx.getModulusLength();
       box.innerHTML = `
+        <div class="wp-info-banner" style="margin-bottom:12px;">
+          <strong>Cihaz Değişikliği & Anahtar Yedeği</strong>
+          <div class="wp-t-sub">Uçtan uca şifreleme anahtarlarınız yalnızca bu cihazda saklanır. Telefon değiştirir veya tarayıcı verilerini temizlerseniz eski mesajlarınızı okuyabilmek için anahtar yedeğinizi indirip güvenli bir yerde saklayın.</div>
+        </div>
         <h3>RSA Anahtar Boyutu</h3>
         <div class="choice-row">
           <button type="button" class="${bits === 4096 ? 'active' : ''}" data-action="switch-rsa" data-arg="4096">4096-bit</button>
