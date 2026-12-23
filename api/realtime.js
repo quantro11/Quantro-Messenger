@@ -38,7 +38,51 @@ export function buildIceConfig() {
     }
   }
   const wsUrl = (process.env.WS_GATEWAY_URL || '').trim() || null;
-  return { iceServers, hasTurn, wsUrl };
+  const hasCloudflareTurn = Boolean((process.env.CF_TURN_KEY_ID || '').trim() && (process.env.CF_TURN_API_TOKEN || '').trim());
+  return { iceServers, hasTurn: hasTurn || hasCloudflareTurn, turnProvider: hasCloudflareTurn ? 'cloudflare' : (hasTurn ? 'static' : 'none'), wsUrl };
+}
+
+let cachedCfTurn = { exp: 0, servers: null };
+
+export async function resolveLiveIceConfig(fetchImpl = globalThis.fetch) {
+  const base = buildIceConfig();
+  const keyId = (process.env.CF_TURN_KEY_ID || '').trim();
+  const apiToken = (process.env.CF_TURN_API_TOKEN || '').trim();
+  if (!keyId || !apiToken || typeof fetchImpl !== 'function') return base;
+
+  const now = Date.now();
+  if (cachedCfTurn.servers && cachedCfTurn.exp > now) {
+    return { ...base, iceServers: [...base.iceServers, ...cachedCfTurn.servers], hasTurn: true, turnProvider: 'cloudflare' };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const resp = await fetchImpl(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ ttl: 86400 }),
+        signal: controller.signal,
+      },
+    );
+    clearTimeout(timer);
+    if (resp.ok) {
+      const data = await resp.json();
+      const cfServers = Array.isArray(data?.iceServers)
+        ? data.iceServers
+        : (data?.iceServers && typeof data.iceServers === 'object' ? [data.iceServers] : []);
+      if (cfServers.length) {
+        cachedCfTurn = { exp: now + 30 * 60 * 1000, servers: cfServers };
+        return { ...base, iceServers: [...base.iceServers, ...cfServers], hasTurn: true, turnProvider: 'cloudflare' };
+      }
+    }
+  } catch { /* fall back gracefully to STUN / static TURN */ }
+  return base;
 }
 
 function writeSseEvent(res, event, data) {
@@ -85,7 +129,8 @@ export default async function handler(req, res) {
     const { action } = body;
 
     if (action === 'ice_config') {
-      return res.status(200).json({ ok: true, ...buildIceConfig() });
+      const iceCfg = await resolveLiveIceConfig();
+      return res.status(200).json({ ok: true, ...iceCfg });
     }
 
     if (!dbCfg.configured) {
