@@ -28,6 +28,8 @@ const SHELL_ASSETS = [
   '/js/chat-features.js',
   '/js/chat-ergonomics.js',
   '/js/cloud-key-vault.js',
+  '/js/live-features.js',
+  '/js/group-call.js',
   '/js/emoji-data.js',
   '/js/app.js',
   '/assets/icon.svg',

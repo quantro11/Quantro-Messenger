@@ -77,6 +77,13 @@ import {
   encryptKeyBackupForCloud,
 } from './cloud-key-vault.js';
 import {
+  buildLiveLocationPayload,
+  createLinkPreviewClient,
+  extractFirstHttpsUrl,
+  formatLiveLocationStatus,
+} from './live-features.js';
+import { GroupCallManager } from './group-call.js';
+import {
   ALL_EMOJI_CATEGORIES,
   DEFAULT_QUICK_REACTIONS,
   SKIN_TONES,
@@ -155,6 +162,81 @@ const TICK_SVG = {
 let state = createInitialState();
 let confirmResolver = null;
 let callManager = null;
+let groupCallManager = null;
+const fetchLinkPreview = createLinkPreviewClient(apiFetch);
+
+function hydrateLinkPreviewSlots(scope) {
+  if (!scope || state.demoMode) return;
+  const slots = scope.querySelectorAll('.link-preview-slot[data-preview-url]');
+  for (const slot of slots) {
+    if (slot.dataset.hydrated) continue;
+    slot.dataset.hydrated = '1';
+    const url = slot.dataset.previewUrl;
+    fetchLinkPreview(url).then((p) => {
+      if (!p || !slot.isConnected) return;
+      slot.innerHTML = `<a class="link-preview-card" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">
+        <div class="link-preview-host">${escapeHtml(p.host || '')}</div>
+        <div class="link-preview-title">${escapeHtml(p.title || p.host || '')}</div>
+        ${p.description ? `<div class="link-preview-desc">${escapeHtml(p.description)}</div>` : ''}
+      </a>`;
+    }).catch(() => {});
+  }
+}
+
+function renderGroupCallParticipants(list) {
+  const grid = document.getElementById('group-call-grid');
+  const countEl = document.getElementById('group-call-count');
+  if (countEl) countEl.textContent = `${list.length} katılımcı`;
+  if (!grid) return;
+  grid.innerHTML = list.map((p) => `
+    <div class="group-call-tile" data-peer-tile="${escapeHtml(p.id)}">
+      ${p.stream && !p.camOff ? '<video autoplay playsinline muted></video>' : `<div class="room-avatar av-${avatarToneIndex(p.name)}" style="width:60px;height:60px;font-size:22px;">${escapeHtml(initialOf(p.name))}</div>`}
+      <div class="group-call-tile-label">${escapeHtml(p.name)}${p.self ? ' (Siz)' : ''}${p.muted ? ' · Sessiz' : ''}</div>
+    </div>`).join('');
+  for (const p of list) {
+    if (!p.stream || p.camOff) continue;
+    const vid = grid.querySelector(`[data-peer-tile="${CSS.escape(String(p.id))}"] video`);
+    if (vid) {
+      vid.srcObject = p.stream;
+      vid.muted = Boolean(p.self);
+    }
+  }
+}
+
+async function startGroupConferenceCall(mode = 'audio') {
+  if (!state.activeRoom || state.activeRoom.is_direct) return;
+  if (!groupCallManager) {
+    groupCallManager = new GroupCallManager({
+      sendSignal: (body) => apiFetch('/api/realtime', { method: 'POST', body: { action: 'signal', ...body } }),
+      fetchIceConfig: () => apiFetch('/api/realtime', { method: 'POST', body: { action: 'ice_config' } }),
+      onParticipantsChange: renderGroupCallParticipants,
+      onStateChange: (st) => {
+        document.getElementById('group-call-overlay')?.classList.toggle('hidden', !st.active);
+      },
+    });
+  }
+  const titleEl = document.getElementById('group-call-title');
+  if (titleEl) titleEl.textContent = getRoomDisplayName(state.activeRoom);
+  let members = Array.isArray(state.activeRoomMembers) ? state.activeRoomMembers : [];
+  if (!members.length && !state.demoMode) {
+    try {
+      const r = await apiFetch(`/api/rooms?resource=members&room_id=${encodeURIComponent(state.activeRoom.room_id)}`);
+      members = r?.members || [];
+      state.activeRoomMembers = members;
+    } catch { /* ignore */ }
+  }
+  try {
+    await groupCallManager.join({
+      roomId: state.activeRoom.room_id,
+      myId: state.user.id,
+      myName: state.user.display_name,
+      callType: mode,
+      memberPeers: members,
+    });
+  } catch (err) {
+    showAppToast(err?.message || 'Grup araması başlatılamadı.', true);
+  }
+}
 let callTimerInterval = null;
 let ringtoneInterval = null;
 let expiryInterval = null;
@@ -5094,6 +5176,15 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
       <div class="chat-card-sub mono">${escapeHtml(String(structured.lat))}, ${escapeHtml(String(structured.lng))}</div>
       <a class="chat-card-btn" href="${escapeHtml(mapUrl)}" target="_blank" rel="noopener noreferrer">Haritada Aç</a>
     </div>`;
+  } else if (structured?.__qrsa_type === 'live_location') {
+    const st = formatLiveLocationStatus(structured.expiresAt);
+    const mapUrl = `https://www.openstreetmap.org/?mlat=${encodeURIComponent(structured.lat)}&mlon=${encodeURIComponent(structured.lng)}#map=16/${encodeURIComponent(structured.lat)}/${encodeURIComponent(structured.lng)}`;
+    bodyHtml = `<div class="chat-card-box">
+      <span class="live-loc-pill ${st.active ? '' : 'expired'}">${st.active ? '● ' : ''}${escapeHtml(st.label)}</span>
+      <div class="chat-card-title">${escapeHtml(structured.label || 'Canlı Konum')}</div>
+      <div class="chat-card-sub mono">${escapeHtml(String(structured.lat))}, ${escapeHtml(String(structured.lng))}</div>
+      <a class="chat-card-btn" href="${escapeHtml(mapUrl)}" target="_blank" rel="noopener noreferrer">Canlı Haritada Aç</a>
+    </div>`;
   } else if (structured?.__qrsa_type === 'view_once') {
     const opened = state.viewedOnceIds.has(m.id);
     if (!opened) {
@@ -5111,11 +5202,13 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
     const replyText = structured.text || '';
     const emojiCount = countStandaloneEmojis(replyText);
     const jumboCls = emojiCount === 1 ? ' jumbo-1' : (emojiCount > 1 ? ' jumbo-2' : '');
-    bodyHtml = `<div class="bubble-text${jumboCls}">${highlightMentionsHtml(formatMessageMarkdown(replyText), state.user)}</div>`;
+    const previewUrl = extractFirstHttpsUrl(replyText);
+    bodyHtml = `<div class="bubble-text${jumboCls}">${highlightMentionsHtml(formatMessageMarkdown(replyText), state.user)}</div>${previewUrl ? `<div class="link-preview-slot" data-preview-url="${escapeHtml(previewUrl)}"></div>` : ''}`;
   } else if (!encAttachmentDesc && dec.plaintext) {
     const emojiCount = countStandaloneEmojis(dec.plaintext);
     const jumboCls = emojiCount === 1 ? ' jumbo-1' : (emojiCount > 1 ? ' jumbo-2' : '');
-    bodyHtml = `<div class="bubble-text${jumboCls}">${highlightMentionsHtml(formatMessageMarkdown(dec.plaintext), state.user)}</div>`;
+    const previewUrl = extractFirstHttpsUrl(dec.plaintext);
+    bodyHtml = `<div class="bubble-text${jumboCls}">${highlightMentionsHtml(formatMessageMarkdown(dec.plaintext), state.user)}</div>${previewUrl ? `<div class="link-preview-slot" data-preview-url="${escapeHtml(previewUrl)}"></div>` : ''}`;
   }
 
   const starHtml = state.starredIds.has(m.id) ? '<span class="star-mark">★</span>' : '';
@@ -5151,6 +5244,7 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
     </div>
     <div class="reactions-row" id="reactions-${escapeHtml(m.id)}"></div>`;
   if (!isViewOnceMedia) hydrateAttachments(row, m, encAttachmentDesc);
+  hydrateLinkPreviewSlots(row);
   if (!skipDateDivider) applyMessageClustering(box);
   if (autoScroll) box.scrollTop = box.scrollHeight;
 }
@@ -6957,15 +7051,33 @@ function setupEventDelegation() {
       }
       case 'call-audio': case 'call-video': {
         if (!state.activeRoom || !callManager) return;
-        const label = state.activeRoom.is_direct ? (state.activeRoom.other_name || state.activeRoom.room_name) : state.activeRoom.room_name;
+        const mode = action === 'call-video' ? 'video' : 'audio';
+        if (!state.activeRoom.is_direct) {
+          return startGroupConferenceCall(mode);
+        }
+        const label = state.activeRoom.other_name || state.activeRoom.room_name;
         return callManager.startCall({
           myId: state.user.id,
           myName: state.user.display_name,
           peerName: label,
           roomId: state.activeRoom.room_id,
-          mode: action === 'call-video' ? 'video' : 'audio',
+          mode,
           demoMode: state.demoMode,
         });
+      }
+      case 'group-call-mute': {
+        const muted = groupCallManager?.toggleMute();
+        document.getElementById('group-call-mute-btn')?.classList.toggle('active', Boolean(muted));
+        return;
+      }
+      case 'group-call-cam': {
+        const off = groupCallManager?.toggleCamera();
+        document.getElementById('group-call-cam-btn')?.classList.toggle('active', Boolean(off));
+        return;
+      }
+      case 'group-call-leave': {
+        groupCallManager?.leave();
+        return;
       }
       case 'call-accept': return callManager?.acceptIncoming({ myId: state.user.id, myName: state.user.display_name });
       case 'call-mute': return callManager?.toggleMute();
@@ -7145,10 +7257,15 @@ function setupEventDelegation() {
         const label = document.getElementById('loc-label')?.value.trim() || '';
         const lat = document.getElementById('loc-lat')?.value.trim() || '';
         const lng = document.getElementById('loc-lng')?.value.trim() || '';
+        const durMin = Number(document.getElementById('loc-duration-select')?.value || 0);
         try {
-          const payload = buildLocationCardPayload(label, lat, lng);
+          const payload = durMin > 0
+            ? buildLiveLocationPayload({ label, lat, lng, durationMin: durMin })
+            : buildLocationCardPayload(label, lat, lng);
           closeOverlay('share-location-overlay');
           document.getElementById('loc-label').value = '';
+          const durEl = document.getElementById('loc-duration-select');
+          if (durEl) durEl.value = '0';
           document.getElementById('msg-input').value = payload;
           return sendMessage();
         } catch (err) {

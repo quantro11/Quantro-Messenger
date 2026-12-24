@@ -34,7 +34,10 @@
       "title": "Giriş Ekranından Doğrudan Uygulama İçi (OTA) ve İmzalı APK Güncellemesi",
       "highlights": [
         "Giriş ekranı üst çubuğuna tek renkli Güncelle düğmesi ve gerçek zamanlı mavi bildirim noktası eklendi",
-        "Oturum açmadan önce bile doğrudan giriş ekranından OTA modül yenileme veya SHA-256 doğrulamalı Android APK kurulumu yapılabilir"
+        "Oturum açmadan önce bile doğrudan giriş ekranından OTA modül yenileme veya SHA-256 doğrulamalı Android APK kurulumu yapılabilir",
+        "Cloudflare Global Anycast TURN (1 TB/ay) + 6 kişilik Grup Sesli/Görüntülü Konferans Araması",
+        "Zero-Knowledge Şifreli Bulut Anahtar Yedeği (PBKDF2 310K + AES-256-GCM), 3 sekmeli Medya/Belge/Bağlantı Galerisi ve Grup Yönetimi (Admin/Duyuru/Davet Linki)",
+        "SSRF korumalı otomatik Link Önizleme Kartları, Canlı Konum (15 dk / 1 saat), @Bahsetme, Ses Kayıt Duraklat/Devam Et ve İstemci Fotoğraf Sıkıştırma"
       ]
     },
     {

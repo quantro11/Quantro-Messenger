@@ -739,6 +739,29 @@
   </div>
 </div>
 
+<!-- ======================= GROUP MESH CONFERENCE CALL OVERLAY (UP TO 6 PEERS) ======================= -->
+<div id="group-call-overlay" class="call-overlay hidden" role="dialog" aria-modal="true" aria-label="Grup konferans araması">
+  <div class="call-topbar">
+    <div class="call-topbar-meta">
+      <div class="call-e2ee-label">Uçtan uca şifreli grup konferansı · Cloudflare TURN</div>
+      <h2 id="group-call-title" class="call-peer-title">Grup Araması</h2>
+      <div id="group-call-count" class="call-status-sub">1 katılımcı</div>
+    </div>
+  </div>
+  <div id="group-call-grid" class="group-call-grid"></div>
+  <div class="call-controls">
+    <button type="button" class="call-btn" id="group-call-mute-btn" aria-label="Mikrofonu kapat/aç" title="Mikrofon" data-action="group-call-mute">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg>
+    </button>
+    <button type="button" class="call-btn" id="group-call-cam-btn" aria-label="Kamerayı kapat/aç" title="Kamera" data-action="group-call-cam">
+      <svg class="icon" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+    </button>
+    <button type="button" class="call-btn danger" aria-label="Grup aramasından ayrıl" title="Ayrıl" data-action="group-call-leave">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+</div>
+
 <!-- ======================= MEDIA LIGHTBOX ======================= -->
 <div id="lightbox-overlay" class="lightbox-overlay hidden" data-backdrop="lightbox-overlay">
   <img id="lightbox-img" src="" alt="Önizleme">
@@ -1176,6 +1199,12 @@
         <input type="text" id="loc-lng" placeholder="28.9784">
       </div>
     </div>
+    <label class="field-label" for="loc-duration-select">Paylaşım Süresi</label>
+    <select id="loc-duration-select" class="wp-select" style="margin-bottom:10px;">
+      <option value="0">Anlık Konum (Tek seferlik)</option>
+      <option value="15">Canlı Konum — 15 dakika</option>
+      <option value="60">Canlı Konum — 1 saat</option>
+    </select>
     <button type="button" class="btn btn-primary" data-action="send-location-card">Konumu Gönder</button>
     <button type="button" class="link-btn" data-action="close-overlay" data-arg="share-location-overlay">Vazgeç</button>
   </div>

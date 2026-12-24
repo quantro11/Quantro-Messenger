@@ -2,6 +2,15 @@
 
 Tüm önemli değişiklikler [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) ve [SemVer](https://semver.org/) standartlarına göre kaydedilir.
 
+## [26.5.0] — 2026-12-24 (Cloudflare Global TURN, Zero-Knowledge Cloud Key Vault, Group Admin, Link Previews, Live Location & Group Conference Calls)
+
+### Added
+- **Cloudflare Global Anycast TURN (`api/realtime.js`):** Ayda 1 TB ücretsiz global anycast WebRTC rölesi (`CF_TURN_KEY_ID` + `CF_TURN_API_TOKEN`) ile mobil 4.5G/5G ve kurumsal Wi-Fi ağlarında kesintisiz sesli/görüntülü aramalar.
+- **Grup Sesli / Görüntülü Konferans Araması (`js/group-call.js`, `#group-call-overlay`):** 6 katılımcıya kadar mesh WebRTC grup araması (mikrofon, kamera, katılımcı ızgarası).
+- **Zero-Knowledge Şifreli Bulut Anahtar Yedeği (`js/cloud-key-vault.js`, `sql/v29_cloud_key_vault.sql`):** Tarayıcıda 310.000 turlu PBKDF2-SHA256 + AES-256-GCM (AAD) ile şifrelenmiş bulut anahtar yedeği; yeni cihazda tek parolayla tüm eski E2EE sohbetleri geri yükleme.
+- **Sohbet İçi Link Önizleme Kartları & Canlı Konum (15 dk / 1 saat) (`js/live-features.js`, `api/settings.js`):** SSRF korumalı, kullanıcı IP'si sızdırmayan otomatik HTTPS link önizleme kartları ve süreli canlı konum paylaşımı.
+- **3 Sekmeli Medya/Belge/Bağlantı Galerisi, Gelişmiş Grup Yönetimi, `@Bahsetme`, Ses Kayıt Duraklat/Devam Et & İstemci Fotoğraf Sıkıştırma (`js/chat-ergonomics.js`, `sql/v28_group_admin_controls.sql`):** Yönetici rolleri, duyuru modu, sıfırlanabilir `/?join=` grup davet linkleri, `@kullanıcıadı` tamamlama ve gönderim öncesi `<canvas>` fotoğraf sıkıştırma/90° döndürme.
+
 ## [24.0.0] — 2026-12-16 (Sovereign Post-Quantum ML-KEM-768, PreKey Bundles, Background Web Push, Persistent WS/Docker Stack & Enterprise Admin Console)
 
 ### Security & Cryptography
