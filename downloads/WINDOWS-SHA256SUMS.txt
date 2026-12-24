@@ -1,2 +1,2 @@
-05bb1d28ce87b9602c981227d2ade05babe0fc2067fbdaf09eb9d5f459ef6418  quantro-messenger-v26.5.0.exe
-05bb1d28ce87b9602c981227d2ade05babe0fc2067fbdaf09eb9d5f459ef6418  quantro-messenger-latest.exe
+34f6f0b343032f083b23f006f225d4900a532935372ba780c725c20241ef4faa  quantro-messenger-v26.6.0.exe
+34f6f0b343032f083b23f006f225d4900a532935372ba780c725c20241ef4faa  quantro-messenger-latest.exe

@@ -23,12 +23,12 @@
     ]
   },
   "windows": {
-    "filename": "quantro-messenger-v26.5.0.exe",
-    "url": "/downloads/quantro-messenger-v26.5.0.exe",
+    "filename": "quantro-messenger-v26.6.0.exe",
+    "url": "/downloads/quantro-messenger-v26.6.0.exe",
     "latest_url": "/downloads/quantro-messenger-latest.exe",
-    "size_bytes": 15872,
-    "size_label": "15.5 KB",
-    "sha256": "05bb1d28ce87b9602c981227d2ade05babe0fc2067fbdaf09eb9d5f459ef6418",
+    "size_bytes": 32768,
+    "size_label": "32.0 KB",
+    "sha256": "34f6f0b343032f083b23f006f225d4900a532935372ba780c725c20241ef4faa",
     "min_windows": "Windows 10 / 11 (64-bit)"
   },
   "web": {

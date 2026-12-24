@@ -114,23 +114,23 @@ export function mergeWpPrefs(raw) {
 
 // ---------------- App Icons (6 Dynamic SVG Brand Icons) ----------------
 export const APP_ICONS = [
-  { id: 'classic', label: 'Quantro Safir', bg1: '#0a0b0e', bg2: '#172033', fg: '#5b8cff', ring: '#94a3b8' },
-  { id: 'neon', label: 'Kuzey Işığı', bg1: '#0b0e18', bg2: '#1e2948', fg: '#749eff', ring: '#a5b4fc' },
-  { id: 'gold', label: 'Altın Pro', bg1: '#141008', bg2: '#2e220c', fg: '#f5b942', ring: '#ffe08a' },
-  { id: 'stealth', label: 'Karbon Siyah', bg1: '#050507', bg2: '#141418', fg: '#e5e7eb', ring: '#52525b' },
-  { id: 'minimal', label: 'Alabaster Beyaz', bg1: '#f8fafc', bg2: '#e2e8f0', fg: '#12151c', ring: '#3461e5' },
-  { id: 'emerald', label: 'Derin Orman', bg1: '#0a1814', bg2: '#153129', fg: '#52c49c', ring: '#86efac' },
+  { id: 'classic', label: 'Obsidian (Varsayılan)', bg1: '#141720', bg2: '#090b10', fg: '#f8fafc', ring: 'rgba(255,255,255,0.16)' },
+  { id: 'neon', label: 'Gece Safir', bg1: '#0c1222', bg2: '#172342', fg: '#e2e8f0', ring: 'rgba(91,140,255,0.35)' },
+  { id: 'gold', label: 'Mat Altın', bg1: '#15120c', bg2: '#231c10', fg: '#f5d07a', ring: 'rgba(245,208,122,0.28)' },
+  { id: 'stealth', label: 'Karbon Siyah', bg1: '#09090b', bg2: '#141418', fg: '#e5e7eb', ring: 'rgba(255,255,255,0.14)' },
+  { id: 'minimal', label: 'Alabaster Beyaz', bg1: '#f8fafc', bg2: '#e2e8f0', fg: '#0f172a', ring: 'rgba(15,23,42,0.12)' },
+  { id: 'emerald', label: 'Derin Orman', bg1: '#0a1612', bg2: '#132a22', fg: '#d1fae5', ring: 'rgba(82,196,156,0.28)' },
 ];
 
 export function buildAppIconSvg(iconId = 'classic', hasUnread = false) {
   const ic = APP_ICONS.find((x) => x.id === iconId) || APP_ICONS[0];
-  const badge = hasUnread ? '<circle cx="102" cy="26" r="20" fill="#5b8cff" stroke="#0a0b0e" stroke-width="6"/>' : '';
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${ic.bg1}"/><stop offset="100%" stop-color="${ic.bg2}"/></linearGradient></defs>
-    <rect width="128" height="128" rx="30" fill="url(#g)"/>
-    <ellipse cx="64" cy="64" rx="46" ry="18" transform="rotate(-24 64 64)" fill="none" stroke="${ic.ring}" stroke-width="6"/>
-    <circle cx="64" cy="64" r="28" fill="none" stroke="${ic.fg}" stroke-width="11"/>
-    <path d="M77 77 L96 96" stroke="${ic.fg}" stroke-width="11" stroke-linecap="round"/>
+  const badge = hasUnread ? '<circle cx="102" cy="26" r="18" fill="#5b8cff" stroke="#090b10" stroke-width="5"/>' : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="${ic.bg1}"/><stop offset="100%" stop-color="${ic.bg2}"/></linearGradient></defs>
+    <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#g)" stroke="${ic.ring}" stroke-width="2"/>
+    <circle cx="64" cy="64" r="28" stroke="${ic.fg}" stroke-width="13"/>
+    <path d="M72 72 L96 96" stroke="${ic.bg2}" stroke-width="14" stroke-linecap="square"/>
+    <path d="M74 74 L95 95" stroke="${ic.fg}" stroke-width="12" stroke-linecap="round"/>
     ${badge}
   </svg>`;
 }
