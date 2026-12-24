@@ -26,6 +26,7 @@ const SHELL_ASSETS = [
   '/js/sticker-engine.js',
   '/js/pro-features.js',
   '/js/chat-features.js',
+  '/js/chat-ergonomics.js',
   '/js/emoji-data.js',
   '/js/app.js',
   '/assets/icon.svg',

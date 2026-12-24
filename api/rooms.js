@@ -72,6 +72,12 @@ export default async function handler(req, res) {
         const data = await callSupabaseRpc('get_room_prekey_bundles', { p_room_id: roomId }, token);
         return res.status(200).json({ ok: true, bundles: data || [] });
       }
+      if (resource === 'group_admin') {
+        const roomId = validateUuid(req.query?.room_id);
+        if (!roomId) return res.status(400).json({ ok: false, error: 'Geçersiz room_id' });
+        const data = await callSupabaseRpc('get_group_admin_info', { p_room_id: roomId }, token);
+        return res.status(200).json({ ok: true, group: data || null });
+      }
       return res.status(400).json({ ok: false, error: 'Geçersiz resource' });
     }
 
@@ -345,6 +351,52 @@ export default async function handler(req, res) {
         invited_by: invite.alias,
         one_time: invite.oneTime,
       });
+    }
+
+    if (action === 'set_member_role') {
+      const roomId = validateUuid(body.room_id);
+      const targetUserId = validateUuid(body.user_id);
+      const role = String(body.role || '').trim();
+      if (!roomId || !targetUserId || !['admin', 'member'].includes(role)) {
+        return res.status(400).json({ ok: false, error: 'Geçersiz rol veya kullanıcı parametresi' });
+      }
+      await callSupabaseRpc('set_group_member_role', {
+        p_room_id: roomId,
+        p_target_user_id: targetUserId,
+        p_role: role,
+      }, token);
+      return res.status(200).json({ ok: true, role });
+    }
+
+    if (action === 'set_announcement_mode') {
+      const roomId = validateUuid(body.room_id);
+      if (!roomId || typeof body.only_admins !== 'boolean') {
+        return res.status(400).json({ ok: false, error: 'Geçersiz duyuru modu parametresi' });
+      }
+      await callSupabaseRpc('set_group_announcement_mode', {
+        p_room_id: roomId,
+        p_only_admins: body.only_admins,
+      }, token);
+      return res.status(200).json({ ok: true, only_admins: body.only_admins });
+    }
+
+    if (action === 'rotate_invite_code') {
+      const roomId = validateUuid(body.room_id);
+      if (!roomId) return res.status(400).json({ ok: false, error: 'Geçersiz room_id' });
+      const code = await callSupabaseRpc('rotate_group_invite_code', { p_room_id: roomId }, token);
+      const originBase = 'https://quantro-messenger.vercel.app';
+      return res.status(200).json({
+        ok: true,
+        invite_code: code,
+        invite_url: `${originBase}/?join=${encodeURIComponent(String(code || ''))}`,
+      });
+    }
+
+    if (action === 'join_by_invite') {
+      const code = String(body.code || '').replace(/[^a-fA-F0-9]/g, '').slice(0, 48);
+      if (code.length < 12) return res.status(400).json({ ok: false, error: 'Geçersiz grup davet kodu' });
+      const roomId = await callSupabaseRpc('join_group_by_invite_code', { p_code: code }, token);
+      return res.status(200).json({ ok: true, room_id: roomId });
     }
 
     return res.status(400).json({ ok: false, error: 'Geçersiz action' });

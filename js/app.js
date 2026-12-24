@@ -65,6 +65,14 @@ import {
   isRoomMuted,
 } from './chat-features.js';
 import {
+  buildGroupInviteUrl,
+  compressImageFile,
+  extractRoomSharedItems,
+  highlightMentionsHtml,
+  insertMentionAtCursor,
+  matchMentionQuery,
+} from './chat-ergonomics.js';
+import {
   ALL_EMOJI_CATEGORIES,
   DEFAULT_QUICK_REACTIONS,
   SKIN_TONES,
@@ -3567,21 +3575,53 @@ function openChatInfo(roomId) {
   const muted = isRoomMuted(r);
   const isSelf = r.is_direct && r.other_id === state.user?.id;
   const roomMsgs = state.activeRoom?.room_id === roomId ? state.activeMessagesCache : [];
-  const mediaItems = roomMsgs.filter((m) => m.attachment_url && !m.deleted);
-  const linkItems = roomMsgs
-    .filter((m) => !m.deleted && typeof m.plaintext === 'string' && /https?:\/\//i.test(m.plaintext))
-    .flatMap((m) => (m.plaintext.match(/https?:\/\/[^\s<>"']+/gi) || []))
-    .slice(0, 8);
+  const shared = extractRoomSharedItems(roomMsgs, state.decryptedBlobUrls);
+  const totalShared = shared.media.length + shared.docs.length + shared.links.length;
+  const activeTab = state.ciGalleryTab || (shared.media.length ? 'media' : (shared.docs.length ? 'docs' : 'links'));
+  state.ciGalleryTab = activeTab;
   const starCount = roomMsgs.filter((m) => state.starredIds.has(m.id)).length;
   const curTtl = Number(r.disappear_ttl_sec || state.disappearingTtlSec || 0);
   const curWp = r.custom_wallpaper || 'default';
 
-  const mediaHtml = (mediaItems.length || linkItems.length)
-    ? `<div class="chat-info-media-grid">
-        ${mediaItems.slice(-6).reverse().map((m) => `<button type="button" class="chat-info-media-item" data-action="scroll-msg-close" data-arg="${escapeHtml(m.id)}">${escapeHtml(m.attachment_name || m.attachment_type || 'Medya')}</button>`).join('')}
-        ${linkItems.slice(0, 3).map((u) => `<a class="chat-info-media-item" href="${escapeHtml(u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(u.replace(/^https?:\/\//i, '').slice(0, 22))}</a>`).join('')}
+  const renderGalleryBody = (tab) => {
+    if (tab === 'media') {
+      if (!shared.media.length) return '<p class="hint">Bu sohbette paylaşılan fotoğraf veya video yok.</p>';
+      return `<div class="ci-media-grid">${shared.media.slice(0, 12).map((item) => `
+        <button type="button" class="ci-media-thumb" data-action="scroll-msg-close" data-arg="${escapeHtml(item.id)}" title="${escapeHtml(item.name)}">
+          ${item.blobUrl && item.type === 'image'
+            ? `<img src="${escapeHtml(item.blobUrl)}" alt="${escapeHtml(item.name)}">`
+            : `<span style="padding:6px;text-align:center;">${item.type === 'video' ? '🎬' : '🖼️'} ${escapeHtml(item.name.slice(0, 14))}</span>`}
+        </button>`).join('')}</div>`;
+    }
+    if (tab === 'docs') {
+      if (!shared.docs.length) return '<p class="hint">Bu sohbette paylaşılan belge veya ses dosyası yok.</p>';
+      return `<div class="ci-list-stack">${shared.docs.slice(0, 10).map((d) => `
+        <button type="button" class="ci-doc-row" data-action="scroll-msg-close" data-arg="${escapeHtml(d.id)}">
+          <span>${d.type === 'audio' ? '🎙️' : '📄'} ${escapeHtml(d.name.slice(0, 32))}</span>
+          <span class="mono" style="font-size:11px;color:var(--muted);">${d.size ? `${Math.max(1, Math.round(d.size / 1024))} KB` : 'Aç'}</span>
+        </button>`).join('')}</div>`;
+    }
+    if (!shared.links.length) return '<p class="hint">Bu sohbette paylaşılan bağlantı yok.</p>';
+    return `<div class="ci-list-stack">${shared.links.slice(0, 10).map((lk) => `
+      <a class="ci-link-row" href="${escapeHtml(lk.url)}" target="_blank" rel="noopener noreferrer">
+        <span>🔗 ${escapeHtml(lk.host)}</span>
+        <span style="font-size:11px;color:var(--muted);">Aç ↗</span>
+      </a>`).join('')}</div>`;
+  };
+
+  const mediaHtml = `
+    <div class="ci-gallery-tabs" role="tablist">
+      <button type="button" class="ci-gallery-tab ${activeTab === 'media' ? 'active' : ''}" data-action="ci-gallery-tab" data-arg="media">Medya (${shared.media.length})</button>
+      <button type="button" class="ci-gallery-tab ${activeTab === 'docs' ? 'active' : ''}" data-action="ci-gallery-tab" data-arg="docs">Belgeler (${shared.docs.length})</button>
+      <button type="button" class="ci-gallery-tab ${activeTab === 'links' ? 'active' : ''}" data-action="ci-gallery-tab" data-arg="links">Bağlantılar (${shared.links.length})</button>
+    </div>
+    ${renderGalleryBody(activeTab)}`;
+  const groupAdminCardHtml = !r.is_direct
+    ? `<div class="q-card" id="ci-group-admin-box">
+        <div class="q-card-title"><span>Grup Yönetimi & Roller</span><span class="wp-badge">Yükleniyor</span></div>
+        <p class="hint">Yönetici rolleri, duyuru modu ve grup davet linki yükleniyor...</p>
       </div>`
-    : '<p class="hint">Bu sohbette henüz paylaşılan medya veya bağlantı yok.</p>';
+    : '';
 
   body.innerHTML = `
     <div class="chat-info-hero">
@@ -3615,9 +3655,10 @@ function openChatInfo(roomId) {
     </div>
 
     <div class="q-card">
-      <div class="q-card-title"><span>Medya, Bağlantılar ve Belgeler</span><span class="wp-badge">${mediaItems.length + linkItems.length}</span></div>
+      <div class="q-card-title"><span>Medya, Bağlantılar ve Belgeler</span><span class="wp-badge">${totalShared}</span></div>
       ${mediaHtml}
     </div>
+    ${groupAdminCardHtml}
 
     <div class="wp-sub-row" data-action="ci-starred">
       <div class="wp-set-body"><div class="wp-set-title">Yıldızlı mesajlar</div><div class="wp-set-sub">${starCount} yıldızlı mesaj</div></div>
@@ -3687,6 +3728,57 @@ function openChatInfo(roomId) {
     </div>
   `;
   document.getElementById('chat-info-overlay')?.classList.remove('hidden');
+  if (!r.is_direct) loadGroupAdminPanel(roomId);
+}
+
+async function loadGroupAdminPanel(roomId) {
+  const box = document.getElementById('ci-group-admin-box');
+  if (!box) return;
+  if (state.demoMode) {
+    box.innerHTML = `<div class="q-card-title"><span>Grup Yönetimi & Roller</span><span class="wp-badge ok">Demo</span></div>
+      <p class="hint">Canlı oturumda yönetici atama, duyuru modu ve grup davet linki buradan yönetilir.</p>`;
+    return;
+  }
+  try {
+    const res = await apiFetch(`/api/rooms?resource=group_admin&room_id=${encodeURIComponent(roomId)}`);
+    const g = res?.group;
+    if (!g) return;
+    if (Array.isArray(g.members)) state.activeRoomMembers = g.members;
+    const isAdmin = g.my_role === 'owner' || g.my_role === 'admin';
+    const inviteUrl = g.invite_code ? buildGroupInviteUrl(window.location.origin, g.invite_code) : '';
+    const roleLabel = (role) => (role === 'owner' ? 'Kurucu' : (role === 'admin' ? 'Yönetici' : 'Üye'));
+    box.innerHTML = `
+      <div class="q-card-title"><span>Grup Yönetimi & Roller</span><span class="wp-badge ok">${roleLabel(g.my_role)}</span></div>
+      ${isAdmin ? `
+        <div class="wp-sub-row" style="margin:6px 0;" data-action="group-toggle-announcement" data-arg="${escapeHtml(roomId)}|${g.only_admins_can_send ? '0' : '1'}">
+          <div class="wp-set-body"><div class="wp-set-title">Yalnızca yöneticiler yazsın</div><div class="wp-set-sub">${g.only_admins_can_send ? 'Duyuru modu AÇIK' : 'Tüm üyeler mesaj gönderebilir'}</div></div>
+          <span class="wp-badge ${g.only_admins_can_send ? 'ok' : ''}">${g.only_admins_can_send ? 'Açık' : 'Kapalı'}</span>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin:8px 0;">
+          ${inviteUrl ? `<button type="button" class="wp-pill-btn active" data-action="group-copy-invite" data-arg="${escapeHtml(inviteUrl)}">Davet Linkini Kopyala</button>` : ''}
+          <button type="button" class="wp-pill-btn" data-action="group-rotate-invite" data-arg="${escapeHtml(roomId)}">${inviteUrl ? 'Linki Sıfırla' : 'Davet Linki Oluştur'}</button>
+        </div>
+      ` : (g.only_admins_can_send ? '<p class="hint" style="margin:4px 0;">Bu grupta yalnızca yöneticiler mesaj gönderebilir.</p>' : '')}
+      <div class="ci-list-stack" style="margin-top:8px;">
+        ${(g.members || []).slice(0, 20).map((m) => `
+          <div class="ci-doc-row">
+            <div>
+              <b>${escapeHtml(m.display_name || 'Üye')}</b>
+              ${m.username ? `<span style="color:var(--muted);font-size:11px;"> @${escapeHtml(m.username)}</span>` : ''}
+            </div>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <span class="ci-role-badge">${roleLabel(m.role)}</span>
+              ${isAdmin && m.role !== 'owner' && m.user_id !== state.user?.id ? `
+                <button type="button" class="wp-pill-btn" data-action="group-set-role" data-arg="${escapeHtml(roomId)}|${escapeHtml(m.user_id)}|${m.role === 'admin' ? 'member' : 'admin'}">
+                  ${m.role === 'admin' ? 'Üye Yap' : 'Yönetici Yap'}
+                </button>` : ''}
+            </div>
+          </div>`).join('')}
+      </div>`;
+  } catch {
+    box.innerHTML = `<div class="q-card-title"><span>Grup Yönetimi & Roller</span></div>
+      <p class="hint">Grup yönetim bilgileri şu an yüklenemedi.</p>`;
+  }
 }
 
 function getQuickReactions() {
@@ -4073,6 +4165,21 @@ function updateEmojiAutocomplete() {
   }
   state.templateAcState = null;
 
+  // 2. Check @Mention autocomplete in group chats
+  if (state.activeRoom && !state.activeRoom.is_direct && Array.isArray(state.activeRoomMembers) && state.activeRoomMembers.length) {
+    const mentionHit = matchMentionQuery(inp.value, cursor, state.activeRoomMembers);
+    if (mentionHit) {
+      state.emojiAcState = null;
+      state.mentionAcState = mentionHit;
+      bar.innerHTML = mentionHit.items.map((u, idx) =>
+        `<button type="button" class="emoji-ac-item ${idx === 0 ? 'active' : ''}" data-action="accept-mention-ac" data-arg="${escapeHtml(u.user_id || u.id || '')}"><span class="mono" style="color:var(--cyan);font-weight:600;">@${escapeHtml(u.username || u.display_name || 'uye')}</span><span style="opacity:.82;">${escapeHtml(u.display_name || '')}</span></button>`
+      ).join('');
+      bar.classList.remove('hidden');
+      return;
+    }
+  }
+  state.mentionAcState = null;
+
   const found = matchEmojiShortcode(before);
   if (!found) {
     state.emojiAcState = null;
@@ -4098,6 +4205,22 @@ function acceptTemplateAutocomplete(cmd) {
   const nextPos = ac.matchStart + hit.text.length;
   inp.setSelectionRange?.(nextPos, nextPos);
   state.templateAcState = null;
+  document.getElementById('emoji-autocomplete-bar')?.classList.add('hidden');
+  autoResizeComposer();
+  inp.focus();
+}
+
+function acceptMentionAutocomplete(userId) {
+  const inp = document.getElementById('msg-input');
+  const ac = state.mentionAcState;
+  if (!inp || !ac) return;
+  const hit = ac.items.find((u) => String(u.user_id || u.id || '') === String(userId)) || ac.items[0];
+  if (!hit) return;
+  const cursor = inp.selectionStart ?? inp.value.length;
+  const next = insertMentionAtCursor(inp.value, cursor, hit);
+  inp.value = next.value;
+  inp.setSelectionRange?.(next.cursor, next.cursor);
+  state.mentionAcState = null;
   document.getElementById('emoji-autocomplete-bar')?.classList.add('hidden');
   autoResizeComposer();
   inp.focus();
@@ -4194,7 +4317,18 @@ function openMediaPreviewSheet(file) {
   }
   state.pendingMediaFile = file;
   state.pendingMediaType = type;
+  state.pendingMediaRotateDeg = 0;
+  state.pendingMediaHd = false;
   state.pendingMediaPreviewUrl = URL.createObjectURL(file);
+
+  const imgTools = document.getElementById('media-image-tools');
+  const hdBtn = document.getElementById('media-hd-btn');
+  if (imgTools) imgTools.classList.toggle('hidden', type !== 'image');
+  if (hdBtn) {
+    hdBtn.classList.remove('active');
+    hdBtn.setAttribute('aria-pressed', 'false');
+    hdBtn.textContent = 'HD: Kapalı (Hızlı)';
+  }
 
   const metaEl = document.getElementById('media-preview-meta');
   const stageEl = document.getElementById('media-preview-stage');
@@ -4949,16 +5083,16 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
     }
     bodyHtml = buildViewOnceCardHtml(m.id, { opened, mediaType: null });
   } else if (structured?.__qrsa_type === 'timed') {
-    bodyHtml = `<div class="bubble-text">${formatMessageMarkdown(structured.text)}</div><div style="margin-top:4px;"><span class="ttl-tag">Süreli (${structured.ttlSec}s)</span></div>`;
+    bodyHtml = `<div class="bubble-text">${highlightMentionsHtml(formatMessageMarkdown(structured.text), state.user)}</div><div style="margin-top:4px;"><span class="ttl-tag">Süreli (${structured.ttlSec}s)</span></div>`;
   } else if (structured?.__qrsa_type === 'reply') {
     const replyText = structured.text || '';
     const emojiCount = countStandaloneEmojis(replyText);
     const jumboCls = emojiCount === 1 ? ' jumbo-1' : (emojiCount > 1 ? ' jumbo-2' : '');
-    bodyHtml = `<div class="bubble-text${jumboCls}">${formatMessageMarkdown(replyText)}</div>`;
+    bodyHtml = `<div class="bubble-text${jumboCls}">${highlightMentionsHtml(formatMessageMarkdown(replyText), state.user)}</div>`;
   } else if (!encAttachmentDesc && dec.plaintext) {
     const emojiCount = countStandaloneEmojis(dec.plaintext);
     const jumboCls = emojiCount === 1 ? ' jumbo-1' : (emojiCount > 1 ? ' jumbo-2' : '');
-    bodyHtml = `<div class="bubble-text${jumboCls}">${formatMessageMarkdown(dec.plaintext)}</div>`;
+    bodyHtml = `<div class="bubble-text${jumboCls}">${highlightMentionsHtml(formatMessageMarkdown(dec.plaintext), state.user)}</div>`;
   }
 
   const starHtml = state.starredIds.has(m.id) ? '<span class="star-mark">★</span>' : '';
@@ -6849,13 +6983,75 @@ function setupEventDelegation() {
         showAppToast(state.mediaViewOnceNext ? 'Medya tek seferlik (1x) gönderilecek.' : 'Tek seferlik medya kapatıldı.');
         return;
       }
+      case 'rotate-pending-media': {
+        state.pendingMediaRotateDeg = ((state.pendingMediaRotateDeg || 0) + 90) % 360;
+        const img = document.querySelector('#media-preview-stage img');
+        if (img) img.style.transform = `rotate(${state.pendingMediaRotateDeg}deg)`;
+        return;
+      }
+      case 'toggle-media-hd': {
+        state.pendingMediaHd = !state.pendingMediaHd;
+        const hdBtn = document.getElementById('media-hd-btn');
+        if (hdBtn) {
+          hdBtn.classList.toggle('active', state.pendingMediaHd);
+          hdBtn.setAttribute('aria-pressed', String(state.pendingMediaHd));
+          hdBtn.textContent = state.pendingMediaHd ? 'HD: Açık' : 'HD: Kapalı (Hızlı)';
+        }
+        return;
+      }
+      case 'ci-gallery-tab': {
+        state.ciGalleryTab = arg || 'media';
+        if (state.quickActionRoomId) openChatInfo(state.quickActionRoomId);
+        return;
+      }
+      case 'accept-mention-ac': return acceptMentionAutocomplete(arg);
+      case 'group-toggle-announcement': {
+        const [roomId, nextFlag] = String(arg || '').split('|');
+        try {
+          await apiFetch('/api/rooms', { method: 'POST', body: { action: 'set_announcement_mode', room_id: roomId, only_admins: nextFlag === '1' } });
+          showAppToast(nextFlag === '1' ? 'Duyuru modu açıldı (yalnızca yöneticiler).' : 'Duyuru modu kapatıldı.');
+          loadGroupAdminPanel(roomId);
+        } catch (err) { showAppToast(err.message, true); }
+        return;
+      }
+      case 'group-rotate-invite': {
+        try {
+          const r = await apiFetch('/api/rooms', { method: 'POST', body: { action: 'rotate_invite_code', room_id: arg } });
+          if (r?.invite_url) {
+            await navigator.clipboard?.writeText?.(r.invite_url).catch(() => {});
+            showAppToast('Grup davet linki oluşturuldu ve kopyalandı ✓');
+          }
+          loadGroupAdminPanel(arg);
+        } catch (err) { showAppToast(err.message, true); }
+        return;
+      }
+      case 'group-copy-invite': {
+        await navigator.clipboard?.writeText?.(arg).catch(() => {});
+        showAppToast('Grup davet linki kopyalandı ✓');
+        return;
+      }
+      case 'group-set-role': {
+        const [roomId, userId, role] = String(arg || '').split('|');
+        try {
+          await apiFetch('/api/rooms', { method: 'POST', body: { action: 'set_member_role', room_id: roomId, user_id: userId, role } });
+          showAppToast(role === 'admin' ? 'Kullanıcı yönetici yapıldı ✓' : 'Yönetici yetkisi kaldırıldı');
+          loadGroupAdminPanel(roomId);
+        } catch (err) { showAppToast(err.message, true); }
+        return;
+      }
       case 'confirm-send-media': {
-        const file = state.pendingMediaFile;
+        let file = state.pendingMediaFile;
         const type = state.pendingMediaType || 'file';
+        const rotateDeg = state.pendingMediaRotateDeg || 0;
+        const hd = Boolean(state.pendingMediaHd);
         const caption = document.getElementById('media-caption-input')?.value.trim() || '';
         const viewOnce = Boolean(state.mediaViewOnceNext);
         clearPendingMediaPreview();
         if (!file) return;
+        if (type === 'image') {
+          const res = await compressImageFile(file, { rotateDeg, hd });
+          file = res.file;
+        }
         await uploadAndSendAttachment(file, type, null, { viewOnce, caption: viewOnce ? caption : null });
         if (caption && !viewOnce) {
           document.getElementById('msg-input').value = caption;
@@ -7363,8 +7559,26 @@ function setupEventDelegation() {
       case 'dismiss-update-banner':
         document.getElementById('update-available-banner')?.classList.add('hidden');
         return;
+      case 'pause-voice': {
+        const rec = state.mediaRecorder;
+        if (!rec) return;
+        const hintEl = document.getElementById('voice-rec-hint');
+        if (rec.state === 'recording' && typeof rec.pause === 'function') {
+          rec.pause();
+          state.voiceRecPausedAt = Date.now();
+          if (hintEl) hintEl.textContent = 'Duraklatıldı';
+        } else if (rec.state === 'paused' && typeof rec.resume === 'function') {
+          if (state.voiceRecPausedAt && state.voiceRecStartedAt) {
+            state.voiceRecStartedAt += (Date.now() - state.voiceRecPausedAt);
+          }
+          state.voiceRecPausedAt = 0;
+          rec.resume();
+          if (hintEl) hintEl.textContent = 'Kaydediliyor...';
+        }
+        return;
+      }
       case 'cancel-voice': {
-        if (state.mediaRecorder?.state === 'recording') {
+        if (state.mediaRecorder?.state === 'recording' || state.mediaRecorder?.state === 'paused') {
           state.voiceRecCancelled = true;
           state.mediaRecorder.stop();
         }
@@ -7374,7 +7588,7 @@ function setupEventDelegation() {
       }
       case 'toggle-voice': {
         if (!state.activeRoom) { showAppToast('Önce bir sohbet seçin.'); return; }
-        if (state.mediaRecorder?.state === 'recording') {
+        if (state.mediaRecorder?.state === 'recording' || state.mediaRecorder?.state === 'paused') {
           state.voiceRecCancelled = false;
           try { if (typeof state.mediaRecorder.requestData === 'function') state.mediaRecorder.requestData(); } catch { /* noop */ }
           state.mediaRecorder.stop();

@@ -647,7 +647,10 @@
         <span class="voice-rec-dot" aria-hidden="true"></span>
         <span id="voice-rec-timer" class="mono voice-rec-timer">00:00</span>
         <div class="voice-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
-        <span class="voice-rec-hint">Kaydediliyor...</span>
+        <span id="voice-rec-hint" class="voice-rec-hint">Kaydediliyor...</span>
+        <button type="button" id="btn-voice-pause" class="icon-btn ghost" aria-label="Kaydı duraklat veya devam ettir" title="Duraklat / Devam et" data-action="pause-voice">
+          <svg class="icon" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+        </button>
         <button type="button" class="send-btn" aria-label="Sesli mesajı gönder" data-action="toggle-voice">
           <svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px;stroke:#0b141a;"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
         </button>
@@ -1205,6 +1208,10 @@
     <div class="sheet-title">Şifreli Medya Gönder</div>
     <div class="sheet-sub" id="media-preview-meta"></div>
     <div id="media-preview-stage" class="media-preview-stage"></div>
+    <div id="media-image-tools" class="media-img-tools hidden">
+      <button type="button" class="wp-pill-btn" data-action="rotate-pending-media" title="Fotoğrafı 90 derece döndür">↻ 90° Döndür</button>
+      <button type="button" id="media-hd-btn" class="wp-pill-btn" aria-pressed="false" data-action="toggle-media-hd" title="Standart sıkıştırma veya HD kalite">HD: Kapalı (Hızlı)</button>
+    </div>
     <label class="field-label" for="media-caption-input">Açıklama / Başlık (isteğe bağlı)</label>
     <div style="display:flex; gap:8px; align-items:center;">
       <input type="text" id="media-caption-input" placeholder="Bir açıklama ekle..." maxlength="400" style="flex:1;">

@@ -2437,3 +2437,97 @@ body.theme-light .incoming-call-banner {
 }
 .shield-curtain-title { font-size: 16px; font-weight: 700; color: var(--text); }
 .shield-curtain-sub { font-size: 13px; color: var(--muted); line-height: 1.45; }
+
+/* === v26.3 Daily Ergonomics: Mentions, 3-Tab Gallery, Image Tools & Group Admin === */
+.msg-mention {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: rgba(91, 140, 255, 0.16);
+  color: var(--cyan, #5b8cff);
+  font-weight: 600;
+}
+.msg-mention-me {
+  background: rgba(245, 158, 11, 0.24);
+  color: var(--amber, #f59e0b);
+}
+.media-img-tools {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin: 8px 0 4px;
+}
+.ci-gallery-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.ci-gallery-tab {
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ci-gallery-tab.active {
+  background: var(--accent, #5b8cff);
+  color: var(--accent-fg, #fff);
+  border-color: transparent;
+}
+.ci-media-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.ci-media-thumb {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--surface-2, rgba(255,255,255,0.04));
+  color: var(--text);
+  font-size: 11px;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ci-media-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ci-list-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ci-doc-row, .ci-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, rgba(255,255,255,0.03));
+  color: var(--text);
+  text-decoration: none;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.ci-role-badge {
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(91, 140, 255, 0.16);
+  color: var(--cyan, #5b8cff);
+  font-weight: 600;
+}
