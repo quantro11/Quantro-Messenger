@@ -27,6 +27,7 @@ const SHELL_ASSETS = [
   '/js/pro-features.js',
   '/js/chat-features.js',
   '/js/chat-ergonomics.js',
+  '/js/cloud-key-vault.js',
   '/js/emoji-data.js',
   '/js/app.js',
   '/assets/icon.svg',

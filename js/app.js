@@ -73,6 +73,10 @@ import {
   matchMentionQuery,
 } from './chat-ergonomics.js';
 import {
+  decryptKeyBackupFromCloud,
+  encryptKeyBackupForCloud,
+} from './cloud-key-vault.js';
+import {
   ALL_EMOJI_CATEGORIES,
   DEFAULT_QUICK_REACTIONS,
   SKIN_TONES,
@@ -2263,6 +2267,7 @@ async function enterMainScreen() {
   const qs = new URLSearchParams(window.location.search);
   const deepRoomId = qs.get('room');
   const deepInvite = qs.get('invite');
+  const deepJoinCode = qs.get('join');
   const deepDraft = qs.get('draft');
   const deepAcceptCall = qs.get('accept_call');
 
@@ -2291,6 +2296,24 @@ async function enterMainScreen() {
       roomsPromise.then(() => {
         redeemEphemeralInvite(deepInvite);
         try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+      }).catch(() => {});
+    }
+    if (deepJoinCode) {
+      roomsPromise.then(async () => {
+        try {
+          const cleanCode = String(deepJoinCode).replace(/[^a-fA-F0-9]/g, '').slice(0, 48);
+          if (cleanCode.length >= 12) {
+            const joined = await apiFetch('/api/rooms', { method: 'POST', body: { action: 'join_by_invite', code: cleanCode } });
+            await loadRooms();
+            const targetRoom = state.rooms.find((x) => x.room_id === joined?.room_id);
+            if (targetRoom) openRoom(targetRoom);
+            showAppToast('Grup davet linkiyle sohbete katıldınız ✓');
+          }
+        } catch (err) {
+          showAppToast(err.message || 'Grup davet linki geçersiz veya sıfırlanmış.', true);
+        } finally {
+          try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ }
+        }
       }).catch(() => {});
     }
     apiFetch('/api/rooms?resource=lists').then((r) => { state.contactLists = r.lists || []; renderListFilterRow(); }).catch(() => {});
@@ -7516,6 +7539,73 @@ function setupEventDelegation() {
         state.qrsa.identity = await importIdentityBackup(parsed);
         await vaultSet('rsa_identity_v6', parsed);
         document.getElementById('qrsa-settings-status').textContent = 'Anahtar yüklendi ✓';
+        return;
+      }
+      case 'cloud-vault-save': {
+        const pass = document.getElementById('cloud-vault-pass')?.value || '';
+        const statusEl = document.getElementById('cloud-vault-status');
+        if (pass.length < 8) { showAppToast('Kurtarma parolası en az 8 karakter olmalıdır.', true); return; }
+        if (!state.qrsa.identity || state.qrsa.identity.encKeyPair?.privateKey?.extractable === false) {
+          showAppToast('Bu cihazdaki anahtar non-extractable koruma altında; yeni cihaz aktarımı için Ayarlar → Cihaz Aktarımı kullanın.');
+          return;
+        }
+        try {
+          if (statusEl) statusEl.textContent = 'Anahtarınız tarayıcıda şifreleniyor (310K PBKDF2)...';
+          const backup = await exportIdentityBackup(state.qrsa.identity);
+          const envelope = await encryptKeyBackupForCloud(backup, pass);
+          if (!state.demoMode) {
+            await apiFetch('/api/settings', { method: 'POST', body: { action: 'save_key_backup', envelope } });
+          } else {
+            await vaultSet('demo_cloud_key_backup', envelope);
+          }
+          if (statusEl) statusEl.textContent = 'Şifreli bulut anahtar yedeği kaydedildi ✓';
+          showAppToast('Şifreli bulut anahtar yedeğiniz oluşturuldu ✓');
+        } catch (err) {
+          if (statusEl) statusEl.textContent = err.message;
+          showAppToast(err.message, true);
+        }
+        return;
+      }
+      case 'cloud-vault-restore': {
+        const pass = document.getElementById('cloud-vault-pass')?.value || '';
+        const statusEl = document.getElementById('cloud-vault-status');
+        if (pass.length < 8) { showAppToast('Kurtarma parolanızı girin (en az 8 karakter).', true); return; }
+        try {
+          if (statusEl) statusEl.textContent = 'Şifreli yedek indiriliyor ve çözülüyor...';
+          const envelope = state.demoMode
+            ? await vaultGet('demo_cloud_key_backup')
+            : (await apiFetch('/api/settings?resource=key_backup'))?.backup?.encrypted_blob;
+          if (!envelope) {
+            if (statusEl) statusEl.textContent = 'Kayıtlı bulut anahtar yedeği bulunamadı.';
+            showAppToast('Kayıtlı bulut anahtar yedeği bulunamadı.', true);
+            return;
+          }
+          const decrypted = await decryptKeyBackupFromCloud(envelope, pass);
+          state.qrsa.identity = await importIdentityBackup(decrypted);
+          await vaultSet('rsa_identity_v6', decrypted);
+          if (statusEl) statusEl.textContent = 'E2EE anahtarlarınız buluttan başarıyla geri yüklendi ✓';
+          showAppToast('Anahtarlarınız geri yüklendi ✓');
+        } catch (err) {
+          if (statusEl) statusEl.textContent = err.message;
+          showAppToast(err.message, true);
+        }
+        return;
+      }
+      case 'cloud-vault-delete': {
+        const ok = await showConfirmDialog('Bulut anahtar yedeğini sil', 'Sunucudaki şifreli anahtar yedeğiniz kalıcı olarak silinecek. Devam edilsin mi?', 'Sil', true);
+        if (!ok) return;
+        try {
+          if (!state.demoMode) {
+            await apiFetch('/api/settings', { method: 'POST', body: { action: 'delete_key_backup' } });
+          } else {
+            await vaultSet('demo_cloud_key_backup', null);
+          }
+          const statusEl = document.getElementById('cloud-vault-status');
+          if (statusEl) statusEl.textContent = 'Bulut anahtar yedeği silindi.';
+          showAppToast('Bulut yedeği silindi.');
+        } catch (err) {
+          showAppToast(err.message, true);
+        }
         return;
       }
       case 'save-acc-name': {

@@ -24,6 +24,53 @@ const VALID_SCOPES = new Set(['everyone', 'contacts', 'private']);
 const VALID_FEEDBACK_CATS = new Set(['bug', 'security', 'feature', 'account', 'other']);
 const VALID_ABUSE_REASONS = new Set(['spam', 'harassment', 'impersonation', 'malware', 'illegal', 'other']);
 
+export function isSafePreviewUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    if (u.port && u.port !== '443') return false;
+    const host = u.hostname.toLowerCase();
+    if (!host || !host.includes('.') || host.includes(':')) return false;
+    if (/^[\d.]+$/.test(host)) return false; // Block all raw IPv4 literals (127.x, 10.x, 169.254.x, 192.168.x, etc.)
+    if (
+      host === 'localhost'
+      || host.endsWith('.localhost')
+      || host.endsWith('.local')
+      || host.endsWith('.internal')
+      || host.endsWith('.lan')
+      || host.endsWith('.arpa')
+    ) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function extractMetaPreview(html, urlObj) {
+  const clean = (s, max) => String(s || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+  const ogTitle = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']{1,200})["']/i)?.[1]
+    || html.match(/<meta[^>]+content=["']([^"']{1,200})["'][^>]+property=["']og:title["']/i)?.[1];
+  const docTitle = html.match(/<title[^>]*>([^<]{1,200})<\/title>/i)?.[1];
+  const ogDesc = html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']{1,300})["']/i)?.[1]
+    || html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']{1,300})["']/i)?.[1];
+  return {
+    url: urlObj.toString(),
+    host: urlObj.hostname,
+    title: clean(ogTitle || docTitle || urlObj.hostname, 120),
+    description: clean(ogDesc || '', 180),
+  };
+}
+
 function isHttpsRequest(req) {
   return req.headers?.['x-forwarded-proto'] === 'https' || process.env.VERCEL === '1';
 }
@@ -75,6 +122,34 @@ export default async function handler(req, res) {
       }
       return res.status(200).json({ ok: true, recorded: true });
     }
+    if (preBody?.action === 'link_preview') {
+      const rawUrl = String(preBody.url || '').trim();
+      if (!isSafePreviewUrl(rawUrl)) {
+        return res.status(400).json({ ok: false, error: 'Yalnızca güvenli herkese açık HTTPS bağlantıları önizlenebilir.' });
+      }
+      try {
+        const urlObj = new URL(rawUrl);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3000);
+        const resp = await fetch(urlObj.toString(), {
+          method: 'GET',
+          redirect: 'error',
+          headers: { 'User-Agent': 'QuantroLinkPreview/1.0 (+https://quantro-messenger.vercel.app)' },
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (!resp.ok) return res.status(200).json({ ok: true, preview: { url: urlObj.toString(), host: urlObj.hostname, title: urlObj.hostname, description: '' } });
+        const ct = String(resp.headers.get('content-type') || '').toLowerCase();
+        if (!ct.includes('text/html')) {
+          return res.status(200).json({ ok: true, preview: { url: urlObj.toString(), host: urlObj.hostname, title: urlObj.hostname, description: '' } });
+        }
+        const html = (await resp.text()).slice(0, 65536);
+        return res.status(200).json({ ok: true, preview: extractMetaPreview(html, urlObj) });
+      } catch {
+        const urlObj = new URL(rawUrl);
+        return res.status(200).json({ ok: true, preview: { url: urlObj.toString(), host: urlObj.hostname, title: urlObj.hostname, description: '' } });
+      }
+    }
   }
 
   if (!getSupabaseConfig().configured) return res.status(503).json({ ok: false, error: 'Veritabanı yapılandırılmadı' });
@@ -103,6 +178,10 @@ export default async function handler(req, res) {
       if (resource === 'account_export') {
         const data = await callSupabaseRpc('export_my_account_info', {}, token);
         return res.status(200).json({ ok: true, report: data });
+      }
+      if (resource === 'key_backup') {
+        const data = await callSupabaseRpc('get_my_key_backup', {}, token);
+        return res.status(200).json({ ok: true, backup: data || null });
       }
       return res.status(400).json({ ok: false, error: 'Geçersiz resource' });
     }
@@ -532,6 +611,28 @@ export default async function handler(req, res) {
         p_plan_tier: tier,
       }, token);
       return res.status(200).json({ ok: true, organization: org });
+    }
+
+    if (action === 'save_key_backup') {
+      const env = body.envelope;
+      if (!env || typeof env !== 'object' || env.v !== 1 || typeof env.salt !== 'string' || typeof env.iv !== 'string' || typeof env.ct !== 'string') {
+        return res.status(400).json({ ok: false, error: 'Geçersiz şifreli anahtar yedeği biçimi.' });
+      }
+      const serialized = JSON.stringify(env);
+      if (serialized.length > 48_000) {
+        return res.status(413).json({ ok: false, error: 'Şifreli anahtar yedeği boyut sınırını aşıyor.' });
+      }
+      const fp = String(env.fp || 'unknown').replace(/[^a-zA-Z0-9:_-]/g, '').slice(0, 128) || 'unknown';
+      const updatedAt = await callSupabaseRpc('upsert_my_key_backup', {
+        p_encrypted_blob: env,
+        p_fingerprint: fp,
+      }, token);
+      return res.status(200).json({ ok: true, updated_at: updatedAt, fingerprint: fp });
+    }
+
+    if (action === 'delete_key_backup') {
+      await callSupabaseRpc('delete_my_key_backup', {}, token);
+      return res.status(200).json({ ok: true, deleted: true });
     }
 
     return res.status(400).json({ ok: false, error: 'Geçersiz action' });

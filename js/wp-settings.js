@@ -1872,6 +1872,18 @@ export function createWhatsAppSettingsController(ctx) {
           <strong>Cihaz Değişikliği & Anahtar Yedeği</strong>
           <div class="wp-t-sub">Uçtan uca şifreleme anahtarlarınız yalnızca bu cihazda saklanır. Telefon değiştirir veya tarayıcı verilerini temizlerseniz eski mesajlarınızı okuyabilmek için anahtar yedeğinizi indirip güvenli bir yerde saklayın.</div>
         </div>
+        <div class="q-card" style="margin-bottom:14px;">
+          <div class="q-card-title"><span>Şifreli Bulut Anahtar Yedeği</span><span class="wp-badge ok">Zero-Knowledge</span></div>
+          <p class="hint" style="margin:6px 0 8px;">Anahtarınız tarayıcınızda 310.000 turlu PBKDF2-SHA256 + AES-256-GCM ile şifrelenir. Sunucu parolanızı veya özel anahtarınızı asla göremez.</p>
+          <label class="field-label" for="cloud-vault-pass">Kurtarma Parolası (en az 8 karakter)</label>
+          <input type="password" id="cloud-vault-pass" minlength="8" maxlength="128" autocomplete="new-password" placeholder="Güçlü bir kurtarma parolası girin">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+            <button type="button" class="btn btn-primary" style="margin-top:0; flex:1;" data-action="cloud-vault-save">Buluta Yedekle</button>
+            <button type="button" class="btn btn-secondary" style="margin-top:0; flex:1;" data-action="cloud-vault-restore">Buluttan Geri Yükle</button>
+          </div>
+          <button type="button" class="link-btn" style="color:var(--danger); margin-top:8px;" data-action="cloud-vault-delete">Bulut Yedeğini Sil</button>
+          <div id="cloud-vault-status" class="hint" style="margin-top:6px;"></div>
+        </div>
         <h3>RSA Anahtar Boyutu</h3>
         <div class="choice-row">
           <button type="button" class="${bits === 4096 ? 'active' : ''}" data-action="switch-rsa" data-arg="4096">4096-bit</button>
