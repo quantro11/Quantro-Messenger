@@ -1,5 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
 
 import {
   buildLiveLocationPayload,
@@ -73,5 +78,17 @@ describe('Quantro v26.5 — Link Previews, Live Location & Group Conference Call
     assert.equal(mgr.active, false);
     assert.equal(lastList.length, 0);
     assert.ok(signals.some((s) => s.signal_type === 'hangup' && s.payload?.groupMesh === true));
+  });
+
+  it('Windows desktop .exe binary is a valid PE executable matching SHA-256 in releases/latest.json', () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'releases', 'latest.json'), 'utf8'));
+    assert.ok(manifest.windows?.sha256?.length === 64);
+    const exePath = path.join(ROOT, 'downloads', 'quantro-messenger-latest.exe');
+    const bytes = fs.readFileSync(exePath);
+    assert.equal(bytes[0], 0x4d); // 'M'
+    assert.equal(bytes[1], 0x5a); // 'Z'
+    const actualSha = crypto.createHash('sha256').update(bytes).digest('hex');
+    assert.equal(actualSha, manifest.windows.sha256);
+    assert.equal(bytes.length, manifest.windows.size_bytes);
   });
 });

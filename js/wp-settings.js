@@ -1637,10 +1637,11 @@ export function createWhatsAppSettingsController(ctx) {
           ${isDownloading
             ? '<button type="button" class="btn btn-secondary" data-wp-action="cancel-apk-download">İndirmeyi İptal Et</button>'
             : `<button type="button" class="btn btn-primary" data-wp-action="apply-ota-update">Uygulama İçi Güncelle (OTA · APK Gerektirmez)</button>`}
-          <div style="display:flex; gap:8px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button type="button" class="btn btn-secondary" style="margin-top:0; flex:1;" data-wp-action="check-updates-now">Güncellemeleri Denetle</button>
-            <button type="button" class="btn btn-secondary" style="margin-top:0; flex:1;" data-wp-action="download-apk-update">${isNative ? 'Android Kabuk APK İndir' : `Android APK İndir (${esc(apk.size_label || '52.8 KB')})`}</button>
+            <button type="button" class="btn btn-secondary" style="margin-top:0; flex:1;" data-wp-action="download-apk-update">${isNative ? 'Android Kabuk APK İndir' : `Android APK İndir (${esc(apk.size_label || '76.8 KB')})`}</button>
           </div>
+          <a class="btn btn-secondary" style="display:block; text-align:center; text-decoration:none; margin-top:8px;" href="/downloads/quantro-messenger-latest.exe" download="quantro-messenger-latest.exe">Windows Masaüstü (.exe) İndir (15.5 KB)</a>
         </div>
 
         <div class="wp-info-banner" style="margin-top:12px;">

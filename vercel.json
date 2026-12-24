@@ -48,6 +48,16 @@
       ]
     },
     {
+      "source": "/downloads/(.*).exe",
+      "headers": [
+        { "key": "Content-Type", "value": "application/vnd.microsoft.portable-executable" },
+        { "key": "Content-Disposition", "value": "attachment" },
+        { "key": "Access-Control-Allow-Origin", "value": "*" },
+        { "key": "Cache-Control", "value": "public, max-age=300, must-revalidate" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" }
+      ]
+    },
+    {
       "source": "/releases/latest.json",
       "headers": [
         { "key": "Access-Control-Allow-Origin", "value": "*" },

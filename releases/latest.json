@@ -22,6 +22,15 @@
       "APK Signature v3"
     ]
   },
+  "windows": {
+    "filename": "quantro-messenger-v26.5.0.exe",
+    "url": "/downloads/quantro-messenger-v26.5.0.exe",
+    "latest_url": "/downloads/quantro-messenger-latest.exe",
+    "size_bytes": 15872,
+    "size_label": "15.5 KB",
+    "sha256": "05bb1d28ce87b9602c981227d2ade05babe0fc2067fbdaf09eb9d5f459ef6418",
+    "min_windows": "Windows 10 / 11 (64-bit)"
+  },
   "web": {
     "version": "26.1.0",
     "sw_cache": "quantro-messenger-v26.1.0"
