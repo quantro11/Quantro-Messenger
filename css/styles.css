@@ -2621,3 +2621,18 @@ body.theme-light .incoming-call-banner {
   font-size: 11.5px;
   font-weight: 600;
 }
+
+/* === v26.6 Desktop Split-View & Filter Chip Scroll Polish === */
+.list-filter-row {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding-right: 16px;
+}
+.list-filter-row::-webkit-scrollbar {
+  display: none;
+}
+@media (min-width: 821px) {
+  .room-header .back {
+    display: none !important;
+  }
+}
