@@ -37,20 +37,20 @@ foreach ($t in $Targets) {
     [System.Drawing.Color]::FromArgb(255, 9, 11, 16),
     45.0
   )
-  $rimPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(46, 255, 255, 255), [Math]::Max(1.0, $sz * 0.012))
+  $rimPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(46, 255, 255, 255), [float]([Math]::Max(1.0, $sz * 0.012)))
   $g.FillPath($bgBrush, $sq)
   $g.DrawPath($rimPen, $sq)
 
-  $ringPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 248, 250, 252), $sz * 0.102)
-  $g.DrawEllipse($ringPen, $sz * 0.281, $sz * 0.281, $sz * 0.438, $sz * 0.438)
+  $ringPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 248, 250, 252), [float]($sz * 0.102))
+  $g.DrawEllipse($ringPen, [float]($sz * 0.281), [float]($sz * 0.281), [float]($sz * 0.438), [float]($sz * 0.438))
 
-  $cutPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 9, 11, 16), $sz * 0.11)
-  $g.DrawLine($cutPen, $sz * 0.555, $sz * 0.555, $sz * 0.742, $sz * 0.742)
+  $cutPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 9, 11, 16), [float]($sz * 0.11))
+  $g.DrawLine($cutPen, [float]($sz * 0.555), [float]($sz * 0.555), [float]($sz * 0.742), [float]($sz * 0.742))
 
-  $tailPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 248, 250, 252), $sz * 0.094)
+  $tailPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 248, 250, 252), [float]($sz * 0.094))
   $tailPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
   $tailPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-  $g.DrawLine($tailPen, $sz * 0.57, $sz * 0.57, $sz * 0.734, $sz * 0.734)
+  $g.DrawLine($tailPen, [float]($sz * 0.57), [float]($sz * 0.57), [float]($sz * 0.734), [float]($sz * 0.734))
 
   $outPath = Join-Path $Root "android\res\$($t.dir)\ic_launcher.png"
   $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
