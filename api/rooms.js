@@ -97,7 +97,7 @@ export default async function handler(req, res) {
       return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
     }
 
-    const body = parseJsonBody(req, 16384);
+    const body = parseJsonBody(req, 96_000);
     const { action } = body;
 
     if (action === 'touch_presence') {
@@ -295,10 +295,33 @@ export default async function handler(req, res) {
 
     if (action === 'match_device_contacts') {
       const rawPhones = Array.isArray(body.phones) ? body.phones : [];
-      const phones = Array.from(new Set(rawPhones.map(validatePhone).filter(Boolean))).slice(0, 200);
+      const phones = Array.from(new Set(rawPhones.map(validatePhone).filter(Boolean))).slice(0, 500);
       if (!phones.length) return res.status(200).json({ ok: true, matches: [] });
       const data = await callSupabaseRpc('match_registered_phones', { p_phones: phones }, token);
       return res.status(200).json({ ok: true, matches: Array.isArray(data) ? data : [] });
+    }
+
+    if (action === 'contacts_bulk_sync') {
+      const rawList = Array.isArray(body.contacts) ? body.contacts : [];
+      const seen = new Set();
+      const cleanContacts = [];
+      for (const item of rawList) {
+        if (cleanContacts.length >= 500) break;
+        const phone = validatePhone(item?.phone);
+        if (!phone || seen.has(phone)) continue;
+        seen.add(phone);
+        const name = String(item?.name || phone).replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 48) || phone;
+        cleanContacts.push({ phone, name });
+      }
+      if (!cleanContacts.length) {
+        return res.status(200).json({ ok: true, synced_count: 0, matches: [] });
+      }
+      const data = await callSupabaseRpc('bulk_sync_my_contacts', { p_contacts: cleanContacts }, token);
+      return res.status(200).json({
+        ok: true,
+        synced_count: cleanContacts.length,
+        matches: Array.isArray(data) ? data : [],
+      });
     }
 
     if (action === 'list_create') {

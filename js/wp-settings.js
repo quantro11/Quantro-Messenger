@@ -1908,19 +1908,21 @@ export function createWhatsAppSettingsController(ctx) {
       const cachedDevice = Array.isArray(ctx.getCachedDeviceContacts?.()) ? ctx.getCachedDeviceContacts() : [];
       box.innerHTML = `
         <div class="wp-card" style="margin-bottom:14px;">
-          <div class="wp-t-title" style="margin-bottom:4px;">Cihaz Rehberi</div>
-          <div class="wp-t-sub" style="margin-bottom:10px;">Telefonundaki kayıtlı kişilere eriş, Quantro kullananları bul ve yeni kişileri doğrudan cihaz rehberine kaydet.</div>
-          <button type="button" class="btn btn-secondary" data-wp-action="sync-device-contacts-wp">Telefon Rehberini Yükle</button>
+          <div class="wp-t-title" style="margin-bottom:4px;">Cihaz Rehberi Otomatik Eşitleme</div>
+          <div class="wp-t-sub" style="margin-bottom:10px;">Cihazındaki veya Google/iCloud rehber dosyasındaki (.vcf / .csv) tüm numaralar sisteme otomatik aktarılır ve Quantro kullananlar Gmail/kullanıcı adlarıyla eşleştirilir.</div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary" style="margin:0;flex:1;" data-wp-action="sync-device-contacts-wp">Rehberi Otomatik Aktar</button>
+            <button type="button" class="btn btn-secondary" style="margin:0;" data-wp-action="import-contacts-file-wp">.vcf / .csv İçe Aktar</button>
+          </div>
           <div id="wp-device-contacts-list" style="margin-top:10px;">
             ${cachedDevice.length ? cachedDevice.slice(0, 40).map((d) => `
               <div class="wp-device-row">
                 <div>
                   <div class="wp-t-title">${esc(d.name)} ${d.registered ? '<span class="wp-badge ok">Quantro</span>' : ''}</div>
-                  <div class="wp-t-sub">${esc(d.phone)}${d.username ? ' · @' + esc(d.username) : ''}</div>
+                  <div class="wp-t-sub">${esc(d.phone)}${d.username ? ' · @' + esc(d.username) : ''}${d.email ? ' · ' + esc(d.email) : ''}</div>
                 </div>
                 <div style="display:flex; gap:6px;">
                   ${d.registered ? `<button type="button" class="wp-pill-btn active" data-wp-action="chat-with-contact" data-arg="${esc(d.phone)}">Mesaj</button>` : ''}
-                  <button type="button" class="wp-pill-btn" data-wp-action="import-device-contact-wp" data-arg="${esc(d.phone)}|${esc(d.name)}">Ekle</button>
                 </div>
               </div>`).join('') : ''}
           </div>
@@ -1938,7 +1940,7 @@ export function createWhatsAppSettingsController(ctx) {
           <div class="wp-device-row">
             <div>
               <div class="wp-t-title">${esc(c.saved_name)} ${c.is_registered ? '<span class="wp-badge ok">Quantro</span>' : ''}</div>
-              <div class="wp-t-sub">${esc(c.phone)}</div>
+              <div class="wp-t-sub">${esc(c.phone)}${c.username ? ' · @' + esc(c.username) : ''}${c.email ? ' · ' + esc(c.email) : ''}</div>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               ${c.is_registered ? `<button type="button" class="wp-pill-btn active" data-wp-action="chat-with-contact" data-arg="${esc(c.phone)}">Mesaj</button>` : ''}
@@ -2454,12 +2456,23 @@ export function createWhatsAppSettingsController(ctx) {
           return;
         }
         try {
-          toast('Telefon rehberi okunuyor...');
+          toast('Rehber okunuyor ve sisteme aktarılıyor...');
           const list = await ctx.loadDeviceContacts();
-          toast(list.length ? `${list.length} kişi cihaz rehberinden yüklendi.` : 'Eşleşen geçerli numara bulunamadı.');
+          toast(list.length ? `${list.length} kişi sisteme otomatik kaydedildi ve eşleştirildi.` : 'Aktarılacak geçerli numara bulunamadı.');
           return renderRoute('contacts');
         } catch (err) {
           toast(err?.message || 'Cihaz rehberine erişilemedi.', true);
+          return;
+        }
+      }
+      case 'import-contacts-file-wp': {
+        if (typeof ctx.loadDeviceContacts !== 'function') return;
+        try {
+          const list = await ctx.loadDeviceContacts({ forceFilePicker: true });
+          toast(list.length ? `${list.length} kişi dosyadan sisteme aktarıldı.` : 'Dosyada geçerli numara bulunamadı.');
+          return renderRoute('contacts');
+        } catch (err) {
+          toast(err?.message || 'Rehber dosyası içe aktarılamadı.', true);
           return;
         }
       }

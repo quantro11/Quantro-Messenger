@@ -40,6 +40,7 @@ import { applyMessageClustering, pruneOffscreenMessages, rebuildDateDividers as 
 import { avatarToneIndex, escapeHtml, initialOf, isLightHex, normalizeTrPhone } from './format-utils.js';
 import { HighScaleRealtimeClient } from './realtime-client.js';
 import { createInitialState } from './state-factory.js';
+import { dedupeContactBatch, parseGoogleCsvContacts, parseVcardContacts } from './contacts-sync.js';
 import {
   STORY_MAX_VOICE_SECONDS,
   STORY_PALETTES,
@@ -734,9 +735,99 @@ let resetOtpCooldownTimer = null;
 
 let cachedDeviceContacts = [];
 
-async function fetchDeviceContactsWithMatches() {
+async function pickContactsFileFallback() {
+  return new Promise((resolve, reject) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = '.vcf,.vcard,.csv,text/vcard,text/csv';
+    inp.style.display = 'none';
+    document.body.appendChild(inp);
+    let settled = false;
+    const cleanup = () => { try { inp.remove(); } catch { /* ignore */ } };
+    inp.addEventListener('change', async () => {
+      if (settled) return;
+      settled = true;
+      const file = inp.files?.[0];
+      cleanup();
+      if (!file) { resolve([]); return; }
+      try {
+        const text = await file.text();
+        const isCsv = /\.csv$/i.test(file.name) || (!/BEGIN:VCARD/i.test(text) && text.includes(','));
+        const parsed = isCsv ? parseGoogleCsvContacts(text) : parseVcardContacts(text);
+        resolve(parsed);
+      } catch (err) {
+        reject(new Error(err?.message || 'Rehber dosyası okunamadı.'));
+      }
+    });
+    inp.addEventListener('cancel', () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve([]);
+    });
+    inp.click();
+  });
+}
+
+async function syncContactsBatchToSystem(rawContacts = []) {
+  const deduped = dedupeContactBatch(rawContacts);
+  const list = deduped.map((c) => ({
+    name: c.name,
+    phone: c.phone,
+    email: c.email || '',
+    registered: false,
+    username: '',
+  }));
+
+  if (!state.demoMode && list.length) {
+    try {
+      // Automatically bulk-save ALL contacts into user_contacts AND match registered Quantro users (with Gmail)
+      const syncRes = await apiFetch('/api/rooms', {
+        method: 'POST',
+        body: {
+          action: 'contacts_bulk_sync',
+          contacts: list.slice(0, 500).map((c) => ({ name: c.name, phone: c.phone })),
+        },
+      });
+      const byPhone = new Map((syncRes?.matches || []).map((m) => [m.phone, m]));
+      for (const item of list) {
+        const m = byPhone.get(item.phone);
+        if (m) {
+          item.registered = true;
+          item.username = m.username || '';
+          if (m.email) item.email = m.email;
+          if (m.display_name && item.name === item.phone) item.name = m.display_name;
+        }
+      }
+    } catch {
+      // Graceful fallback to match_device_contacts if v34 RPC not yet applied
+      try {
+        const mRes = await apiFetch('/api/rooms', {
+          method: 'POST',
+          body: { action: 'match_device_contacts', phones: list.slice(0, 500).map((c) => c.phone) },
+        });
+        const byPhone = new Map((mRes?.matches || []).map((m) => [m.phone, m]));
+        for (const item of list) {
+          const m = byPhone.get(item.phone);
+          if (m) {
+            item.registered = true;
+            item.username = m.username || '';
+            if (m.email) item.email = m.email;
+            if (m.display_name && item.name === item.phone) item.name = m.display_name;
+          }
+        }
+      } catch { /* non-fatal */ }
+    }
+  }
+
+  list.sort((a, b) => (Number(b.registered) - Number(a.registered)) || a.name.localeCompare(b.name, 'tr'));
+  cachedDeviceContacts = list;
+  return list;
+}
+
+async function fetchDeviceContactsWithMatches({ forceFilePicker = false } = {}) {
   let rawContacts = [];
-  if (typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.requestDeviceContacts === 'function') {
+  if (!forceFilePicker && typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.requestDeviceContacts === 'function') {
     rawContacts = await new Promise((resolve, reject) => {
       let settled = false;
       const timer = setTimeout(() => {
@@ -754,49 +845,28 @@ async function fetchDeviceContactsWithMatches() {
       window.addEventListener('quantro-device-contacts', onEvt);
       window.QuantroAndroid.requestDeviceContacts();
     });
-  } else if (typeof navigator !== 'undefined' && navigator.contacts && typeof navigator.contacts.select === 'function') {
-    const picked = await navigator.contacts.select(['name', 'tel'], { multiple: true });
+  } else if (!forceFilePicker && typeof navigator !== 'undefined' && navigator.contacts && typeof navigator.contacts.select === 'function') {
+    const props = ['name', 'tel'];
+    try {
+      const supported = typeof navigator.contacts.getProperties === 'function' ? await navigator.contacts.getProperties() : [];
+      if (Array.isArray(supported) && supported.includes('email')) props.push('email');
+    } catch { /* ignore */ }
+    const picked = await navigator.contacts.select(props, { multiple: true });
     for (const item of (picked || [])) {
       const displayName = (Array.isArray(item.name) ? item.name[0] : item.name) || '';
+      const email = (Array.isArray(item.email) ? item.email[0] : item.email) || '';
       const tels = Array.isArray(item.tel) ? item.tel : [item.tel];
       for (const t of tels) {
         const norm = normalizeTrPhone(t);
-        if (norm) rawContacts.push({ name: String(displayName || norm).trim().slice(0, 40), phone: norm });
+        if (norm) rawContacts.push({ name: String(displayName || norm).trim().slice(0, 48), phone: norm, email });
       }
     }
   } else {
-    throw new Error('Cihaz rehberi doğrudan Android uygulamasında veya desteklenen mobil tarayıcılarda erişilebilir.');
+    // Universal fallback for Desktop / iOS / Firefox / Edge: import standard .vcf (iCloud/Android) or .csv (Google Contacts)
+    rawContacts = await pickContactsFileFallback();
   }
 
-  const dedup = new Map();
-  for (const c of rawContacts) {
-    const norm = normalizeTrPhone(c?.phone);
-    if (!norm || dedup.has(norm)) continue;
-    dedup.set(norm, { name: String(c?.name || norm).trim().slice(0, 40), phone: norm, registered: false, username: '' });
-  }
-  const list = Array.from(dedup.values());
-
-  if (!state.demoMode && list.length) {
-    try {
-      const mRes = await apiFetch('/api/rooms', {
-        method: 'POST',
-        body: { action: 'match_device_contacts', phones: list.slice(0, 200).map((c) => c.phone) },
-      });
-      const byPhone = new Map((mRes?.matches || []).map((m) => [m.phone, m]));
-      for (const item of list) {
-        const m = byPhone.get(item.phone);
-        if (m) {
-          item.registered = true;
-          item.username = m.username || '';
-          if (m.display_name && item.name === item.phone) item.name = m.display_name;
-        }
-      }
-    } catch { /* non-fatal */ }
-  }
-
-  list.sort((a, b) => (Number(b.registered) - Number(a.registered)) || a.name.localeCompare(b.name, 'tr'));
-  cachedDeviceContacts = list;
-  return list;
+  return syncContactsBatchToSystem(rawContacts);
 }
 
 async function saveContactToPhoneBook(name, rawPhone, email = '') {
@@ -855,7 +925,7 @@ function renderNewChatDeviceContacts(filterQuery = '') {
   const statusEl = document.getElementById('nc-device-status');
   if (!listEl) return;
   const q = String(filterQuery || '').trim().toLowerCase();
-  const filtered = cachedDeviceContacts.filter((c) => !q || c.name.toLowerCase().includes(q) || c.phone.includes(q) || (c.username && c.username.toLowerCase().includes(q)));
+  const filtered = cachedDeviceContacts.filter((c) => !q || c.name.toLowerCase().includes(q) || c.phone.includes(q) || (c.username && c.username.toLowerCase().includes(q)) || (c.email && c.email.toLowerCase().includes(q)));
   listEl.textContent = '';
   if (statusEl) {
     const regCount = filtered.filter((c) => c.registered).length;
@@ -878,7 +948,10 @@ function renderNewChatDeviceContacts(filterQuery = '') {
     nameEl.textContent = c.name;
     const phoneEl = document.createElement('span');
     phoneEl.className = 'nc-dev-phone';
-    phoneEl.textContent = c.username ? `${c.phone} · @${c.username}` : c.phone;
+    const metaParts = [c.phone];
+    if (c.username) metaParts.push(`@${c.username}`);
+    if (c.email) metaParts.push(c.email);
+    phoneEl.textContent = metaParts.join(' · ');
     meta.appendChild(nameEl);
     meta.appendChild(phoneEl);
 
@@ -2460,6 +2533,16 @@ async function enterMainScreen() {
   vaultSet('sw_user_meta', { userId: state.user.id, displayName: state.user.display_name }).catch(() => {});
   // Automatically sync E2EE identity across all devices logged into this account
   syncAccountIdentityAcrossDevices().catch(() => {});
+  if (typeof window !== 'undefined' && window.QuantroAndroid && typeof window.QuantroAndroid.requestDeviceContacts === 'function') {
+    const lastSync = Number(localStorage.getItem('quantro_contacts_autosync_at') || 0);
+    if (!lastSync || (Date.now() - lastSync) > 6 * 3600 * 1000) {
+      fetchDeviceContactsWithMatches().then((synced) => {
+        if (synced?.length) {
+          try { localStorage.setItem('quantro_contacts_autosync_at', String(Date.now())); } catch { /* ignore */ }
+        }
+      }).catch(() => {});
+    }
+  }
 
   if (!state.demoMode) {
     const roomsPromise = !state.roomsLoadedOnce ? loadRooms() : Promise.resolve();
@@ -3842,6 +3925,7 @@ function openChatInfo(roomId) {
       <div style="font-size:13px;color:var(--muted);margin-top:2px;">
         ${r.is_direct ? `${r.other_username ? '@' + escapeHtml(r.other_username) + ' · ' : ''}${escapeHtml(r.other_phone || '')}` : 'Şifreli Grup Sohbeti'}
       </div>
+      ${r.is_direct && r.other_email ? `<div style="font-size:12.5px;color:var(--accent);margin-top:3px;">${escapeHtml(r.other_email)}</div>` : ''}
       ${r.other_about ? `<div style="font-size:12.5px;color:var(--muted);margin-top:6px;">${escapeHtml(r.other_about)}</div>` : ''}
       <div class="chat-info-actions">
         <button type="button" class="chat-info-act-btn" data-action="ci-call-audio">
@@ -5617,7 +5701,7 @@ function initWhatsAppSettings() {
       openInspector: () => openQuantumInspector(),
       openAvatarViewer: (opts) => openAvatarViewer(opts),
       enableWebPush: (opts) => ensureWebPushSubscription(opts),
-      loadDeviceContacts: () => fetchDeviceContactsWithMatches(),
+      loadDeviceContacts: (opts) => fetchDeviceContactsWithMatches(opts),
       getCachedDeviceContacts: () => cachedDeviceContacts,
       saveContactToDevice: (name, phone, email) => saveContactToPhoneBook(name, phone, email),
       linkGoogleAccount: () => launchGoogleLinkFlow(),
@@ -6941,7 +7025,8 @@ function setupEventDelegation() {
         if (!state.activeRoom) return;
         const r = state.activeRoom;
         const label = getRoomDisplayName(r);
-        const sub = r.is_direct ? `${r.other_username ? '@' + r.other_username + ' · ' : ''}${r.other_phone || ''}` : 'Grup Sohbeti';
+        const parts = [r.other_username ? '@' + r.other_username : '', r.other_phone || '', r.other_email || ''].filter(Boolean);
+        const sub = r.is_direct ? parts.join(' · ') : 'Grup Sohbeti';
         openAvatarViewer({ name: label, sub, avatarData: r.other_avatar || null });
         return;
       }
@@ -6950,7 +7035,8 @@ function setupEventDelegation() {
         const r = state.rooms.find((x) => x.room_id === state.quickActionRoomId) || state.activeRoom;
         if (!r) return;
         const label = getRoomDisplayName(r);
-        const sub = r.is_direct ? `${r.other_username ? '@' + r.other_username + ' · ' : ''}${r.other_phone || ''}` : 'Grup Sohbeti';
+        const parts = [r.other_username ? '@' + r.other_username : '', r.other_phone || '', r.other_email || ''].filter(Boolean);
+        const sub = r.is_direct ? parts.join(' · ') : 'Grup Sohbeti';
         openAvatarViewer({ name: label, sub, avatarData: r.other_avatar || null });
         return;
       }

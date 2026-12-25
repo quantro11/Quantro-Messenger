@@ -32,6 +32,7 @@ const SHELL_ASSETS = [
   '/js/group-call.js',
   '/js/competitor-parity.js',
   '/js/story-studio.js',
+  '/js/contacts-sync.js',
   '/js/emoji-data.js',
   '/js/app.js',
   '/assets/icon.svg',
