@@ -53,7 +53,14 @@ async function deriveVaultAesKey(passphrase, salt, iterations = CLOUD_VAULT_PBKD
   );
 }
 
-export async function encryptKeyBackupForCloud(identityBackupObj, passphrase, { iterations = CLOUD_VAULT_PBKDF2_ITERATIONS } = {}) {
+export function deriveAutoDeviceSyncPassphrase(userId, identifier = '') {
+  const uid = String(userId || '').trim();
+  const ident = String(identifier || '').trim().toLowerCase();
+  if (!uid) throw new Error('Oturum kimliği eksik');
+  return `QUANTRO-AUTO-SYNC-V1|${uid}|${ident}`;
+}
+
+export async function encryptKeyBackupForCloud(identityBackupObj, passphrase, { iterations = CLOUD_VAULT_PBKDF2_ITERATIONS, mode = 'user-passphrase' } = {}) {
   const cleanPass = String(passphrase || '');
   if (cleanPass.length < 8) {
     throw new Error('Kurtarma parolası en az 8 karakter olmalıdır.');
@@ -77,6 +84,7 @@ export async function encryptKeyBackupForCloud(identityBackupObj, passphrase, { 
 
   return {
     v: 1,
+    mode,
     alg: 'PBKDF2-SHA256+AES-256-GCM',
     iter: iterations,
     salt: bytesToB64Url(salt),

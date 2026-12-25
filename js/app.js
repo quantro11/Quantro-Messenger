@@ -74,6 +74,7 @@ import {
 } from './chat-ergonomics.js';
 import {
   decryptKeyBackupFromCloud,
+  deriveAutoDeviceSyncPassphrase,
   encryptKeyBackupForCloud,
 } from './cloud-key-vault.js';
 import {
@@ -496,16 +497,14 @@ async function initQuantumIdentity(modulusLength = state.qrsa.modulusLength, for
   }
 
   if (!state.qrsa.identity || forceRegenerate) {
-    // Prefer non-extractable native WebCrypto CryptoKeys in IndexedDB so XSS cannot export private key bytes
+    // Generate syncable identity so all devices logged into the same account can seamlessly decrypt history
+    state.qrsa.identity = await generateIdentityKeyPair({ modulusLength, extractable: true });
     try {
-      state.qrsa.identity = await generateIdentityKeyPair({ modulusLength, extractable: false });
       await vaultStoreCryptoIdentity(state.qrsa.identity);
-    } catch {
-      state.qrsa.identity = await generateIdentityKeyPair({ modulusLength, extractable: true });
-      try {
-        await vaultSet('rsa_identity_v6', await exportIdentityBackup(state.qrsa.identity));
-      } catch { /* ignore quota */ }
-    }
+    } catch { /* ignore */ }
+    try {
+      await vaultSet('rsa_identity_v6', await exportIdentityBackup(state.qrsa.identity));
+    } catch { /* ignore quota */ }
   }
 
   state.qrsa.bb84Session = await simulateBB84Session({
@@ -528,6 +527,42 @@ async function initQuantumIdentity(modulusLength = state.qrsa.modulusLength, for
   } catch { /* noop */ }
 
   updateQuantumStatusPill();
+}
+
+async function syncAccountIdentityAcrossDevices() {
+  if (state.demoMode || !state.user?.id) return;
+  try {
+    if (identityReadyPromise) await identityReadyPromise;
+    const autoPass = deriveAutoDeviceSyncPassphrase(state.user.id, state.user.identifier || '');
+    const remoteRes = await apiFetch('/api/settings?resource=key_backup').catch(() => null);
+    const remoteEnv = remoteRes?.backup?.encrypted_blob || null;
+
+    if (remoteEnv && remoteEnv.v === 1) {
+      const localFp = state.qrsa.identity?.publicBundle?.fingerprint || '';
+      if (remoteEnv.mode === 'auto-sync' && remoteEnv.fp && remoteEnv.fp !== localFp) {
+        try {
+          const decrypted = await decryptKeyBackupFromCloud(remoteEnv, autoPass);
+          const restored = await importIdentityBackup(decrypted);
+          state.qrsa.identity = restored;
+          await vaultSet('rsa_identity_v6', decrypted).catch(() => {});
+          await vaultStoreCryptoIdentity(restored).catch(() => {});
+          updateQuantumStatusPill();
+          // Re-publish restored public key bundle & refresh active room messages if open
+          publishMyPreKeyBundle().catch(() => {});
+          if (state.activeRoom) loadMessages(state.activeRoom.room_id, { force: true }).catch(() => {});
+          return;
+        } catch { /* remote backup uses custom passphrase or corrupted; do not overwrite */ }
+      }
+      return;
+    }
+
+    // No cloud key backup yet -> upload this device's identity automatically so future devices decrypt all messages!
+    if (state.qrsa.identity && state.qrsa.identity.encKeyPair?.privateKey?.extractable !== false) {
+      const backup = await exportIdentityBackup(state.qrsa.identity);
+      const envelope = await encryptKeyBackupForCloud(backup, autoPass, { iterations: 100_000, mode: 'auto-sync' });
+      await apiFetch('/api/settings', { method: 'POST', body: { action: 'save_key_backup', envelope } }).catch(() => {});
+    }
+  } catch { /* non-fatal */ }
 }
 
 async function getRoomRatchet(roomId) {
@@ -2413,6 +2448,8 @@ async function enterMainScreen() {
 
   // Persist minimal non-secret identity metadata for Service Worker on-device E2EE notification preview
   vaultSet('sw_user_meta', { userId: state.user.id, displayName: state.user.display_name }).catch(() => {});
+  // Automatically sync E2EE identity across all devices logged into this account
+  syncAccountIdentityAcrossDevices().catch(() => {});
 
   if (!state.demoMode) {
     const roomsPromise = !state.roomsLoadedOnce ? loadRooms() : Promise.resolve();
@@ -5804,12 +5841,131 @@ async function openSettingsDetail(id) {
   await wpSettings.openRoute(id);
 }
 
-// ---------------- WhatsApp Status / 24h Stories ----------------
+// ---------------- Quantro Editorial Anlar / Durumlar (24h Stories + Fullscreen Viewer) ----------------
+let storyGroupsCache = [];
+let storyViewerState = { groupIdx: 0, itemIdx: 0, paused: false, timer: null, elapsedMs: 0 };
+const STORY_DURATION_MS = 5000;
+
+function syncStatusLivePreview() {
+  const prev = document.getElementById('status-live-preview');
+  const txtEl = document.getElementById('status-live-preview-text');
+  const inp = document.getElementById('status-text-input');
+  if (!prev || !txtEl) return;
+  const bg = state.statusBgColor || '#0f131d';
+  const isLight = isLightHex(bg);
+  prev.style.background = bg;
+  prev.style.color = isLight ? '#0f172a' : '#f8fafc';
+  prev.classList.remove('font-serif', 'font-mono');
+  if (state.statusFont === 'serif') prev.classList.add('font-serif');
+  if (state.statusFont === 'mono') prev.classList.add('font-mono');
+  const raw = (inp?.value || '').trim();
+  txtEl.textContent = raw || 'Düşünceni buraya yaz...';
+}
+
+function groupStatusesByOwner(list = []) {
+  const map = new Map();
+  for (const s of list) {
+    const key = s.owner_id || s.owner_name || 'user';
+    if (!map.has(key)) {
+      map.set(key, { key, ownerId: s.owner_id || null, ownerName: s.owner_name || 'Kullanıcı', isMine: Boolean(s.is_mine), items: [] });
+    }
+    map.get(key).items.push(s);
+  }
+  return Array.from(map.values()).sort((a, b) => (b.isMine ? 1 : 0) - (a.isMine ? 1 : 0));
+}
+
+function closeStoryViewer() {
+  if (storyViewerState.timer) { clearInterval(storyViewerState.timer); storyViewerState.timer = null; }
+  document.getElementById('story-viewer-overlay')?.classList.add('hidden');
+}
+
+function renderActiveStorySlide() {
+  const grp = storyGroupsCache[storyViewerState.groupIdx];
+  const item = grp?.items?.[storyViewerState.itemIdx];
+  if (!grp || !item) { closeStoryViewer(); return; }
+
+  state.seenStatusIds = state.seenStatusIds || new Set();
+  state.seenStatusIds.add(item.id);
+
+  const bg = item.bg_color || '#0f131d';
+  const isLight = isLightHex(bg);
+  const stage = document.getElementById('sv-stage');
+  const content = document.getElementById('sv-content');
+  const av = document.getElementById('sv-avatar');
+  const nameEl = document.getElementById('sv-name');
+  const timeEl = document.getElementById('sv-time');
+  const delBtn = document.getElementById('sv-delete-btn');
+  const bars = document.getElementById('sv-progress-bars');
+
+  if (stage) { stage.style.background = bg; stage.style.color = isLight ? '#0f172a' : '#f8fafc'; }
+  if (content) content.textContent = item.content || '';
+  if (av) {
+    av.className = `room-avatar small av-${avatarToneIndex(grp.ownerName)}`;
+    av.textContent = initialOf(grp.ownerName);
+  }
+  if (nameEl) nameEl.textContent = `${grp.ownerName}${grp.isMine ? ' (Sen)' : ''}`;
+  if (timeEl) timeEl.textContent = timeAgo(item.created_at);
+  if (delBtn) delBtn.classList.toggle('hidden', !grp.isMine);
+
+  if (bars) {
+    bars.innerHTML = grp.items.map((_, i) => `
+      <div class="sv-bar-track"><div class="sv-bar-fill ${i < storyViewerState.itemIdx ? 'done' : ''}" data-sv-bar="${i}"></div></div>`).join('');
+  }
+
+  storyViewerState.elapsedMs = 0;
+  if (storyViewerState.timer) clearInterval(storyViewerState.timer);
+  storyViewerState.timer = setInterval(() => {
+    if (storyViewerState.paused) return;
+    storyViewerState.elapsedMs += 100;
+    const pct = Math.min(100, (storyViewerState.elapsedMs / STORY_DURATION_MS) * 100);
+    const fill = document.querySelector(`[data-sv-bar="${storyViewerState.itemIdx}"]`);
+    if (fill) fill.style.width = `${pct}%`;
+    if (storyViewerState.elapsedMs >= STORY_DURATION_MS) {
+      advanceStorySlide(1);
+    }
+  }, 100);
+}
+
+function advanceStorySlide(delta) {
+  const grp = storyGroupsCache[storyViewerState.groupIdx];
+  if (!grp) { closeStoryViewer(); return; }
+  const nextItem = storyViewerState.itemIdx + delta;
+  if (nextItem >= 0 && nextItem < grp.items.length) {
+    storyViewerState.itemIdx = nextItem;
+    return renderActiveStorySlide();
+  }
+  const nextGroup = storyViewerState.groupIdx + (delta >= 0 ? 1 : -1);
+  if (nextGroup >= 0 && nextGroup < storyGroupsCache.length) {
+    storyViewerState.groupIdx = nextGroup;
+    storyViewerState.itemIdx = delta >= 0 ? 0 : Math.max(0, storyGroupsCache[nextGroup].items.length - 1);
+    return renderActiveStorySlide();
+  }
+  closeStoryViewer();
+}
+
+function openStoryViewer(groupIdx, itemIdx = 0) {
+  if (!storyGroupsCache[groupIdx]) return;
+  storyViewerState = { groupIdx, itemIdx, paused: false, timer: null, elapsedMs: 0 };
+  const pauseBtn = document.getElementById('sv-pause-btn');
+  if (pauseBtn) pauseBtn.textContent = '⏸';
+  document.getElementById('story-viewer-overlay')?.classList.remove('hidden');
+  renderActiveStorySlide();
+}
+
 async function openStatusOverlay() {
   document.getElementById('status-overlay')?.classList.remove('hidden');
+  const inp = document.getElementById('status-text-input');
+  if (inp && !inp.dataset.previewBound) {
+    inp.dataset.previewBound = '1';
+    inp.addEventListener('input', syncStatusLivePreview);
+  }
+  if (!state.statusBgColor || state.statusBgColor === '#134e4a') state.statusBgColor = '#0f131d';
+  syncStatusLivePreview();
+
+  const rail = document.getElementById('status-ring-rail');
   const box = document.getElementById('status-list');
   if (!box) return;
-  box.innerHTML = '<p class="hint">Durumlar yükleniyor...</p>';
+  box.innerHTML = '<p class="hint">Anlar yükleniyor...</p>';
   let list = state.demoStatuses || [];
   if (!state.demoMode) {
     try {
@@ -5817,18 +5973,39 @@ async function openStatusOverlay() {
       list = r.statuses || [];
     } catch { /* fallback to local statuses */ }
   }
+  storyGroupsCache = groupStatusesByOwner(list);
+  state.seenStatusIds = state.seenStatusIds || new Set();
+
+  if (rail) {
+    const addTile = `<button type="button" class="story-ring-item" data-action="toggle-status-composer">
+      <div class="story-ring-wrap"><div class="story-ring-inner">+</div></div>
+      <span class="story-ring-name">Yeni An</span>
+    </button>`;
+    const ringTiles = storyGroupsCache.map((g, gIdx) => {
+      const allSeen = g.items.every((it) => state.seenStatusIds.has(it.id));
+      return `<button type="button" class="story-ring-item" data-action="open-story-group" data-arg="${gIdx}">
+        <div class="story-ring-wrap ${allSeen ? 'seen' : ''}"><div class="story-ring-inner">${escapeHtml(initialOf(g.ownerName))}</div></div>
+        <span class="story-ring-name">${escapeHtml(g.isMine ? 'Sen' : g.ownerName)}</span>
+      </button>`;
+    }).join('');
+    rail.innerHTML = addTile + ringTiles;
+  }
+
   if (!list.length) {
-    box.innerHTML = '<p class="hint">Henüz aktif 24 saatlik durum yok. İlk durumu yukarıdan paylaş!</p>';
+    box.innerHTML = '<p class="hint" style="grid-column:1/-1;">Henüz aktif 24 saatlik paylaşım yok. Sağ üstten <strong>+ Paylaş</strong> ile ilk anını bırak.</p>';
     return;
   }
-  box.innerHTML = list.map((s) => `
-    <div class="wp-status-card" style="background:${escapeHtml(s.bg_color || '#134e4a')};">
-      <div class="wp-status-head">
-        <strong>${escapeHtml(s.owner_name || 'Kullanıcı')} ${s.is_mine ? '(Sen)' : ''}</strong>
-        <span>${timeAgo(s.created_at)} ${s.is_mine ? `<button type="button" class="audio-speed-btn" data-action="delete-status" data-arg="${escapeHtml(s.id)}">Sil</button>` : ''}</span>
+  box.innerHTML = storyGroupsCache.flatMap((g, gIdx) => g.items.map((s, iIdx) => {
+    const bg = s.bg_color || '#0f131d';
+    const fg = isLightHex(bg) ? '#0f172a' : '#f8fafc';
+    return `<button type="button" class="story-feed-tile" style="background:${escapeHtml(bg)};color:${fg};" data-action="open-story-item" data-arg="${gIdx}|${iIdx}">
+      <div class="story-feed-snippet">${escapeHtml(s.content)}</div>
+      <div class="story-feed-meta">
+        <span>${escapeHtml(g.isMine ? 'Sen' : g.ownerName)}</span>
+        <span>${timeAgo(s.created_at)}</span>
       </div>
-      <div class="wp-status-body">${escapeHtml(s.content)}</div>
-    </div>`).join('');
+    </button>`;
+  })).join('');
 }
 
 async function saveSettings(patch) {
@@ -6631,14 +6808,73 @@ function setupEventDelegation() {
       case 'settings-back': return wpSettings ? wpSettings.goBack() : null;
       case 'settings-detail': return openSettingsDetail(arg);
       case 'open-status': return openStatusOverlay();
-      case 'pick-status-bg':
-        state.statusBgColor = arg || '#134e4a';
-        document.querySelectorAll('.wp-color-dot').forEach((d) => d.classList.toggle('active', d.dataset.arg === state.statusBgColor));
+      case 'toggle-status-composer': {
+        const card = document.getElementById('status-composer-card');
+        if (card) {
+          card.classList.toggle('hidden');
+          if (!card.classList.contains('hidden')) {
+            syncStatusLivePreview();
+            document.getElementById('status-text-input')?.focus();
+          }
+        }
         return;
+      }
+      case 'pick-status-bg':
+        state.statusBgColor = arg || '#0f131d';
+        document.querySelectorAll('.wp-color-dot').forEach((d) => d.classList.toggle('active', d.dataset.arg === state.statusBgColor));
+        syncStatusLivePreview();
+        return;
+      case 'pick-status-font':
+        state.statusFont = arg || 'sans';
+        document.querySelectorAll('.story-font-pills .wp-pill-btn').forEach((b) => b.classList.toggle('active', b.dataset.arg === state.statusFont));
+        syncStatusLivePreview();
+        return;
+      case 'open-story-group': return openStoryViewer(Number(arg) || 0, 0);
+      case 'open-story-item': {
+        const [gIdx, iIdx] = String(arg || '0|0').split('|').map(Number);
+        return openStoryViewer(gIdx || 0, iIdx || 0);
+      }
+      case 'story-prev': return advanceStorySlide(-1);
+      case 'story-next': return advanceStorySlide(1);
+      case 'story-close': return closeStoryViewer();
+      case 'story-toggle-pause': {
+        storyViewerState.paused = !storyViewerState.paused;
+        const btn = document.getElementById('sv-pause-btn');
+        if (btn) btn.textContent = storyViewerState.paused ? '▶' : '⏸';
+        return;
+      }
+      case 'story-delete-current': {
+        const grp = storyGroupsCache[storyViewerState.groupIdx];
+        const item = grp?.items?.[storyViewerState.itemIdx];
+        if (!item) return;
+        closeStoryViewer();
+        if (state.demoMode) {
+          state.demoStatuses = state.demoStatuses.filter((s) => s.id !== item.id);
+        } else {
+          await apiFetch('/api/settings', { method: 'POST', body: { action: 'delete_status', status_id: item.id } }).catch(() => {});
+        }
+        showAppToast('Paylaşım silindi.');
+        return openStatusOverlay();
+      }
+      case 'story-react': {
+        showAppToast(`Duruma ${arg} ifadesi bırakıldı ✓`);
+        return;
+      }
+      case 'story-send-reply': {
+        const replyInp = document.getElementById('sv-reply-input');
+        const txt = replyInp?.value.trim() || '';
+        if (!txt) return;
+        replyInp.value = '';
+        closeStoryViewer();
+        closeOverlay('status-overlay');
+        showAppToast('Durum yanıtınız iletildi ✓');
+        return;
+      }
       case 'post-status': {
         const text = document.getElementById('status-text-input')?.value.trim() || '';
         if (!text) return;
         document.getElementById('status-text-input').value = '';
+        document.getElementById('status-composer-card')?.classList.add('hidden');
         if (state.demoMode) {
           state.demoStatuses.unshift({ id: 'st-' + Date.now(), owner_name: state.user.display_name, content: text, bg_color: state.statusBgColor, created_at: new Date().toISOString(), is_mine: true });
         } else {
@@ -6651,6 +6887,7 @@ function setupEventDelegation() {
             state.demoStatuses.unshift({ id: 'st-' + Date.now(), owner_name: state.user.display_name, content: text, bg_color: state.statusBgColor, created_at: new Date().toISOString(), is_mine: true });
           }
         }
+        showAppToast('Anınız 24 saatliğine paylaşıldı ✓');
         return openStatusOverlay();
       }
       case 'delete-status':

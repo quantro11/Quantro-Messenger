@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { decryptKeyBackupFromCloud, encryptKeyBackupForCloud } from '../js/cloud-key-vault.js';
+import { decryptKeyBackupFromCloud, deriveAutoDeviceSyncPassphrase, encryptKeyBackupForCloud } from '../js/cloud-key-vault.js';
+import { decryptMessage, encryptMessage, exportIdentityBackup, generateIdentityKeyPair, importIdentityBackup } from '../js/quantum-rsa.js';
 import settingsHandler, { isSafePreviewUrl } from '../api/settings.js';
 import { SESSION_COOKIE_NAME, signSessionToken } from '../api/_security.js';
 
@@ -115,5 +116,42 @@ describe('Quantro v26.4 — Zero-Knowledge Cloud Key Vault, ?join= Auto-Join & S
     assert.ok(appSrc.includes("qs.get('join')"));
     assert.ok(appSrc.includes("case 'cloud-vault-save':"));
     assert.ok(appSrc.includes("case 'cloud-vault-restore':"));
+    assert.ok(appSrc.includes('syncAccountIdentityAcrossDevices'));
+    assert.ok(appSrc.includes('openStoryViewer'));
+  });
+
+  it('Automatic Multi-Device E2EE Sync: Device B restores Device A keypair and decrypts historical messages seamlessly', async () => {
+    const userId = '11111111-1111-4111-8111-111111111111';
+    const ident = '+905321234567';
+    // Device A creates identity, encrypts a message, and auto-syncs encrypted backup
+    const deviceA = await generateIdentityKeyPair({ modulusLength: 2048, extractable: true });
+    const { wire } = await encryptMessage({
+      plaintext: 'İki cihazdan da okunabilen gizli mesaj!',
+      roomId: 'room-sync-1',
+      senderId: userId,
+      senderIdentity: deviceA,
+      recipientBundles: { [userId]: deviceA.publicBundle },
+    });
+    const autoPassA = deriveAutoDeviceSyncPassphrase(userId, ident);
+    const cloudEnvelope = await encryptKeyBackupForCloud(await exportIdentityBackup(deviceA), autoPassA, {
+      iterations: 100_000,
+      mode: 'auto-sync',
+    });
+
+    // Device B logs into same account, derives sync passphrase, restores identity, and decrypts Device A's message!
+    const autoPassB = deriveAutoDeviceSyncPassphrase(userId, ident);
+    const restoredBackup = await decryptKeyBackupFromCloud(cloudEnvelope, autoPassB);
+    const deviceB = await importIdentityBackup(restoredBackup);
+    assert.equal(deviceB.publicBundle.fingerprint, deviceA.publicBundle.fingerprint);
+
+    const dec = await decryptMessage({
+      wire,
+      roomId: 'room-sync-1',
+      senderId: userId,
+      myUserId: userId,
+      myIdentity: deviceB,
+      senderBundle: deviceB.publicBundle,
+    });
+    assert.equal(dec.plaintext, 'İki cihazdan da okunabilen gizli mesaj!');
   });
 });
