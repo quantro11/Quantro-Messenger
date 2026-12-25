@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import {
   applySecurityHeaders,
   buildSetCookieHeader,
@@ -23,6 +24,30 @@ const VALID_PLANS = new Set(['free', 'pro', 'teams', 'sovereign', 'ultra']);
 const VALID_SCOPES = new Set(['everyone', 'contacts', 'private']);
 const VALID_FEEDBACK_CATS = new Set(['bug', 'security', 'feature', 'account', 'other']);
 const VALID_ABUSE_REASONS = new Set(['spam', 'harassment', 'impersonation', 'malware', 'illegal', 'other']);
+
+export function isPrivateOrReservedIp(ip) {
+  const raw = String(ip || '').trim().toLowerCase();
+  if (!raw) return true;
+  // Unwrap IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1)
+  const v4 = raw.startsWith('::ffff:') ? raw.slice(7) : raw;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(v4)) {
+    const parts = v4.split('.').map(Number);
+    if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+    if (a === 169 && b === 254) return true;           // AWS/GCP/Azure metadata link-local
+    if (a === 172 && b >= 16 && b <= 31) return true;  // RFC1918
+    if (a === 192 && b === 168) return true;           // RFC1918
+    if (a >= 224) return true;                         // Multicast / Reserved
+    return false;
+  }
+  // IPv6 loopback, link-local, unique-local, unspecified
+  if (raw === '::' || raw === '::1' || raw.startsWith('fe80:') || raw.startsWith('fc') || raw.startsWith('fd') || raw.startsWith('ff')) {
+    return true;
+  }
+  return false;
+}
 
 export function isSafePreviewUrl(rawUrl) {
   try {
@@ -129,6 +154,11 @@ export default async function handler(req, res) {
       }
       try {
         const urlObj = new URL(rawUrl);
+        // DNS-rebinding & localtest.me SSRF guard: verify ALL resolved IPs are public
+        const resolved = await dns.lookup(urlObj.hostname, { all: true });
+        if (!resolved?.length || resolved.some((r) => isPrivateOrReservedIp(r.address))) {
+          return res.status(400).json({ ok: false, error: 'Özel veya yerel ağ adresleri önizlenemez.' });
+        }
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 3000);
         const resp = await fetch(urlObj.toString(), {

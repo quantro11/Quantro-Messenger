@@ -179,7 +179,7 @@ function hydrateLinkPreviewSlots(scope) {
     slot.dataset.hydrated = '1';
     const url = slot.dataset.previewUrl;
     fetchLinkPreview(url).then((p) => {
-      if (!p || !slot.isConnected) return;
+      if (!p || !slot.isConnected || !/^https:\/\//i.test(String(p.url || ''))) return;
       slot.innerHTML = `<a class="link-preview-card" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">
         <div class="link-preview-host">${escapeHtml(p.host || '')}</div>
         <div class="link-preview-title">${escapeHtml(p.title || p.host || '')}</div>

@@ -36,10 +36,14 @@ namespace QuantroMessenger
                 foreach (string a in args)
                 {
                     if (string.Equals(a, "--launch", StringComparison.OrdinalIgnoreCase)) launchMode = true;
-                    else if (!string.IsNullOrEmpty(a) && a.StartsWith("https://quantro-messenger.vercel.app", StringComparison.OrdinalIgnoreCase))
+                    else
                     {
-                        launchMode = true;
-                        deepLink = a.Trim();
+                        string safeDeep = SanitizeDeepLinkUrl(a);
+                        if (safeDeep != null)
+                        {
+                            launchMode = true;
+                            deepLink = safeDeep;
+                        }
                     }
                 }
             }
@@ -51,6 +55,27 @@ namespace QuantroMessenger
             }
 
             Application.Run(new SetupForm());
+        }
+
+        internal static string SanitizeDeepLinkUrl(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string s = raw.Trim();
+            if (s.Length > 512) return null;
+            // Block all CLI argument injection characters (quotes, spaces, backticks, control chars)
+            foreach (char ch in s)
+            {
+                if (ch <= 0x20 || ch == '"' || ch == '\'' || ch == '`' || ch == '\\' || ch == '<' || ch == '>')
+                {
+                    return null;
+                }
+            }
+            Uri parsed;
+            if (!Uri.TryCreate(s, UriKind.Absolute, out parsed)) return null;
+            if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return null;
+            if (!string.Equals(parsed.Host, "quantro-messenger.vercel.app", StringComparison.OrdinalIgnoreCase)) return null;
+            if (!parsed.IsDefaultPort) return null;
+            return parsed.AbsoluteUri;
         }
 
         internal static void LaunchApp(string targetUrl)
