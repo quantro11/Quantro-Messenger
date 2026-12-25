@@ -110,18 +110,23 @@
     <div class="brand-left">
       <div class="brand-mark">
         <svg viewBox="0 0 64 64" fill="none" style="width:20px;height:20px;">
-          <path d="M11.5 40.5 C 7.5 30, 23 15.5, 51.5 22.5" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity="0.55"/>
-          <circle cx="32" cy="31" r="15.5" stroke="currentColor" stroke-width="4.8"/>
-          <path d="M40.5 39.5 L48.5 47.5" stroke="currentColor" stroke-width="4.8" stroke-linecap="round"/>
+          <circle cx="31" cy="31" r="16" stroke="currentColor" stroke-width="6.5"/>
+          <path d="M37 37 L50 50" stroke="currentColor" stroke-width="6.5" stroke-linecap="round"/>
         </svg>
       </div>
       <div class="brand-name">Quantro</div>
     </div>
-    <button type="button" class="auth-update-pill" id="auth-update-btn" data-action="open-auth-updater" aria-label="Uygulama güncellemeleri" title="Uygulama güncellemelerini denetle">
-      <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-      <span id="auth-update-btn-label">Güncelle</span>
-      <span id="auth-update-dot" class="auth-update-dot hidden" aria-hidden="true"></span>
-    </button>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <a class="auth-update-pill" id="auth-win-dl-btn" href="/downloads/quantro-messenger-latest.exe" download="QuantroMessenger-Setup.exe" style="text-decoration:none;" aria-label="Windows Kurulum Sihirbazını indir" title="Windows Kurulum Sihirbazı (.exe · 32 KB)">
+        <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="8" y1="20" x2="16" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/></svg>
+        <span>Windows (.exe)</span>
+      </a>
+      <button type="button" class="auth-update-pill" id="auth-update-btn" data-action="open-auth-updater" aria-label="Uygulama güncellemeleri" title="Uygulama güncellemelerini denetle">
+        <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span id="auth-update-btn-label">Güncelle</span>
+        <span id="auth-update-dot" class="auth-update-dot hidden" aria-hidden="true"></span>
+      </button>
+    </div>
   </header>
   <main class="content">
     <div class="stage auth-card">

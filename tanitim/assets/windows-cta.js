@@ -10,17 +10,19 @@
     bar.setAttribute('aria-label', 'Windows Masaüstü İndirme');
     bar.style.cssText = [
       'max-width:1120px',
-      'margin:24px auto 40px',
-      'padding:20px 24px',
+      'margin:84px auto 16px',
+      'padding:18px 22px',
       'border-radius:16px',
-      'border:1px solid rgba(255,255,255,0.12)',
-      'background:linear-gradient(135deg,#11141d,#090b10)',
+      'border:1px solid rgba(255,255,255,0.14)',
+      'background:linear-gradient(135deg,#131722,#090b10)',
       'color:#f8fafc',
       'display:flex',
       'flex-wrap:wrap',
       'align-items:center',
       'justify-content:space-between',
       'gap:16px',
+      'position:relative',
+      'z-index:20',
       'font-family:Inter,-apple-system,BlinkMacSystemFont,sans-serif',
     ].join(';');
 
@@ -43,8 +45,8 @@
 
     const exeLink = document.createElement('a');
     exeLink.href = '/downloads/quantro-messenger-latest.exe';
-    exeLink.setAttribute('download', 'quantro-messenger-latest.exe');
-    exeLink.textContent = 'Windows Kurulum (.exe) İndir';
+    exeLink.setAttribute('download', 'QuantroMessenger-Setup.exe');
+    exeLink.textContent = 'Windows Kurulum Sihirbazı (.exe) İndir';
     exeLink.style.cssText = [
       'display:inline-flex',
       'align-items:center',
@@ -79,7 +81,12 @@
     actions.appendChild(webLink);
     bar.appendChild(info);
     bar.appendChild(actions);
-    document.body.appendChild(bar);
+    const root = document.getElementById('root');
+    if (root && root.parentNode) {
+      root.parentNode.insertBefore(bar, root);
+    } else {
+      document.body.prepend(bar);
+    }
   };
 
   if (document.readyState === 'loading') {
