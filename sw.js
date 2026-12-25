@@ -1,7 +1,7 @@
 import { decryptMessage, importIdentityBackup, isEncryptedWire } from './js/quantum-rsa.js';
 import { vaultGet, vaultLoadCryptoIdentity } from './js/storage.js';
 
-const CACHE_NAME = 'quantro-messenger-v26.1.0';
+const CACHE_NAME = 'quantro-messenger-v27.6.0';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -187,7 +187,13 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/downloads/') || url.pathname.endsWith('.apk')) return;
+  if (
+    url.pathname.startsWith('/api/')
+    || url.pathname.startsWith('/downloads/')
+    || url.pathname.startsWith('/tanitim')
+    || url.pathname.endsWith('.apk')
+    || url.pathname.endsWith('.exe')
+  ) return;
   event.respondWith(
     fetch(request)
       .then((res) => {

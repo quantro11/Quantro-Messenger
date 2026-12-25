@@ -1,32 +1,345 @@
 <!doctype html>
-<html lang="tr" class="dark scroll-smooth">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Quantro Messenger — Post-Kuantum Uçtan Uca Şifreli Mesajlaşma</title>
-    <meta
-      name="description"
-      content="NIST FIPS 203 ML-KEM-768, RSA-OAEP-4096, ECDH Double Ratchet ve AES-256-GCM ile uçtan uca şifreli mesajlaşma. İmzalı Android APK, uygulama içi OTA güncelleme ve kurum içi Docker dağıtımı."
-    />
-    <meta name="theme-color" content="#09090b" />
-    <meta property="og:title" content="Quantro Messenger — Post-Kuantum E2EE Mesajlaşma" />
-    <meta
-      property="og:description"
-      content="NIST ML-KEM-768 + RSA-4096 hibrit şifreleme, Android FLAG_SECURE kalkanlı odalar, uygulama içi OTA güncelleme ve kurum içi Docker seçeneği."
-    />
-    <meta property="og:type" content="website" />
-    <link rel="icon" type="image/svg+xml" href="/tanitim/icon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
-    <script type="module" crossorigin src="/tanitim/assets/index-D4Z3ri6W.js"></script>
-    <script defer src="/tanitim/assets/windows-cta.js"></script>
-    <link rel="stylesheet" crossorigin href="/tanitim/assets/index-WojphPal.css">
-  </head>
-  <body class="bg-[#09090b] text-[#f4f4f5] antialiased selection:bg-[#2563eb]/35 selection:text-white">
-    <div id="root"></div>
-  </body>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Quantro Messenger — Post-Kuantum Uçtan Uca Şifreli Mesajlaşma</title>
+  <meta name="description" content="NIST FIPS 203 ML-KEM-768, RSA-OAEP-4096, ECDH Double Ratchet ve AES-256-GCM ile uçtan uca şifreli mesajlaşma. Android, Windows, iOS ve Web için.">
+  <meta name="theme-color" content="#07080b">
+  <meta property="og:title" content="Quantro Messenger — Geleceğin Şifrelemesi, Bugünün Hızı">
+  <meta property="og:description" content="Post-kuantum uçtan uca şifreleme, çoklu cihaz anahtar senkronizasyonu, şifreli sesli ve görüntülü aramalar.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="/tanitim/icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/tanitim/assets/brand.css">
+  <script defer src="/tanitim/assets/brand.js"></script>
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-spotlight" aria-hidden="true"></div>
+
+  <!-- 21st.dev Floating Glass Navigation Dock -->
+  <header class="nav-wrap">
+    <nav class="nav-dock" aria-label="Ana menü">
+      <a href="/tanitim" class="brand-lockup">
+        <img src="/tanitim/icon.svg" alt="Quantro" width="28" height="28" class="brand-mark">
+        <span class="brand-name">Quantro</span>
+      </a>
+      <div class="nav-links">
+        <a href="#mimari">Mimari</a>
+        <a href="#ozellikler">Özellikler</a>
+        <a href="#indir">İndir</a>
+      </div>
+      <a href="/" class="nav-cta">
+        <span>Uygulamayı Aç</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+      </a>
+    </nav>
+  </header>
+
+  <main>
+    <!-- HERO: 21st.dev Spotlight + Architectural Typography -->
+    <section class="hero container">
+      <div class="hero-pill">
+        <span class="pill-dot"></span>
+        <span>NIST FIPS 203 · ML-KEM-768 + RSA-4096</span>
+      </div>
+
+      <h1 class="hero-title">
+        Geleceğin şifrelemesi.<br>
+        <span class="hero-title-muted">Bugünün hızı.</span>
+      </h1>
+
+      <p class="hero-sub">
+        Quantro Messenger; post-kuantum uçtan uca şifreleme, çoklu cihaz anahtar senkronizasyonu ve küresel düşük gecikmeli aramaları tek, sade bir mimaride birleştirir.
+      </p>
+
+      <div class="hero-actions">
+        <a href="/downloads/quantro-messenger-latest.apk" download class="btn-primary">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Android İndir (.apk)</span>
+        </a>
+        <a href="/downloads/QuantroMessengerSetup.exe" download class="btn-secondary">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.55 10.95 4.4v7.1H3V5.55zm0 12.9 7.95 1.15v-7.1H3v5.95zm8.95 1.28L21 21v-8.5h-9.05v7.23zm0-15.46v7.23H21V3l-9.05 1.27z"/></svg>
+          <span>Windows (.exe)</span>
+        </a>
+        <a href="/" class="btn-ghost">
+          <span>Web'de Başlat</span>
+        </a>
+      </div>
+
+      <!-- 21st.dev Interactive Product Stage -->
+      <div class="stage-wrap">
+        <div class="stage-tabs" role="tablist" aria-label="Ürün önizleme">
+          <button type="button" class="stage-tab active" data-stage-tab="chat" role="tab" aria-selected="true">Şifreli Sohbet</button>
+          <button type="button" class="stage-tab" data-stage-tab="status" role="tab" aria-selected="false">Durumlar</button>
+          <button type="button" class="stage-tab" data-stage-tab="call" role="tab" aria-selected="false">Küresel Arama</button>
+        </div>
+
+        <div class="stage-frame">
+          <div class="stage-chrome">
+            <div class="chrome-dots"><span></span><span></span><span></span></div>
+            <div class="chrome-url">quantro-messenger.vercel.app</div>
+            <div class="chrome-badge">QRSA1 · E2EE</div>
+          </div>
+
+          <!-- TAB 1: CHAT -->
+          <div class="stage-panel" data-stage-panel="chat">
+            <aside class="mock-sidebar">
+              <div class="mock-sb-head">Sohbetler</div>
+              <div class="mock-room active">
+                <div class="mock-av">A</div>
+                <div class="mock-rm-info">
+                  <div class="mock-rm-name">Ada Yılmaz</div>
+                  <div class="mock-rm-last">Dosya imzalandı, iletildi.</div>
+                </div>
+                <div class="mock-rm-time">14:42</div>
+              </div>
+              <div class="mock-room">
+                <div class="mock-av">M</div>
+                <div class="mock-rm-info">
+                  <div class="mock-rm-name">Mimari Ekibi</div>
+                  <div class="mock-rm-last">Yeni sürüm yayında</div>
+                </div>
+                <div class="mock-rm-time">13:18</div>
+              </div>
+              <div class="mock-room">
+                <div class="mock-av">K</div>
+                <div class="mock-rm-info">
+                  <div class="mock-rm-name">Kişisel Notlarım</div>
+                  <div class="mock-rm-last">Anahtar yedeği güncel</div>
+                </div>
+                <div class="mock-rm-time">Dün</div>
+              </div>
+            </aside>
+            <div class="mock-chat">
+              <div class="mock-chat-head">
+                <div class="mock-av sm">A</div>
+                <div>
+                  <div class="mock-rm-name">Ada Yılmaz</div>
+                  <div class="mock-rm-sub">çevrimiçi · ada@gmail.com</div>
+                </div>
+                <span class="mock-enc-tag">ML-KEM-768</span>
+              </div>
+              <div class="mock-msgs">
+                <div class="mock-bubble in">
+                  Yeni cihazdan giriş yaptım, tüm eski mesajlar anında açıldı.
+                  <span class="mock-ts">14:40</span>
+                </div>
+                <div class="mock-bubble out">
+                  Otomatik bulut anahtar kasası devrede. Sunucu düz metni hiç görmüyor.
+                  <span class="mock-ts">14:41 · ✓✓</span>
+                </div>
+                <div class="mock-bubble in">
+                  Dosya imzalandı, iletildi.
+                  <span class="mock-ts">14:42</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: STATUS -->
+          <div class="stage-panel hidden" data-stage-panel="status">
+            <div class="mock-status-layout">
+              <div class="mock-status-list">
+                <div class="mock-sb-head">Durum</div>
+                <div class="mock-st-row">
+                  <div class="mock-av ring">S</div>
+                  <div>
+                    <div class="mock-rm-name">Durumum</div>
+                    <div class="mock-rm-sub">Az önce · 1 güncelleme</div>
+                  </div>
+                </div>
+                <div class="mock-st-label">Son güncellemeler</div>
+                <div class="mock-st-row">
+                  <div class="mock-av ring">A</div>
+                  <div>
+                    <div class="mock-rm-name">Ada Yılmaz</div>
+                    <div class="mock-rm-sub">8 dk önce · Fotoğraf</div>
+                  </div>
+                </div>
+                <div class="mock-st-row">
+                  <div class="mock-av ring seen">K</div>
+                  <div>
+                    <div class="mock-rm-name">Kerem Demir</div>
+                    <div class="mock-rm-sub">2 sa önce · Sesli durum (0:18)</div>
+                  </div>
+                </div>
+              </div>
+              <div class="mock-story-card">
+                <div class="mock-story-bars"><span class="fill"></span><span></span></div>
+                <div class="mock-story-text">Post-kuantum kriptografi artık her mesajda standart.</div>
+                <div class="mock-story-foot">Görüntüleyenler · 14 kişi</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 3: CALL -->
+          <div class="stage-panel hidden" data-stage-panel="call">
+            <div class="mock-call-stage">
+              <div class="mock-call-grid">
+                <div class="mock-peer"><div class="mock-av lg">A</div><span>Ada</span></div>
+                <div class="mock-peer"><div class="mock-av lg">K</div><span>Kerem</span></div>
+                <div class="mock-peer"><div class="mock-av lg">S</div><span>Sen</span></div>
+              </div>
+              <div class="mock-call-meta">DTLS-SRTP Şifreli · Cloudflare Küresel TURN · 18 ms</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- METRICS STRIP -->
+    <section class="metrics container" aria-label="Temel metrikler">
+      <div class="metric-item">
+        <div class="metric-val">ML-KEM-768</div>
+        <div class="metric-label">NIST FIPS 203 post-kuantum kapsülleme</div>
+      </div>
+      <div class="metric-item">
+        <div class="metric-val">0 Byte</div>
+        <div class="metric-label">Sunucuda saklanan düz metin mesaj</div>
+      </div>
+      <div class="metric-item">
+        <div class="metric-val">6 Kişi</div>
+        <div class="metric-label">Şifreli eşler arası sesli ve görüntülü arama</div>
+      </div>
+      <div class="metric-item">
+        <div class="metric-val">4 Platform</div>
+        <div class="metric-label">Android, Windows, iOS PWA ve Web</div>
+      </div>
+    </section>
+
+    <!-- 21st.dev BENTO GRID WITH POINTER SPOTLIGHT -->
+    <section id="ozellikler" class="section container">
+      <div class="section-head">
+        <div class="eyebrow">Mimari & Özellikler</div>
+        <h2 class="section-title">Sıfır güven üzerine kurulu tam iletişim deneyimi.</h2>
+      </div>
+
+      <div id="mimari" class="bento-grid">
+        <article class="bento-card span-2">
+          <div class="bento-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </div>
+          <h3>Hibrit Post-Kuantum Şifreleme</h3>
+          <p>Her oturum ML-KEM-768, RSA-OAEP-4096 ve ECDH P-256 Double Ratchet ile korunur; her mesaj benzersiz AES-256-GCM anahtarıyla mühürlenir ve RSA-PSS ile imzalanır.</p>
+          <div class="crypto-chain">
+            <span>ML-KEM-768</span>
+            <span class="sep">+</span>
+            <span>RSA-4096</span>
+            <span class="sep">+</span>
+            <span>Double Ratchet</span>
+            <span class="sep">→</span>
+            <span>AES-256-GCM</span>
+          </div>
+        </article>
+
+        <article class="bento-card">
+          <div class="bento-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          </div>
+          <h3>Otomatik Çoklu Cihaz</h3>
+          <p>Farklı bir cihazdan giriş yaptığınızda kimlik anahtarlarınız PBKDF2-SHA-256 korumalı kasadan otomatik çözülür; tüm geçmiş sohbetler anında okunur.</p>
+        </article>
+
+        <article class="bento-card">
+          <div class="bento-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </div>
+          <h3>Otomatik Rehber & Gmail Eşleştirme</h3>
+          <p>Android, Chrome veya vCard/CSV rehberiniz tek dokunuşla sisteme aktarılır; Quantro kullanan kişiler kullanıcı adı ve Gmail bilgileriyle eşleşir.</p>
+        </article>
+
+        <article class="bento-card">
+          <div class="bento-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          </div>
+          <h3>Durumlar & Yayın Kanalları</h3>
+          <p>24 saatlik fotoğraf, 30 saniyelik sesli ve metin durumları, gerçek görüntüleyen listesi, sohbete bağlı yanıtlar ve tek yönlü yayın kanalları.</p>
+        </article>
+
+        <article class="bento-card">
+          <div class="bento-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          </div>
+          <h3>Gizlilik Kalkanı</h3>
+          <p>Android FLAG_SECURE ekran görüntüsü engeli, tek seferlik görüntüleme, süreli kaybolan mesajlar, PIN sohbet kilidi ve FORCE RLS veritabanı izolasyonu.</p>
+        </article>
+
+        <article class="bento-card span-2">
+          <div class="bento-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+          </div>
+          <h3>Küresel TURN ile Kesintisiz Sesli & Görüntülü Aramalar</h3>
+          <p>Cloudflare küresel ağı destekli WebRTC ile NAT ve güvenlik duvarlarının arkasında dahi kesintisiz birebir ve 6 kişilik şifreli konferans aramaları, HD ekran paylaşımı ve dairesel video notları.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- PLATFORM DOWNLOAD MATRIX -->
+    <section id="indir" class="section container">
+      <div class="section-head">
+        <div class="eyebrow">Dağıtım & Kurulum</div>
+        <h2 class="section-title">Her cihazınız için doğrudan kurulum.</h2>
+      </div>
+
+      <div class="download-grid">
+        <div class="dl-card featured">
+          <div class="dl-top">
+            <span class="dl-os">Android</span>
+            <span class="dl-tag">İmzalı APK</span>
+          </div>
+          <p class="dl-desc">Yerel rehber eşitleme, ekran görüntüsü kalkanı ve uygulama içi OTA güncelleme dahil.</p>
+          <a href="/downloads/quantro-messenger-latest.apk" download class="btn-primary full">APK İndir</a>
+        </div>
+
+        <div class="dl-card">
+          <div class="dl-top">
+            <span class="dl-os">Windows</span>
+            <span class="dl-tag">Kurulum Sihirbazı</span>
+          </div>
+          <p class="dl-desc">Özel kurulum dizini, masaüstü kısayolu ve başlangıca sabitleme destekli yerel .exe kurucu.</p>
+          <a href="/downloads/QuantroMessengerSetup.exe" download class="btn-secondary full">Windows (.exe) İndir</a>
+        </div>
+
+        <div class="dl-card">
+          <div class="dl-top">
+            <span class="dl-os">iOS (iPhone & iPad)</span>
+            <span class="dl-tag">Safari PWA</span>
+          </div>
+          <p class="dl-desc">Safari'de uygulamayı açın, Paylaş → Ana Ekrana Ekle adımıyla bildirim destekli kurulum yapın.</p>
+          <a href="/" class="btn-ghost full">Safari'de Aç</a>
+        </div>
+
+        <div class="dl-card">
+          <div class="dl-top">
+            <span class="dl-os">Web Uygulaması</span>
+            <span class="dl-tag">Kurulumsuz</span>
+          </div>
+          <p class="dl-desc">macOS, Linux ve tüm modern tarayıcılarda anında çalışır; kurulum gerektirmez.</p>
+          <a href="/" class="btn-ghost full">Web'de Başlat</a>
+        </div>
+      </div>
+
+      <div class="verify-bar">
+        <span>Tüm indirme paketleri SHA-256 özetiyle doğrulanabilir.</span>
+        <a href="/downloads/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt incele →</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer container">
+    <div class="footer-left">
+      <img src="/tanitim/icon.svg" alt="Quantro" width="22" height="22">
+      <span>Quantro Messenger</span>
+    </div>
+    <div class="footer-links">
+      <a href="/">Web Uygulaması</a>
+      <a href="/downloads/SHA256SUMS.txt">SHA-256 Doğrulama</a>
+      <a href="/api/health">Sistem Durumu</a>
+    </div>
+  </footer>
+</body>
 </html>
