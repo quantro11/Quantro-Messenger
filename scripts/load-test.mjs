@@ -2,11 +2,15 @@
 /**
  * Quantro Messenger v17.0 — Zero-Dependency Concurrent Load & Latency Benchmark
  * Usage:
- *   node scripts/load-test.mjs https://quantro-messenger.vercel.app 25 100
+ *   node scripts/load-test.mjs http://127.0.0.1:3000 10 100
  *   (args: <baseUrl> <concurrency> <totalRequests>)
  */
 
-const baseUrl = (process.argv[2] || 'https://quantro-messenger.vercel.app').replace(/\/+$/, '');
+if (!process.argv[2]) {
+  console.error('Usage: node scripts/load-test.mjs <baseUrl> [concurrency] [totalRequests]');
+  process.exit(1);
+}
+const baseUrl = process.argv[2].replace(/\/+$/, '');
 const concurrency = Math.max(1, Math.min(200, Number(process.argv[3]) || 20));
 const totalRequests = Math.max(1, Math.min(5000, Number(process.argv[4]) || 100));
 
@@ -29,11 +33,12 @@ async function runBenchmark() {
       if (idx >= totalRequests) break;
       const t0 = performance.now();
       try {
-        const res = await fetch(`${baseUrl}/api/health`, { method: 'GET' });
+        const res = await fetch(`${baseUrl}/api/health`, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10000) });
+        await res.arrayBuffer();
+        if (!res.ok) errors++;
         const dt = Math.round(performance.now() - t0);
         latencies.push(dt);
         statuses[res.status] = (statuses[res.status] || 0) + 1;
-        await res.arrayBuffer();
       } catch {
         errors++;
       }
@@ -42,6 +47,7 @@ async function runBenchmark() {
 
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
   const elapsedSec = Math.max(0.001, (Date.now() - startedAt) / 1000);
+  if (errors > 0) process.exitCode = 1;
   latencies.sort((a, b) => a - b);
 
   console.log(JSON.stringify({

@@ -33,7 +33,7 @@
   },
   "web": {
     "version": "26.1.0",
-    "sw_cache": "quantro-messenger-v26.1.0"
+    "sw_cache": "quantro-messenger-v27.6.0-r3"
   },
   "releases": [
     {
@@ -259,7 +259,7 @@
   ],
   "ota": {
     "version": "26.1.0",
-    "build_id": "v26.1.0-f676bf88",
+    "build_id": "v26.1.0-rc3",
     "requires_apk_update": false
   }
 }

@@ -96,7 +96,7 @@ function buildMinimalZip(entries) {
 }
 
 describe('Quantro v22.0 — Password Reset DB Chain, Mirror-Free Calls, Stickers, OTA & Pro Features', () => {
-  it('SQL migration chain fixes 42P13 function return change, table names, and per-file resilience', () => {
+  it('SQL migration chain fixes 42P13 function return change, table names, and schema reload', () => {
     const v13 = fs.readFileSync(path.join(ROOT, 'sql', 'v13_production_hardening.sql'), 'utf8');
     const v14 = fs.readFileSync(path.join(ROOT, 'sql', 'v14_session_revocation.sql'), 'utf8');
     const v15 = fs.readFileSync(path.join(ROOT, 'sql', 'v15_high_scale_architecture.sql'), 'utf8');
@@ -116,7 +116,6 @@ describe('Quantro v22.0 — Password Reset DB Chain, Mirror-Free Calls, Stickers
     assert.ok(v20.includes('REFERENCES public.chat_users(id)'));
     assert.ok(v20.includes('REFERENCES public.chat_rooms(id)'));
     assert.ok(migrate.includes("NOTIFY pgrst, 'reload schema';"));
-    assert.ok(migrate.includes('continuing remaining migrations'));
     assert.ok(authApi.includes('schema cache'));
   });
 

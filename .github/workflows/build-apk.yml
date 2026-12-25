@@ -16,7 +16,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  quality:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
   build-and-sync-release:
+    needs: quality
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -50,15 +55,17 @@ jobs:
           fi
           ls -la "${SDK}/platforms/android-34/android.jar" "${SDK}/build-tools/34.0.0/d8"
 
-      - name: Restore optional release keystore from secrets
+      - name: Restore existing release keystore from secrets
         env:
           KEYSTORE_B64: ${{ secrets.QUANTRO_KEYSTORE_BASE64 }}
         run: |
+          umask 077
           if [ -n "${KEYSTORE_B64}" ]; then
             echo "${KEYSTORE_B64}" | base64 -d > android/quantro-release.keystore
             echo "Restored signing keystore from repository secret."
           else
-            echo "No QUANTRO_KEYSTORE_BASE64 secret set; build script will use deterministic release keystore."
+            echo "Missing release keystore" >&2
+            exit 1
           fi
 
       - name: Read release version from releases/latest.json
@@ -74,12 +81,12 @@ jobs:
           QUANTRO_APK_VERSION: ${{ steps.meta.outputs.version }}
           QUANTRO_APK_CODE: ${{ steps.meta.outputs.code }}
           SECRET_KEY_ALIAS: ${{ secrets.QUANTRO_KEY_ALIAS }}
-          SECRET_KEY_PASS: ${{ secrets.QUANTRO_KEY_PASS }}
+          QUANTRO_KEY_PASS: ${{ secrets.QUANTRO_KEY_PASS }}
         run: |
           export QUANTRO_KEY_ALIAS="${SECRET_KEY_ALIAS:-quantro_release}"
-          export QUANTRO_KEY_PASS="${SECRET_KEY_PASS:-QuantroQuantum2026!}"
           chmod +x android/build-apk.sh
           ./android/build-apk.sh
+          node scripts/verify-release.mjs
 
       - name: Upload APK & SHA256SUMS workflow artifact
         uses: actions/upload-artifact@v4
@@ -144,7 +151,7 @@ jobs:
           HOOK_URL: ${{ secrets.SITE_VERCEL_DEPLOY_HOOK }}
         run: |
           if [ -n "${HOOK_URL}" ]; then
-            curl -fsSL -X POST "${HOOK_URL}" || true
+            curl -fsS --max-time 30 -X POST "${HOOK_URL}" -o /dev/null
           else
             echo "No SITE_VERCEL_DEPLOY_HOOK configured (live runtime API sync already handles automatic site updates)."
           fi

@@ -26,6 +26,8 @@ import {
 } from './quantum-rsa.js';
 import {
   enqueueOfflineMessage,
+  deliverQueuedMessage,
+  cancelQueuedMessage,
   flushOfflineOutbox,
   listOfflineMessages,
   vaultDelete,
@@ -137,6 +139,7 @@ import {
   buildTaskTogglePayload,
   computeTaskProgress,
   createScheduledMessageItem,
+  scheduleAfterAttempt,
   extractInviteTokenFromInput,
   filterRoomsByWorkspace,
   formatShieldWatermark,
@@ -559,8 +562,8 @@ async function syncAccountIdentityAcrossDevices() {
           await vaultStoreCryptoIdentity(restored).catch(() => {});
           updateQuantumStatusPill();
           // Re-publish restored public key bundle & refresh active room messages if open
-          publishMyPreKeyBundle().catch(() => {});
-          if (state.activeRoom) loadMessages(state.activeRoom.room_id, { force: true }).catch(() => {});
+          publishMyPrekeyBundle().catch(() => {});
+          if (state.activeRoom) loadMessages(false).catch(() => {});
           return;
         } catch { /* remote backup uses custom passphrase or corrupted; do not overwrite */ }
       }
@@ -605,15 +608,35 @@ async function handleIncomingPublicKey(userId, rawBundle) {
   } catch { /* ignore invalid */ }
 }
 
-async function encryptOutgoingText(plaintext, roomId, replyMeta = null) {
-  if (!state.qrsa.identity && identityReadyPromise) await identityReadyPromise;
-  if (!state.qrsa.enabled || !state.qrsa.identity) return plaintext;
-  const recipientBundles = {};
-  if (state.activeRoom?.other_id && state.qrsa.peerBundles[state.activeRoom.other_id]) {
-    recipientBundles[state.activeRoom.other_id] = state.qrsa.peerBundles[state.activeRoom.other_id];
-  } else {
-    Object.entries(state.qrsa.peerBundles).forEach(([uid, b]) => { recipientBundles[uid] = b; });
+async function roomRecipients(roomId) {
+  const room = state.activeRoom?.room_id === roomId ? state.activeRoom : state.rooms.find(r => r.room_id === roomId);
+  if (!room || !state.user) throw new Error('Unknown room');
+  const self = state.user.id;
+  let ids;
+  if (room.other_id) ids = [room.other_id];
+  else if (state.demoMode) ids = [];
+  else {
+    const { members } = await apiFetch('/api/rooms?resource=members&room_id=' + encodeURIComponent(roomId));
+    if (!members?.some(m => m.user_id === self)) throw new Error('Membership unavailable');
+    ids = members.map(m => m.user_id);
   }
+  const peers = ids.filter(id => id !== self);
+  if (peers.some(id => !state.qrsa.peerBundles[id])) await fetchRoomPrekeyBundles(roomId);
+  if (state.user?.id !== self) throw new Error('Session changed');
+  const bundles = {};
+  for (const id of peers) {
+    const bundle = state.qrsa.peerBundles[id];
+    if (!bundle) throw new Error('Recipient key unavailable');
+    bundles[id] = bundle;
+  }
+  return bundles;
+}
+
+async function encryptOutgoingText(plaintext, roomId, replyMeta = null) {
+  const owner = state.user?.id;
+  if (!state.qrsa.identity && identityReadyPromise) await identityReadyPromise;
+  if (!state.qrsa.enabled || !state.qrsa.identity) throw new Error('Encryption unavailable');
+  const recipientBundles = await roomRecipients(roomId);
 
   const safeReply = replyMeta && replyMeta.id
     ? { id: replyMeta.id, sender: String(replyMeta.sender || '').slice(0, 64), content: String(replyMeta.content || '').slice(0, 200) }
@@ -635,6 +658,7 @@ async function encryptOutgoingText(plaintext, roomId, replyMeta = null) {
 
   const t0 = performance.now();
   const ratchet = await getRoomRatchet(roomId);
+  if (!owner || state.user?.id !== owner) throw new Error('Session changed');
   const { wire, envelope } = await encryptMessage({
     plaintext: bodyToEncrypt,
     roomId,
@@ -2475,19 +2499,26 @@ async function patchWpPrefs(patch) {
   }
 }
 
+function accountKey(key) {
+  if (!state.user?.id) throw new Error('Missing account');
+  return key + ':' + state.user.id;
+}
+
 async function enterMainScreen() {
+  const entering = state;
   try {
     const [localPrefs, savedDrafts, savedRecents, savedSkin, savedPacks, savedFavStickers, savedScheduled, savedSearchIdx, savedTaskOverrides] = await Promise.all([
       vaultGet('wp_prefs_v7'),
-      vaultGet('drafts_by_room'),
+      vaultGet(accountKey('drafts_by_room')),
       vaultGet('recent_emojis_v10'),
       vaultGet('emoji_skin_tone_v10'),
       vaultGet('quantro_sticker_packs_v1'),
       vaultGet('quantro_fav_stickers_v1'),
-      vaultGet('scheduled_messages_v1'),
-      vaultGet('local_search_idx_v23'),
-      vaultGet('task_toggle_overrides_v23'),
+      vaultGet(accountKey('scheduled_messages_v1')),
+      vaultGet(accountKey('local_search_idx_v23')),
+      vaultGet(accountKey('task_toggle_overrides_v23')),
     ]);
+    if (entering !== state) return;
     state.wpPrefs = mergeWpPrefs({ ...(localPrefs || {}), ...(state.user?.preferences || {}) });
     if (savedDrafts && typeof savedDrafts === 'object') state.draftsByRoom = savedDrafts;
     if (Array.isArray(savedRecents)) state.recentEmojis = savedRecents.slice(0, 32);
@@ -2596,6 +2627,7 @@ async function enterMainScreen() {
       })
       .catch(() => {});
     publishMyPrekeyBundle().catch(() => {});
+    flushPendingOutboxNow().catch(() => {});
     ensureWebPushSubscription({ promptIfDefault: false }).catch(() => {});
     if (typeof window !== 'undefined' && window.QuantroAndroid) {
       try {
@@ -2652,6 +2684,8 @@ function startDisappearingWatcher() {
 }
 
 async function logout() {
+  clearInterval(scheduledWatcherInterval);
+  scheduledWatcherInterval = null;
   stopRealtimeStream();
   stopRingtone();
   releaseCallWakeLock();
@@ -3348,7 +3382,7 @@ function recordLocalSearchIndex(entry) {
   state.localSearchIndex = upsertLocalSearchEntry(state.localSearchIndex, entry);
   clearTimeout(localSearchSaveTimer);
   localSearchSaveTimer = setTimeout(() => {
-    vaultSet('local_search_idx_v23', state.localSearchIndex).catch(() => {});
+    vaultSet(accountKey('local_search_idx_v23'), state.localSearchIndex).catch(() => {});
   }, 600);
 }
 
@@ -3498,7 +3532,7 @@ async function toggleTaskCardItem(taskId, itemId) {
     ...(state.taskToggleOverrides || {}),
     [taskId]: { ...(state.taskToggleOverrides?.[taskId] || {}), [itemId]: nextDone },
   };
-  vaultSet('task_toggle_overrides_v23', state.taskToggleOverrides).catch(() => {});
+  vaultSet(accountKey('task_toggle_overrides_v23'), state.taskToggleOverrides).catch(() => {});
   refreshRenderedTaskCard(taskId);
   try {
     const wirePayload = buildTaskTogglePayload({
@@ -4228,20 +4262,33 @@ function openAvatarViewer({ name = 'Profil Fotoğrafı', sub = '', avatarData = 
 let scheduledWatcherInterval = null;
 function startScheduledMessageWatcher() {
   if (scheduledWatcherInterval) clearInterval(scheduledWatcherInterval);
+  const session = state;
+  let sending = false;
   scheduledWatcherInterval = setInterval(async () => {
-    if (!state.user || !state.scheduledMessages?.length) return;
-    const { due, pending } = getDueScheduledMessages(state.scheduledMessages, Date.now());
-    if (!due.length) return;
-    state.scheduledMessages = pending;
-    await vaultSet('scheduled_messages_v1', state.scheduledMessages).catch(() => {});
-    for (const item of due) {
+    if (sending || session !== state || !state.user || !state.scheduledMessages?.length) return;
+    if (!navigator.onLine && !state.demoMode) return;
+    const now = Date.now();
+    const { due } = getDueScheduledMessages(state.scheduledMessages, now);
+    const item = due.find(row => !row.retryAt || row.retryAt <= now);
+    if (!item) return;
+    sending = true;
+    try {
+      let delivered = false;
       try {
-        await sendTextToRoom(item.roomId, item.text, { renderInActive: state.activeRoom?.room_id === item.roomId });
-        showAppToast(`Zamanlanmış mesaj gönderildi (${item.roomName}) ✓`);
-      } catch { /* ignore transient error */ }
-    }
-    if (!document.getElementById('schedule-msg-overlay')?.classList.contains('hidden')) {
-      renderScheduledPendingList();
+        const msg = await sendTextToRoom(item.roomId, item.text, { clientId: item.clientId });
+        delivered = Boolean(msg?.id);
+      } catch { /* retain for retry */ }
+      if (session !== state) return;
+      state.scheduledMessages = scheduleAfterAttempt(state.scheduledMessages, item, delivered);
+      await vaultSet(accountKey('scheduled_messages_v1'), state.scheduledMessages);
+      if (session !== state) return;
+      if (delivered) showAppToast('Zamanlanan mesaj g\u00f6nderildi.');
+      else if (!item.attempts) showAppToast('Teslim bekleniyor. Yeniden denenecek.', true);
+      if (!document.getElementById('schedule-msg-overlay')?.classList.contains('hidden')) renderScheduledPendingList();
+    } catch {
+      showAppToast('Zamanlama kaydedilemedi.', true);
+    } finally {
+      sending = false;
     }
   }, 5000);
 }
@@ -4281,9 +4328,11 @@ function openScheduleModal() {
   document.getElementById('schedule-msg-overlay')?.classList.remove('hidden');
 }
 
-async function sendTextToRoom(roomId, rawContent, { renderInActive = true } = {}) {
+async function sendTextToRoom(roomId, rawContent, { renderInActive = true, clientId = crypto.randomUUID() } = {}) {
+  const ownerId = state.user?.id;
   if (!roomId || !rawContent || !state.user) return null;
   const wireContent = await encryptOutgoingText(rawContent, roomId, null);
+  if (ownerId !== state.user?.id) throw new Error('Session changed');
   if (state.demoMode) {
     const msg = {
       id: 'demo-msg-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
@@ -4297,8 +4346,9 @@ async function sendTextToRoom(roomId, rawContent, { renderInActive = true } = {}
     if (renderInActive && state.activeRoom?.room_id === roomId) await renderMessage(msg);
     return msg;
   }
-  const body = { action: 'send', room_id: roomId, content: wireContent };
-  const res = await apiFetch('/api/messages', { method: 'POST', body });
+  const body = { action: 'send', room_id: roomId, content: wireContent, client_id: clientId, owner_id: ownerId };
+  const res = await apiFetch('/api/messages', { method: 'POST', body, timeoutMs: 20000 });
+  if (ownerId !== state.user?.id) return res.message;
   if (res.message && renderInActive && state.activeRoom?.room_id === roomId) {
     await renderMessage(res.message);
   }
@@ -4880,7 +4930,7 @@ async function openRoom(room) {
     const prevDraft = msgInputEl.value;
     if (prevDraft.trim()) state.draftsByRoom[state.activeRoom.room_id] = prevDraft;
     else delete state.draftsByRoom[state.activeRoom.room_id];
-    vaultSet('drafts_by_room', state.draftsByRoom).catch(() => {});
+    vaultSet(accountKey('drafts_by_room'), state.draftsByRoom).catch(() => {});
   }
 
   exitMultiSelectMode();
@@ -5448,6 +5498,9 @@ async function sendMessage() {
   const input = document.getElementById('msg-input');
   const rawContent = input.value.trim();
   if (!rawContent || !state.activeRoom || !state.user) return;
+  const ownerId = state.user.id;
+  const roomId = state.activeRoom.room_id;
+  const editId = state.editingMessageId;
   const btn = document.getElementById('send-btn');
   btn.disabled = true; input.value = '';
   autoResizeComposer();
@@ -5455,14 +5508,38 @@ async function sendMessage() {
   closeEmojiPicker();
   document.getElementById('emoji-autocomplete-bar')?.classList.add('hidden');
   state.emojiAcState = null;
-  if (state.draftsByRoom[state.activeRoom.room_id]) {
-    delete state.draftsByRoom[state.activeRoom.room_id];
-    vaultSet('drafts_by_room', state.draftsByRoom).catch(() => {});
-  }
+  const restoreDraft = () => {
+    if (state.user?.id !== ownerId) return;
+    if (state.activeRoom?.room_id === roomId && !input.value) {
+      input.value = rawContent;
+      autoResizeComposer();
+      syncComposerPrimaryButton();
+    }
+    if (!editId && !state.draftsByRoom[roomId]) {
+      state.draftsByRoom[roomId] = rawContent;
+      vaultSet(accountKey('drafts_by_room'), state.draftsByRoom).catch(() => {});
+    }
+  };
+  const clearSentDraft = () => {
+    if (state.user?.id !== ownerId || state.draftsByRoom[roomId]?.trim() !== rawContent) return;
+    delete state.draftsByRoom[roomId];
+    vaultSet(accountKey('drafts_by_room'), state.draftsByRoom).catch(() => {});
+  };
 
   try {
     const pendingReply = state.replyingTo ? { ...state.replyingTo } : null;
-    const wireContent = await encryptOutgoingText(rawContent, state.activeRoom.room_id, state.editingMessageId ? null : pendingReply);
+    let wireContent;
+    try {
+      wireContent = await encryptOutgoingText(rawContent, roomId, editId ? null : pendingReply);
+    } catch {
+      restoreDraft();
+      showAppToast('Mesaj \u015fifrelenemedi ve g\u00f6nderilmedi.', true);
+      return;
+    }
+    if (state.user?.id !== ownerId || state.activeRoom?.room_id !== roomId || state.editingMessageId !== editId) {
+      restoreDraft();
+      return;
+    }
     if (state.editingMessageId) {
       const id = state.editingMessageId; cancelEdit();
       if (state.demoMode) {
@@ -5487,6 +5564,7 @@ async function sendMessage() {
     }
 
     if (state.demoMode) {
+      clearSentDraft();
       const msg = { id: 'demo-msg-' + Date.now(), room_id: state.activeRoom.room_id, sender: state.user.display_name, sender_id: state.user.id, content: wireContent, created_at: new Date().toISOString() };
       (state.demoMessages[state.activeRoom.room_id] = state.demoMessages[state.activeRoom.room_id] || []).push(msg);
       await renderMessage(msg);
@@ -5511,33 +5589,52 @@ async function sendMessage() {
       return;
     }
 
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      const queued = await enqueueOfflineMessage({ room_id: body.room_id, payload: body, plaintextPreview: rawContent });
-      await renderMessage({ id: queued.id, room_id: body.room_id, sender: state.user.display_name, sender_id: state.user.id, content: wireContent, created_at: queued.created_at, _pending: true });
+    let queued;
+    try {
+      queued = await enqueueOfflineMessage({ room_id: roomId, payload: body, ownerId });
+    } catch {
+      restoreDraft();
+      showAppToast('Mesaj kaydedilemedi. Depolama alanını kontrol edin.', true);
       return;
     }
 
-    try {
-      const res = await apiFetch('/api/messages', { method: 'POST', body });
-      if (res.message) await renderMessage(res.message);
-      if (state.wpPrefs?.conversation_tones) playSynthTone('send_pop');
-      const ns = state.wpPrefs?.net_stats || {};
-      patchWpPrefs({ net_stats: { ...ns, sent_messages: (ns.sent_messages || 0) + 1 } });
-    } catch {
-      const queued = await enqueueOfflineMessage({ room_id: body.room_id, payload: body, plaintextPreview: rawContent });
-      await renderMessage({ id: queued.id, room_id: body.room_id, sender: state.user.display_name, sender_id: state.user.id, content: wireContent, created_at: queued.created_at, _pending: true });
+    clearSentDraft();
+    const visible = () => state.user?.id === ownerId && state.activeRoom?.room_id === roomId;
+    let receipt;
+    if (navigator.onLine) {
+      try {
+        receipt = await deliverQueuedMessage(queued, postQueuedMessage);
+      } catch {
+        if (visible()) showAppToast('Teslim doğrulanamadı. Mesaj kuyrukta.', true);
+      }
     }
+    if (!visible()) return;
+    if (!receipt) {
+      await renderMessage({ id: queued.id, room_id: roomId, sender: state.user.display_name, sender_id: ownerId, content: wireContent, created_at: queued.created_at, _pending: true });
+      return;
+    }
+    await renderMessage(receipt.message);
+    if (state.wpPrefs?.conversation_tones) playSynthTone('send_pop');
+    const ns = state.wpPrefs?.net_stats || {};
+    patchWpPrefs({ net_stats: { ...ns, sent_messages: (ns.sent_messages || 0) + 1 } });
   } finally {
     btn.disabled = false; input.focus();
   }
 }
 
+async function postQueuedMessage(item) {
+  if (state.demoMode || item.ownerId !== state.user?.id) throw new Error('Session changed');
+  const result = await apiFetch('/api/messages', { method: 'POST', body: item.payload, timeoutMs: 20000 });
+  if (!result.message?.id) throw new Error('Missing delivery receipt');
+  return result;
+}
+
 async function flushPendingOutboxNow() {
-  if (state.demoMode || !state.user) return;
-  const res = await flushOfflineOutbox(async (item) => {
-    await apiFetch('/api/messages', { method: 'POST', body: item.payload });
-  });
-  if (res.sent > 0 && state.activeRoom) await loadMessages(false);
+  if (state.demoMode || !state.user || !navigator.onLine) return;
+  const ownerId = state.user.id;
+  const res = await flushOfflineOutbox(postQueuedMessage, ownerId);
+  if (res.sent > 0 && state.activeRoom && ownerId === state.user?.id) await loadMessages(false);
+  return res;
 }
 
 function uint8ToBase64(bytes) {
@@ -5552,35 +5649,40 @@ function uint8ToBase64(bytes) {
 async function uploadAndSendAttachment(file, type, transcript = null, { viewOnce = false, caption = null, throwOnError = false } = {}) {
   if (state.demoMode) { showAppToast('Dosya yükleme canlı oturumda çalışır.'); return false; }
   if (file.size > E2EE_MAX_FILE_BYTES) { showAppToast('Maksimum uçtan uca şifreli dosya sınırı 50 MB.', true); return false; }
+  const roomId = state.activeRoom?.room_id;
+  const ownerId = state.user?.id;
+  const checkSession = () => {
+    if (!roomId || !ownerId || ownerId !== state.user?.id || state.demoMode) throw new Error('Session changed');
+  };
   if (!state.qrsa.identity && identityReadyPromise) await identityReadyPromise;
   const input = document.getElementById('msg-input');
   const prev = input.placeholder;
   input.placeholder = 'Dosya AES-256-GCM ile şifreleniyor...'; input.disabled = true;
   try {
     const rawBytes = new Uint8Array(await file.arrayBuffer());
-    const recipientBundles = {};
-    if (state.activeRoom.other_id && state.qrsa.peerBundles[state.activeRoom.other_id]) {
-      recipientBundles[state.activeRoom.other_id] = state.qrsa.peerBundles[state.activeRoom.other_id];
-    }
+    checkSession();
+    const recipientBundles = await roomRecipients(roomId);
+    checkSession();
 
     let res;
     if (rawBytes.length <= E2EE_CHUNK_BYTES) {
       const { encryptedBytes, metaWire } = await encryptAttachment({
-        bytes: rawBytes, fileName: file.name, mimeType: file.type, roomId: state.activeRoom.room_id,
+        bytes: rawBytes, fileName: file.name, mimeType: file.type, roomId: roomId,
         senderId: state.user.id, senderIdentity: state.qrsa.identity, recipientBundles,
         quantumEntropy: state.qrsa.quantumEntropy, qrngSource: state.qrsa.qrngSource, transcript, viewOnce, caption,
       });
+      checkSession();
       res = await apiFetch('/api/attachments', {
         method: 'POST',
         body: {
-          room_id: state.activeRoom.room_id, meta_wire: metaWire, attachment_type: type,
+          room_id: roomId, meta_wire: metaWire, attachment_type: type,
           attachment_name: file.name, attachment_size: file.size, cipher_base64: uint8ToBase64(encryptedBytes),
         },
       });
     } else {
       // Chunked 50 MB Zero-Trust E2EE upload (keeps strict connect-src 'self')
       const enc = await encryptChunkedAttachment({
-        bytes: rawBytes, fileName: file.name, mimeType: file.type, roomId: state.activeRoom.room_id,
+        bytes: rawBytes, fileName: file.name, mimeType: file.type, roomId: roomId,
         senderId: state.user.id, senderIdentity: state.qrsa.identity, recipientBundles,
         quantumEntropy: state.qrsa.quantumEntropy, qrngSource: state.qrsa.qrngSource, transcript, viewOnce, caption,
       });
@@ -5589,11 +5691,12 @@ async function uploadAndSendAttachment(file, type, transcript = null, { viewOnce
       for (const ch of enc.chunks) {
         const pct = Math.round(((ch.index + 1) / enc.totalChunks) * 100);
         input.placeholder = `Şifreli yükleniyor... %${pct} (${ch.index + 1}/${enc.totalChunks})`;
+        checkSession();
         const up = await apiFetch('/api/attachments', {
           method: 'POST',
           body: {
             action: 'upload_chunk',
-            room_id: state.activeRoom.room_id,
+            room_id: roomId,
             upload_id: uploadId,
             chunk_index: ch.index,
             cipher_base64: uint8ToBase64(ch.encryptedBytes),
@@ -5602,11 +5705,12 @@ async function uploadAndSendAttachment(file, type, transcript = null, { viewOnce
         chunkPaths.push(up.path);
       }
       const metaWire = await enc.buildMetaWire(chunkPaths);
+      checkSession();
       res = await apiFetch('/api/attachments', {
         method: 'POST',
         body: {
           action: 'finalize_chunked',
-          room_id: state.activeRoom.room_id,
+          room_id: roomId,
           primary_path: chunkPaths[0],
           meta_wire: metaWire,
           attachment_type: type,
@@ -5616,6 +5720,7 @@ async function uploadAndSendAttachment(file, type, transcript = null, { viewOnce
       });
     }
 
+    if (state.user?.id !== ownerId || state.activeRoom?.room_id !== roomId) return true;
     if (res?.message) await renderMessage(res.message);
     const ns = state.wpPrefs?.net_stats || {};
     patchWpPrefs({ net_stats: { ...ns, media_sent_kb: (ns.media_sent_kb || 0) + Math.max(1, Math.round(file.size / 1024)) } });
@@ -5638,7 +5743,7 @@ async function openQuantumInspector() {
   const safetyNum = await computeSafetyNumber(myFp, peerBundle ? peerBundle.fingerprint : null);
   const bb84 = state.qrsa.bb84Session;
   const ratchet = state.activeRoom ? state.qrsa.ratchets[state.activeRoom.room_id] : null;
-  const outboxCount = (await listOfflineMessages()).length;
+  const outboxCount = (await listOfflineMessages(state.user?.id)).length;
 
   const hasPqKey = Boolean(state.qrsa.identity?.pqKeyPair?.publicKey?.length === 1184);
   const peerHasPq = Boolean(peerBundle?.pqPublicKey?.length === 1184);
@@ -5898,8 +6003,17 @@ function initWhatsAppSettings() {
         closeActiveRoom();
         await loadRooms();
       },
-      listOfflineOutbox: () => listOfflineMessages(),
+      listOfflineOutbox: () => listOfflineMessages(state.user?.id),
       flushOutbox: () => flushPendingOutboxNow(),
+      cancelOutbox: async id => {
+        const removed = await cancelQueuedMessage(state.user?.id, id);
+        if (removed) {
+          for (const row of document.querySelectorAll('#messages [data-message-id]')) {
+            if (row.dataset.messageId === id) row.remove();
+          }
+        }
+        return removed;
+      },
       clearDecryptedMediaCache: () => {
         Object.values(state.decryptedBlobUrls).forEach((u) => { try { URL.revokeObjectURL(u); } catch { /* noop */ } });
         state.decryptedBlobUrls = {};
@@ -6646,7 +6760,8 @@ function setupEventDelegation() {
       if (rawVal.trim()) state.draftsByRoom[state.activeRoom.room_id] = rawVal;
       else delete state.draftsByRoom[state.activeRoom.room_id];
       clearTimeout(draftSaveTimer);
-      draftSaveTimer = setTimeout(() => { vaultSet('drafts_by_room', state.draftsByRoom).catch(() => {}); }, 400);
+      const session = state;
+      draftSaveTimer = setTimeout(() => { if (session === state && state.user) vaultSet(accountKey('drafts_by_room'), state.draftsByRoom).catch(() => {}); }, 400);
     }
     if (state.demoMode) return;
     const hasVal = Boolean(rawVal.trim());
@@ -7102,8 +7217,11 @@ function setupEventDelegation() {
             text,
             sendAtMs: ts,
           });
-          state.scheduledMessages = [...(state.scheduledMessages || []), item].sort((a, b) => a.sendAt - b.sendAt);
-          await vaultSet('scheduled_messages_v1', state.scheduledMessages).catch(() => {});
+          const scheduled = [...(state.scheduledMessages || []), item].sort((a, b) => a.sendAt - b.sendAt);
+          const session = state;
+          await vaultSet(accountKey('scheduled_messages_v1'), scheduled);
+          if (session !== state) return;
+          state.scheduledMessages = scheduled;
           const comp = document.getElementById('msg-input');
           if (comp && comp.value.trim() === text) { comp.value = ''; autoResizeComposer(); }
           renderScheduledPendingList();
@@ -7115,7 +7233,7 @@ function setupEventDelegation() {
       }
       case 'cancel-scheduled-msg': {
         state.scheduledMessages = (state.scheduledMessages || []).filter((x) => x.id !== arg);
-        await vaultSet('scheduled_messages_v1', state.scheduledMessages).catch(() => {});
+        await vaultSet(accountKey('scheduled_messages_v1'), state.scheduledMessages).catch(() => {});
         renderScheduledPendingList();
         showAppToast('Zamanlanmış mesaj iptal edildi.');
         return;
@@ -8960,7 +9078,7 @@ function setupEventDelegation() {
 if (typeof window !== 'undefined') {
   const syncOnline = () => {
     document.getElementById('offline-bar')?.classList.toggle('hidden', navigator.onLine);
-    if (navigator.onLine) flushPendingOutboxNow();
+    if (navigator.onLine) flushPendingOutboxNow().catch(() => {});
   };
   window.addEventListener('online', syncOnline);
   window.addEventListener('offline', syncOnline);

@@ -52,11 +52,13 @@ function collectPostgresCandidates() {
 function sanitizeConnectionString(rawUrl) {
   try {
     const u = new URL(rawUrl);
-    u.searchParams.delete('sslmode');
+    for (const key of ['ssl', 'sslmode', 'sslcert', 'sslkey', 'sslrootcert']) {
+      u.searchParams.delete(key);
+    }
     u.searchParams.delete('supa');
     return u.toString();
   } catch {
-    return rawUrl;
+    throw new Error('[migrate] Invalid PostgreSQL URL');
   }
 }
 
@@ -71,15 +73,13 @@ async function runIdempotentV7Migration() {
   try {
     pg = await import('pg');
   } catch {
-    console.log('[migrate] pg driver not installed; skipping build-time migration.');
-    return;
+    throw new Error('[migrate] PostgreSQL configured but pg driver unavailable.');
   }
 
   const Client = pg.Client || pg.default?.Client;
-  const migrationFiles = ['v7_whatsapp_parity.sql', 'v8_realtime_scale.sql', 'v9_chat_features.sql', 'v10_all_emojis_ergonomics.sql', 'v13_production_hardening.sql', 'v14_session_revocation.sql', 'v15_high_scale_architecture.sql', 'v17_ops_recovery_retention.sql', 'v20_security_and_compliance.sql', 'v24_sovereign_pqc_enterprise.sql', 'v25_billing_security_and_entitlements.sql', 'v26_google_oauth_auth_hardening.sql', 'v27_unified_identity_and_email_only.sql', 'v28_group_admin_controls.sql', 'v29_cloud_key_vault.sql', 'v31_channels_and_rich_features.sql', 'v32_security_hardening_audit.sql', 'v33_rich_status_stories.sql', 'v34_contacts_autosync_and_gmail_visibility.sql'];
+  const migrationFiles = ['v7_whatsapp_parity.sql', 'v8_realtime_scale.sql', 'v9_chat_features.sql', 'v10_all_emojis_ergonomics.sql', 'v13_production_hardening.sql', 'v14_session_revocation.sql', 'v15_high_scale_architecture.sql', 'v17_ops_recovery_retention.sql', 'v20_security_and_compliance.sql', 'v24_sovereign_pqc_enterprise.sql', 'v25_billing_security_and_entitlements.sql', 'v26_google_oauth_auth_hardening.sql', 'v27_unified_identity_and_email_only.sql', 'v28_group_admin_controls.sql', 'v29_cloud_key_vault.sql', 'v31_channels_and_rich_features.sql', 'v32_security_hardening_audit.sql', 'v33_rich_status_stories.sql', 'v34_contacts_autosync_and_gmail_visibility.sql', 'v35_message_delivery.sql'];
   const migrations = migrationFiles
     .map((name) => ({ name, path: path.join(ROOT, 'sql', name) }))
-    .filter((m) => fs.existsSync(m.path))
     .map((m) => ({ name: m.name, sql: fs.readFileSync(m.path, 'utf8') }));
 
   let lastErrCode = 'UNKNOWN';
@@ -87,11 +87,16 @@ async function runIdempotentV7Migration() {
     const connStr = sanitizeConnectionString(candidates[i]);
     const client = new Client({
       connectionString: connStr,
-      ssl: { rejectUnauthorized: false },
+      ssl: {
+        rejectUnauthorized: true,
+        ...(process.env.POSTGRES_CA_PEM ? { ca: process.env.POSTGRES_CA_PEM.replace(/\\n/g, '\n') } : {}),
+      },
       connectionTimeoutMillis: 12000,
     });
+    let connected = false;
     try {
       await client.connect();
+      connected = true;
       let appliedCount = 0;
       for (const m of migrations) {
         try {
@@ -99,8 +104,10 @@ async function runIdempotentV7Migration() {
           appliedCount++;
           console.log(`[migrate] Applied sql/${m.name} successfully.`);
         } catch (mErr) {
-          const mCode = mErr?.code || mErr?.message?.slice(0, 60) || 'ERR';
-          console.warn(`[migrate] Warning in sql/${m.name} (${mCode}); continuing remaining migrations.`);
+          const mCode = mErr?.code || 'ERR';
+          const migrationError = new Error(`[migrate] sql/${m.name} failed (${mCode}); deployment aborted to prevent an incomplete database schema.`);
+          migrationError.cause = mErr;
+          throw migrationError;
         }
       }
       await client.query("NOTIFY pgrst, 'reload schema';");
@@ -108,17 +115,22 @@ async function runIdempotentV7Migration() {
       await client.end().catch(() => {});
       return;
     } catch (err) {
-      lastErrCode = err?.code || err?.message?.slice(0, 60) || 'ERR';
+      if (connected) {
+        await client.end().catch(() => {});
+        if (err.cause) throw err;
+        throw new Error('[migrate] Schema reload failed');
+      }
+      lastErrCode = err?.code || 'ERR';
       console.warn(`[migrate] Candidate #${i + 1} failed (${lastErrCode}); trying next if available.`);
       await client.end().catch(() => {});
     }
   }
-  console.warn(`[migrate] Could not complete build-time migration (${lastErrCode}); runtime will continue with local fallback.`);
+  throw new Error('[migrate] All configured database connections failed.');
 }
 
 async function main() {
   stagePublicAssets();
-  await runIdempotentV7Migration();
+  if (!process.argv.includes('--stage-only')) await runIdempotentV7Migration();
 }
 
 main().catch((err) => {

@@ -1,7 +1,7 @@
 import { decryptMessage, importIdentityBackup, isEncryptedWire } from './js/quantum-rsa.js';
 import { vaultGet, vaultLoadCryptoIdentity } from './js/storage.js';
 
-const CACHE_NAME = 'quantro-messenger-v27.6.0';
+const CACHE_NAME = 'quantro-messenger-v27.6.0-r3';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -178,7 +178,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('quantro-messenger-v') && k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -187,6 +187,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
+  if (url.origin !== self.location.origin || url.searchParams.has('ota')) return;
   if (
     url.pathname.startsWith('/api/')
     || url.pathname.startsWith('/downloads/')
@@ -203,7 +204,13 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match('/index.html')))
+      .catch(async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        if (request.mode === 'navigate') return (await cache.match('/index.html')) || Response.error();
+        return Response.error();
+      })
   );
 });
 

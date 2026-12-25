@@ -1,6 +1,7 @@
 name: Quantro CI — Lint, Security, Build & Test Gate
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -27,3 +28,51 @@ jobs:
 
       - name: Run unified static lint, build & security test gate
         run: node scripts/ci-check.mjs
+
+  delivery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: local_ci_only
+          POSTGRES_DB: delivery_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify delivery transaction in disposable PostgreSQL
+        env:
+          PGPASSWORD: local_ci_only
+        run: psql -X -h 127.0.0.1 -U postgres -d delivery_ci -v ON_ERROR_STOP=1 -f test/receipt.sql
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check browser storage and startup with local fixtures
+        run: |
+          npm install --prefix "$RUNNER_TEMP/qm-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          NODE_PATH="$RUNNER_TEMP/qm-browser/node_modules" CHROME_PATH="$(command -v google-chrome)" node scripts/browser-smoke.mjs
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and inspect Windows launcher
+        shell: powershell
+        run: |
+          ./windows/build-exe.ps1
+          $release = Get-Content releases/latest.json -Raw | ConvertFrom-Json
+          $exe = Get-Item downloads/quantro-messenger-latest.exe
+          $version = [Reflection.AssemblyName]::GetAssemblyName($exe.FullName).Version.ToString(3)
+          if ($release.windows.filename -ne "quantro-messenger-v$version.exe") { throw 'Windows version mismatch' }

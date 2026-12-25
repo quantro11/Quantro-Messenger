@@ -139,35 +139,24 @@ export default async function handler(req, res) {
       const replyToSender = !isEncryptedWire && body.reply_to_sender ? String(body.reply_to_sender).slice(0, 64) : null;
       const replyToContent = !isEncryptedWire && body.reply_to_content ? String(body.reply_to_content).slice(0, 200) : null;
 
-      // Prefer 100% parameterized PostgreSQL RPC (auth.uid() bound in DB); fallback to server-bound insert
-      let saved = null;
-      try {
-        saved = await callSupabaseRpc('send_encrypted_message', {
-          p_room_id: roomId,
-          p_content: content,
-          p_reply_to_id: replyToId,
-          p_reply_to_sender: replyToSender,
-          p_reply_to_content: replyToContent,
-        }, token);
-      } catch {
-        // Server enforces sender & sender_id from verified HttpOnly session — NEVER from client body!
-        const insertPayload = {
-          room_id: roomId,
-          sender: session.name,
-          sender_id: session.uid,
-          content,
-        };
-        if (replyToId) {
-          insertPayload.reply_to_id = replyToId;
-          insertPayload.reply_to_sender = replyToSender;
-          insertPayload.reply_to_content = replyToContent;
-        }
-        saved = await querySupabaseTable('chat_messages', {
-          method: 'POST',
-          body: insertPayload,
-          single: true,
-        }, token);
+      const clientId = validateUuid(body.client_id);
+      if (body.client_id !== undefined && !clientId) {
+        return res.status(400).json({ ok: false, error: 'Invalid delivery ID' });
       }
+      if (body.owner_id !== undefined && body.owner_id !== session.uid) {
+        return res.status(409).json({ ok: false, error: 'Session changed' });
+      }
+      const params = {
+        p_room_id: roomId, p_content: content, p_reply_to_id: replyToId,
+        p_reply_to_sender: replyToSender, p_reply_to_content: replyToContent,
+      };
+      // A failed RPC may already have committed. Never issue a second raw insert.
+      const result = clientId
+        ? await callSupabaseRpc('deliver_message_v35', { ...params, p_client_id: clientId }, token)
+        : await callSupabaseRpc('send_encrypted_message', params, token);
+      const saved = clientId ? result?.message : result;
+      if (!saved?.id) return res.status(502).json({ ok: false, error: 'Missing delivery receipt' });
+      if (clientId && result.replayed) return res.status(200).json({ ok: true, message: saved, replayed: true });
 
       // Non-blocking background Web Push wake for offline room members (zero plaintext leak)
       notifyRoomMembersPush({

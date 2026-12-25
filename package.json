@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "npx serve -l 3000 .",
     "build": "node scripts/migrate.mjs",
-    "test": "node --test test/quantum-rsa.test.js test/api.test.js test/app-integrity.test.js test/v5-features.test.js test/security.test.js test/v7-whatsapp.test.js test/v8-realtime.test.js test/v9-chat-features.test.js test/v10-emojis-ergonomics.test.js",
+    "test": "node scripts/run-tests.mjs",
     "test:crypto": "node --test test/quantum-rsa.test.js",
     "test:api": "node --test test/api.test.js",
     "test:integrity": "node --test test/app-integrity.test.js",

@@ -54,7 +54,7 @@ export class HighScaleRealtimeClient {
         this.channel = new BroadcastChannel('quantro_sync_v15');
         this.channel.onmessage = (ev) => {
           const msg = ev?.data;
-          if (!msg || msg.from === this._tabId) return;
+          if (!this.running || !msg || msg.from === this._tabId) return;
           if (msg.type === 'rooms') this.onRooms(msg.payload);
           else if (msg.type === 'typing') this.onTyping(msg.payload);
           else if (msg.type === 'call') this.onCallSignals(msg.payload);
@@ -74,6 +74,7 @@ export class HighScaleRealtimeClient {
   }
 
   _releaseLeadership() {
+    this._pendingLock = null;
     this._closeStream();
     if (this._releaseLockFn) {
       const fn = this._releaseLockFn;
@@ -96,7 +97,12 @@ export class HighScaleRealtimeClient {
     if (!this._canConnectNow()) return;
 
     if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      if (this._pendingLock) return;
+      const token = this._pendingLock = Symbol();
       navigator.locks.request(LEADER_LOCK_NAME, { ifAvailable: true }, (lock) => {
+        if (this._pendingLock !== token) return;
+        this._pendingLock = null;
+        if (!this.running || !this._canConnectNow()) return;
         if (!lock) {
           // Another tab already owns the SSE stream — stay a zero-connection follower!
           this.isLeader = false;
@@ -109,6 +115,9 @@ export class HighScaleRealtimeClient {
           this._releaseLockFn = resolve;
         });
       }).catch(() => {
+        if (this._pendingLock !== token) return;
+        this._pendingLock = null;
+        if (!this.running || !this._canConnectNow()) return;
         // Fallback if Web Locks blocked in private context
         this.isLeader = true;
         this._connect();
@@ -145,6 +154,7 @@ export class HighScaleRealtimeClient {
 
   restart() {
     if (!this.running) return;
+    if (!this._canConnectNow()) return this._releaseLeadership();
     if (this.isLeader) {
       this._closeStream();
       if (this._canConnectNow()) {
@@ -216,12 +226,14 @@ export class HighScaleRealtimeClient {
         const ws = new WebSocket(wsUrl);
         this.ws = ws;
         ws.onopen = () => {
+          if (this.ws !== ws) return;
           this.reconnectAttempt = 0;
           this.activeTransport = 'websocket';
           this.onTransportChange('websocket');
           this.wsPingTimer = setInterval(() => this.sendWsFrame({ type: 'ping' }), 25_000);
         };
         ws.onmessage = (ev) => {
+          if (this.ws !== ws) return;
           try {
             const msg = JSON.parse(ev.data);
             if (msg.type === 'rooms') { this.onRooms(msg.payload); this._broadcast('rooms', msg.payload); }
@@ -238,6 +250,7 @@ export class HighScaleRealtimeClient {
           }
         };
         ws.onerror = () => {
+          if (this.ws !== ws) return;
           try { ws.close(); } catch { /* ignore */ }
         };
         return;
@@ -257,11 +270,13 @@ export class HighScaleRealtimeClient {
       const es = new EventSource(url, { withCredentials: true });
       this.es = es;
       es.onopen = () => {
+        if (this.es !== es) return;
         this.reconnectAttempt = 0;
         this.activeTransport = 'sse';
         this.onTransportChange('sse');
       };
       es.addEventListener('rooms', (ev) => {
+        if (this.es !== es) return;
         try {
           const data = JSON.parse(ev.data);
           this.onRooms(data);
@@ -269,6 +284,7 @@ export class HighScaleRealtimeClient {
         } catch { /* ignore */ }
       });
       es.addEventListener('typing', (ev) => {
+        if (this.es !== es) return;
         try {
           const data = JSON.parse(ev.data);
           this.onTyping(data);
@@ -276,6 +292,7 @@ export class HighScaleRealtimeClient {
         } catch { /* ignore */ }
       });
       es.addEventListener('call', (ev) => {
+        if (this.es !== es) return;
         try {
           const data = JSON.parse(ev.data);
           this.onCallSignals(data);
@@ -283,9 +300,11 @@ export class HighScaleRealtimeClient {
         } catch { /* ignore */ }
       });
       es.addEventListener('heartbeat', (ev) => {
+        if (this.es !== es) return;
         try { this.onHeartbeat(JSON.parse(ev.data)); } catch { /* ignore */ }
       });
       es.onerror = () => {
+        if (this.es !== es) return;
         this._closeStream();
         this._scheduleReconnect();
       };

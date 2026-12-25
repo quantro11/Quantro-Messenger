@@ -28,7 +28,11 @@ RES_DIR="${SCRIPT_DIR}/res"
 DOWNLOADS_DIR="${ROOT_DIR}/downloads"
 KEYSTORE="${QUANTRO_KEYSTORE_PATH:-${SCRIPT_DIR}/quantro-release.keystore}"
 KEY_ALIAS="${QUANTRO_KEY_ALIAS:-quantro_release}"
-KEY_PASS="${QUANTRO_KEY_PASS:-QuantroQuantum2026!}"
+: "${QUANTRO_KEY_PASS:?Set the release keystore password}"
+if [ ! -s "${KEYSTORE}" ]; then
+  echo "The existing Android release keystore is required." >&2
+  exit 1
+fi
 
 rm -rf "${BUILD_DIR}"
 mkdir -p "${GEN_DIR}" "${OBJ_DIR}" "${DEX_DIR}" "${DOWNLOADS_DIR}"
@@ -186,19 +190,6 @@ if ! ("${ZIPALIGN_BIN}" 2>&1 || true) | grep -qi "Zip alignment"; then
 fi
 "${ZIPALIGN_BIN}" -f -p 4 "${BUILD_DIR}/unaligned.apk" "${BUILD_DIR}/aligned.apk"
 
-if [ ! -f "${KEYSTORE}" ]; then
-  echo "[apk] Generating release signing keystore..."
-  keytool -genkeypair -v \
-    -keystore "${KEYSTORE}" \
-    -alias "${KEY_ALIAS}" \
-    -keyalg RSA \
-    -keysize 2048 \
-    -validity 10000 \
-    -storepass "${KEY_PASS}" \
-    -keypass "${KEY_PASS}" \
-    -dname "CN=Quantro Messenger, OU=Quantum Security, O=Quantro AR-GE, L=Kayseri, C=TR" >/dev/null 2>&1
-fi
-
 OUT_VER_APK="${DOWNLOADS_DIR}/quantro-messenger-v${VERSION_NAME}.apk"
 OUT_LATEST_APK="${DOWNLOADS_DIR}/quantro-messenger-latest.apk"
 
@@ -206,16 +197,24 @@ echo "[apk] Signing APK with apksigner..."
 "${BUILD_TOOLS}/apksigner" sign \
   --ks "${KEYSTORE}" \
   --ks-key-alias "${KEY_ALIAS}" \
-  --ks-pass "pass:${KEY_PASS}" \
-  --key-pass "pass:${KEY_PASS}" \
+  --ks-pass env:QUANTRO_KEY_PASS \
+  --key-pass env:QUANTRO_KEY_PASS \
   --v4-signing-enabled false \
-  --out "${OUT_VER_APK}" \
+  --out "${BUILD_DIR}/candidate.apk" \
   "${BUILD_DIR}/aligned.apk"
 
+signer_digest() {
+  "${BUILD_TOOLS}/apksigner" verify --print-certs "$1" |
+    awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}'
+}
+previous="$(signer_digest "${OUT_LATEST_APK}")"
+candidate="$(signer_digest "${BUILD_DIR}/candidate.apk")"
+if [[ ! "$previous" =~ ^[[:xdigit:]]{64}$ || "$previous" != "$candidate" ]]; then
+  echo "Android release certificate mismatch. Existing artifacts preserved." >&2
+  exit 1
+fi
+cp "${BUILD_DIR}/candidate.apk" "${OUT_VER_APK}"
 cp "${OUT_VER_APK}" "${OUT_LATEST_APK}"
-
-echo "[apk] Verifying APK signature..."
-"${BUILD_TOOLS}/apksigner" verify --verbose "${OUT_VER_APK}"
 
 SHA_HASH="$(sha256sum "${OUT_VER_APK}" | awk '{print $1}')"
 APK_SIZE="$(stat -c%s "${OUT_VER_APK}")"
@@ -242,8 +241,7 @@ data["ota"]["version"] = ver
 data["ota"]["build_id"] = f"v{ver}-{git_short}" if git_short else f"v{ver}"
 data["ota"]["requires_apk_update"] = False
 data.setdefault("web", {})
-data["web"]["version"] = ver
-data["web"]["sw_cache"] = f"quantro-messenger-v{ver}"
+data["web"].setdefault("version", ver)
 data.setdefault("apk", {})
 data["apk"]["filename"] = f"quantro-messenger-v{ver}.apk"
 data["apk"]["url"] = f"/downloads/quantro-messenger-v{ver}.apk"
@@ -258,3 +256,6 @@ print(f"[apk] Synced releases/latest.json -> v{ver} ({size_label}, build={data['
 PYMETA
 
 echo "[apk] SUCCESS: ${OUT_VER_APK} (${APK_SIZE} bytes, sha256=${SHA_HASH})"
+
+cp "$OUT_LATEST_APK" "$OUT_VER_APK" "$DOWNLOADS_DIR/SHA256SUMS.txt" "$ROOT_DIR/tanitim/downloads/"
+cp "$ROOT_DIR/releases/latest.json" "$ROOT_DIR/tanitim/downloads/release-manifest.json"

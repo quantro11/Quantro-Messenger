@@ -11,7 +11,7 @@ import path from 'node:path';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const nodeBin = process.execPath;
 
-const dirsToCheck = ['api', 'js', 'scripts'];
+const dirsToCheck = ['api', 'js', 'scripts', 'server', 'tanitim/assets', 'test', '.'];
 let checked = 0;
 const lintErrors = [];
 
@@ -35,6 +35,8 @@ if (lintErrors.length) {
   process.exit(1);
 }
 
+execFileSync(nodeBin, ['--experimental-vm-modules', path.join(ROOT, 'scripts', 'link-modules.mjs')], { stdio: 'inherit' });
+
 // Guard 1: Vercel Hobby 12-Serverless-Function cap (exclude private _*.js helpers)
 const apiFunctions = fs.readdirSync(path.join(ROOT, 'api'))
   .filter((f) => f.endsWith('.js') && !f.startsWith('_'));
@@ -43,30 +45,11 @@ if (apiFunctions.length > 12) {
   process.exit(1);
 }
 
-// Guard 2: Keep /tanitim/downloads APK checksum in sync with /downloads
-const rootSumsPath = path.join(ROOT, 'downloads', 'SHA256SUMS.txt');
-const tanitimSumsPath = path.join(ROOT, 'tanitim', 'downloads', 'SHA256SUMS.txt');
-if (fs.existsSync(rootSumsPath) && fs.existsSync(tanitimSumsPath)) {
-  const rootSums = fs.readFileSync(rootSumsPath, 'utf8').trim();
-  const tanitimSums = fs.readFileSync(tanitimSumsPath, 'utf8').trim();
-  if (rootSums !== tanitimSums) {
-    console.error('[ci-check] APK PARITY FAILED: tanitim/downloads/SHA256SUMS.txt is out of sync with downloads/SHA256SUMS.txt');
-    process.exit(1);
-  }
-}
+await import('./verify-release.mjs');
 
 console.log(`[ci-check] Syntax, static lint, Vercel 12-fn cap (${apiFunctions.length}/12) & APK parity OK across ${checked} JS/MJS files.`);
 
-execFileSync(nodeBin, [path.join(ROOT, 'scripts', 'migrate.mjs')], { cwd: ROOT, stdio: 'inherit' });
+execFileSync(nodeBin, [path.join(ROOT, 'scripts', 'migrate.mjs'), '--stage-only'], { cwd: ROOT, stdio: 'inherit' });
 
-const testFiles = fs.readdirSync(path.join(ROOT, 'test'))
-  .filter((f) => f.endsWith('.test.js'))
-  .sort()
-  .map((f) => path.join(ROOT, 'test', f));
-
-execFileSync(nodeBin, ['--test', ...testFiles], {
-  cwd: ROOT,
-  env: { ...process.env, NODE_ENV: 'test' },
-  stdio: 'inherit',
-});
+await import('./run-tests.mjs');
 console.log('[ci-check] ALL QUALITY, LINT & SECURITY GATES PASSED.');

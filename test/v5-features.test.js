@@ -136,19 +136,19 @@ test('Vault KV & Offline Outbox Queue persist, list, and flush reliably', async 
   await vaultDelete('test_key');
   assert.equal(await vaultGet('test_key'), null);
 
-  await enqueueOfflineMessage({ id: 'q1', room_id: 'r1', payload: { content: 'c1' } });
-  await enqueueOfflineMessage({ id: 'q2', room_id: 'r1', payload: { content: 'c2' } });
-  const queued = await listOfflineMessages();
+  await enqueueOfflineMessage({ ownerId: 'alice', id: 'q1', room_id: 'r1', payload: { content: 'c1' } });
+  await enqueueOfflineMessage({ ownerId: 'alice', id: 'q2', room_id: 'r1', payload: { content: 'c2' } });
+  const queued = await listOfflineMessages('alice');
   assert.equal(queued.length, 2);
 
   const delivered = [];
   const flushRes = await flushOfflineOutbox(async (item) => {
     delivered.push(item.id);
-  });
+  }, 'alice');
   assert.equal(flushRes.sent, 2);
   assert.equal(flushRes.remaining, 0);
   assert.deepEqual(delivered, ['q1', 'q2']);
-  assert.equal((await listOfflineMessages()).length, 0);
+  assert.equal((await listOfflineMessages('alice')).length, 0);
 });
 
 test('api/otp creates HMAC-signed 6-digit challenge, verifies valid code, rejects wrong & expired codes', async () => {

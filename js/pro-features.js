@@ -90,6 +90,7 @@ export function createScheduledMessageItem({ roomId, roomName, text, sendAtMs })
     throw new Error('Geçerli mesaj ve ileri bir gönderim zamanı seçin.');
   }
   return {
+    clientId: crypto.randomUUID(),
     id: `sched-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     roomId: String(roomId),
     roomName: String(roomName || 'Sohbet').slice(0, 60),
@@ -332,4 +333,12 @@ export function formatShieldWatermark(user = {}, nowDate = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
   const stamp = `${nowDate.getFullYear()}-${pad(nowDate.getMonth() + 1)}-${pad(nowDate.getDate())} ${pad(nowDate.getHours())}:${pad(nowDate.getMinutes())}`;
   return `${handle} · ${stamp} · GİZLİ ODA`;
+}
+
+// Keep the original schedule and delivery ID until the server confirms persistence.
+export function scheduleAfterAttempt(items, item, delivered, now = Date.now()) {
+  if (delivered) return items.filter(row => row.id !== item.id);
+  const attempts = (item.attempts || 0) + 1;
+  const delay = Math.min(300000, 5000 * 2 ** Math.min(attempts, 6));
+  return items.map(row => row.id === item.id ? { ...row, attempts, retryAt: now + delay } : row);
 }

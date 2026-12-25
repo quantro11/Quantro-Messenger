@@ -1,15 +1,10 @@
-# Quantro Messenger — Quantum RSA Suite (`v5.0.0`)
+# Quantro Messenger
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-3ed6c4.svg)](./LICENSE)
-[![Crypto: QRSA1+PFS](https://img.shields.io/badge/Crypto-Quantum%20RSA--4096%20%2B%20Double%20Ratchet%20PFS-8b7ff0.svg)](./SECURITY.md)
-[![Tests: 27/27](https://img.shields.io/badge/Tests-27%2F27%20Passed-34d399.svg)](./test/)
-[![Dependencies: 0](https://img.shields.io/badge/Runtime%20Dependencies-0-34d399.svg)](./package.json)
+Kurulabilir web istemcisi, Android ve Windows başlatıcıları, mesajlaşma API’leri ve PostgreSQL şema değişiklikleri aynı depoda bulunur. Web istemcisi Web Crypto ve IndexedDB kullanır. BB84 bölümü eğitim amaçlı bir simülasyondur.
 
-**Quantro Messenger v5**, **Kuantum Entropi (ANU QRNG + BB84) + Double Ratchet PFS + RSA-OAEP-4096 + E2EE Medya Şifreleme + WebRTC Şifreli Sesli/Görüntülü Arama + IndexedDB Çevrimdışı Kuyruk + 2FA OTP** özelliklerini sıfır harici bağımlılıkla birleştiren tam kapsamlı PWA mesajlaşma platformudur.
+[Web uygulaması](https://quantro-messenger.vercel.app) · [Bağımlılıklar](./package.json) · [Testler](./test/) · [Sürüm bilgileri](./releases/latest.json)
 
-> **Canlı Yayın:** <https://quantro-messenger.vercel.app>
-
----
+Android paket sürümü ve Windows başlatıcı sürümü ayrı izlenir. Web önbelleği kimliği sw.js ile sürüm manifestinde eşleşmelidir. /api/health içindeki version alanı eski istemcilerin beklediği API sözleşmesini korur.
 
 ## Özellikler
 
@@ -24,7 +19,7 @@
   - Birebir sohbet, grup sohbeti, kişisel şifreli notlar, çevrimiçi durumu, okundu tikleri, tepkiler, yanıtlama, iletme, düzenleme, silme, sohbet içi arama, dosya/medya/sesli mesaj, arşivleme/sabitleme/sessize alma.
   - **Kuantum RSA Demo Modu:** Giriş ekranından tek tıkla çevrimdışı olarak gerçek RSA-4096 + AES-256-GCM + BB84 iki yönlü mesajlaşma testi yapılabilir.
 - **10 Dil Desteği:** Türkçe, İngilizce, Arapça (RTL), İspanyolca, Fransızca, İtalyanca, Rusça, Japonca, Korece, Çince.
-- **PWA & Sıfır Harici Bağımlılık:** `manifest.webmanifest` + `sw.js` ile kurulabilir; Node.js ≥ 20 ve tarayıcı Web Crypto API üzerinde sıfır npm runtime bağımlılığıyla çalışır.
+- **PWA** uygulaması manifest.webmanifest ve sw.js üzerinden kurulabilir.
 - **Uygulama İçi Güncelleme & İmzalı Android APK (`v21.0.0`):**
   - `Ayarlar → Uygulama güncellemeleri` ve `/api/updates` üzerinden sürüm denetimi, canlı ilerleme çubuğuyla SHA-256 doğrulamalı APK indirme ve PWA anlık önbellek güncellemesi.
   - `android/` altında APK Signature v2 + v3 imzalı yerel Android uygulaması (`com.quantro.messenger`) ve yerleşik `window.QuantroAndroid` güncelleme köprüsü.
@@ -59,12 +54,22 @@ Quantro-Messenger/
 ## Kurulum ve Test
 
 ```bash
-# Tüm test paketini çalıştır (Node.js >= 20, sıfır npm kurulumu gerekir)
+# Node.js 22 ile bağımlılıkları kur ve yerel kontrolleri çalıştır
+npm ci
 npm test
+
+node scripts/verify-release.mjs
+node scripts/local-health.mjs
 
 # Yerel geliştirme sunucusu
 npm run dev
 ```
+
+## Yayın öncesi
+
+node scripts/ci-check.mjs komutu public klasörünü yeniler. npm run build ayrıca yapılandırılmış veritabanına SQL uygulayabilir. İlk olarak ayrı bir prova veritabanı kullanın. GitHub Actions içindeki delivery, browser ve windows işlerini doğrulayın.
+
+Android güncellemesi mevcut sertifikayla imzalanmalıdır. GitHub Actions için QUANTRO_KEYSTORE_BASE64 ve QUANTRO_KEY_PASS değerlerini depo sırlarında tutun. Standart dışı takma ad gerekiyorsa QUANTRO_KEY_ALIAS kullanın. Anahtar dosyasını veya parolayı repoya yazmayın.
 
 ## Lisans
 

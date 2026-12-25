@@ -6,7 +6,7 @@
  */
 
 const DB_NAME = 'quantro_messenger_v5';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_KV = 'kv';
 const STORE_OUTBOX = 'outbox';
 
@@ -20,12 +20,32 @@ function hasIndexedDb() {
 function openDb() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
+    let blocked = false;
+    req.onblocked = () => {
+      blocked = true;
+      reject(new Error('Close other Quantro tabs and retry'));
+    };
+    req.onupgradeneeded = (event) => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_KV)) db.createObjectStore(STORE_KV);
       if (!db.objectStoreNames.contains(STORE_OUTBOX)) db.createObjectStore(STORE_OUTBOX, { keyPath: 'id' });
+      if (event.oldVersion === 1) {
+        const scan = req.transaction.objectStore(STORE_OUTBOX).openCursor();
+        scan.onsuccess = () => {
+          const cursor = scan.result;
+          if (!cursor) return;
+          const { plaintextPreview, ...row } = cursor.value;
+          cursor.update(row);
+          cursor.continue();
+        };
+      }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      if (blocked) { db.close(); return; }
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
 }
@@ -117,11 +137,16 @@ export async function vaultLoadCryptoIdentity() {
 // ---------------- Offline Outbox Queue ----------------
 
 export async function enqueueOfflineMessage(item) {
+  if (!item.ownerId) throw new Error('Missing outbox owner');
   const entry = {
     id: item.id || `outbox-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     room_id: item.room_id,
-    payload: item.payload,
-    plaintextPreview: item.plaintextPreview || '',
+    payload: {
+      ...item.payload,
+      owner_id: item.ownerId,
+      client_id: item.payload.client_id || crypto.randomUUID(),
+    },
+    ownerId: item.ownerId,
     created_at: item.created_at || new Date().toISOString(),
     attempts: item.attempts || 0,
   };
@@ -138,9 +163,11 @@ export async function enqueueOfflineMessage(item) {
   });
 }
 
-export async function listOfflineMessages() {
+export async function listOfflineMessages(ownerId) {
+  if (!ownerId) return [];
+  const owned = row => row.ownerId === ownerId;
   if (!hasIndexedDb()) {
-    return Array.from(memoryOutbox.values()).sort((a, b) => a.created_at.localeCompare(b.created_at));
+    return Array.from(memoryOutbox.values()).filter(owned).sort((a, b) => a.created_at.localeCompare(b.created_at));
   }
   const db = await openDb();
   return new Promise((resolve, reject) => {
@@ -148,10 +175,21 @@ export async function listOfflineMessages() {
     const req = tx.objectStore(STORE_OUTBOX).getAll();
     req.onsuccess = () => {
       db.close();
-      const rows = (req.result || []).sort((a, b) => a.created_at.localeCompare(b.created_at));
+      const rows = (req.result || []).filter(owned).sort((a, b) => a.created_at.localeCompare(b.created_at));
       resolve(rows);
     };
     req.onerror = () => { db.close(); reject(req.error); };
+  });
+}
+
+async function getQueuedMessage(id) {
+  if (!hasIndexedDb()) return structuredClone(memoryOutbox.get(id));
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_OUTBOX, 'readonly');
+    const req = tx.objectStore(STORE_OUTBOX).get(id);
+    tx.oncomplete = () => { db.close(); resolve(req.result); };
+    tx.onabort = () => { db.close(); reject(tx.error); };
   });
 }
 
@@ -169,18 +207,45 @@ export async function removeOfflineMessage(id) {
   });
 }
 
-export async function flushOfflineOutbox(sendFn) {
-  const items = await listOfflineMessages();
+const deliveries = new Map();
+
+export async function cancelQueuedMessage(ownerId, id) {
+  const rows = await listOfflineMessages(ownerId);
+  if (!rows.some(row => row.id === id)) return false;
+  if (deliveries.has(JSON.stringify([ownerId, id]))) return false;
+  await removeOfflineMessage(id);
+  return true;
+}
+
+export function deliverQueuedMessage(item, sendFn) {
+  const key = JSON.stringify([item.ownerId, item.id]);
+  if (deliveries.has(key)) return deliveries.get(key);
+  const pending = Promise.resolve().then(async () => {
+    // A cancellation or another tab may have removed this snapshot.
+    const current = await getQueuedMessage(item.id);
+    if (!current || current.ownerId !== item.ownerId) throw new Error('Queue entry unavailable');
+    item = current;
+    // Upgrade pre-v35 entries before the first network attempt.
+    if (!item.payload.client_id) item = await enqueueOfflineMessage(item);
+    const result = await sendFn(item);
+    await removeOfflineMessage(item.id);
+    return result;
+  }).finally(() => deliveries.delete(key));
+  deliveries.set(key, pending);
+  return pending;
+}
+
+export async function flushOfflineOutbox(sendFn, ownerId) {
+  const items = await listOfflineMessages(ownerId);
   let sent = 0;
   let failed = 0;
   for (const item of items) {
     try {
-      await sendFn(item);
-      await removeOfflineMessage(item.id);
+      await deliverQueuedMessage(item, sendFn);
       sent++;
     } catch {
       failed++;
     }
   }
-  return { sent, failed, remaining: failed };
+  return { sent, failed, remaining: (await listOfflineMessages(ownerId)).length };
 }

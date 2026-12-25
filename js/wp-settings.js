@@ -1463,6 +1463,11 @@ export function createWhatsAppSettingsController(ctx) {
           <div class="wp-t-sub">Tarayıcı kotası: ${est.quotaBytes ? fmtBytes(est.quotaBytes) : 'Dinamik'} · Çevrimdışı kuyruk: ${queued.length} mesaj</div>
           <div class="wp-bar-track"><div class="wp-bar-fill" style="width:${pct}%;"></div></div>
         </div>
+        ${queued.map((item, index) => `
+          <div class="wp-device-row">
+            <div class="wp-t-sub">#${index + 1} &middot; ${esc(new Date(item.created_at).toLocaleString('tr-TR'))}</div>
+            <button type="button" class="btn btn-secondary" data-wp-action="cancel-outbox-wp" data-arg="${esc(item.id)}">Kuyruktan kaldır</button>
+          </div>`).join('')}
         <button type="button" class="btn btn-primary" data-wp-action="flush-outbox-wp">Çevrimdışı Kuyruğu Şimdi Gönder (${queued.length})</button>
         <button type="button" class="btn btn-secondary" data-wp-action="clear-media-cache">Şifreli Medya Önbelleğini Temizle</button>`;
       return;
@@ -2420,10 +2425,25 @@ export function createWhatsAppSettingsController(ctx) {
         });
         toast('Bildirim ayarları varsayılana sıfırlandı ✓');
         return renderRoute('notifications');
-      case 'flush-outbox-wp':
-        await ctx.flushOutbox();
-        toast('Çevrimdışı kuyruk kontrol edildi ✓');
+      case 'cancel-outbox-wp': {
+        const ok = await askConfirm({
+          title: 'Yeniden deneme durdurulsun mu?',
+          message: 'Bu cihazdaki bekleyen kayıt silinecek. Sunucuya ulaşan mesajlar geri alınmaz.',
+          confirmLabel: 'Kuyruktan kaldır',
+          danger: true,
+        });
+        if (!ok) return;
+        const removed = await ctx.cancelOutbox(arg);
+        toast(removed ? 'Kuyruktan kaldırıldı.' : 'Kayıt bulunamadı veya gönderim devam ediyor.');
         return renderRoute('storage:manage');
+      }
+      case 'flush-outbox-wp':
+        {
+          const result = await ctx.flushOutbox();
+          if (!result) toast('Aktif bir internet oturumu gerekiyor.');
+          else toast('Teslim edilen: ' + result.sent + ' / Bekleyen: ' + result.remaining);
+          return renderRoute('storage:manage');
+        }
       case 'clear-media-cache':
         ctx.clearDecryptedMediaCache();
         toast('Şifreli medya önbelleği temizlendi ✓');

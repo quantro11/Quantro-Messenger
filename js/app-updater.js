@@ -221,7 +221,8 @@ export async function applyOtaInAppUpdate({
     : ['/index.html', '/css/styles.css', '/js/app.js', '/js/wp-settings.js', '/js/app-updater.js', '/sw.js'];
 
   const cacheName = latest?.web?.sw_cache || `quantro-messenger-v${latest?.latest_version || APP_VERSION}`;
-  const cache = typeof caches !== 'undefined' ? await caches.open(cacheName) : null;
+  if (!/^quantro-messenger-v[\w.-]+$/.test(cacheName)) throw new Error('Invalid app cache');
+  const staged = [];
   const bust = encodeURIComponent(latest?.ota?.build_id || String(Date.now()));
 
   let fetchedCount = 0;
@@ -233,23 +234,23 @@ export async function applyOtaInAppUpdate({
       throw abortErr;
     }
     const assetPath = String(assets[i]);
-    if (!assetPath.startsWith('/')) continue;
-    try {
-      const resp = await fetch(`${assetPath}${assetPath.includes('?') ? '&' : '?'}ota=${bust}`, {
-        cache: 'no-store',
-        credentials: 'same-origin',
-        signal,
-      });
-      if (resp.ok) {
-        const cloned = resp.clone();
-        const buf = await resp.arrayBuffer();
-        totalBytes += buf.byteLength;
-        if (cache) await cache.put(assetPath, cloned);
-        fetchedCount++;
-      }
-    } catch (err) {
-      if (err?.name === 'AbortError') throw err;
+    if (!/^\/(?:[\w.-]+\/)*[\w.-]*$/.test(assetPath) || assetPath.split('/').includes('..')) {
+      throw new Error('Invalid app asset');
     }
+    const resp = await fetch(assetPath + '?ota=' + bust, {
+      cache: 'no-store', credentials: 'same-origin', signal,
+    });
+    if (!resp.ok || resp.status === 206) throw new Error('Incomplete update: ' + assetPath);
+    const mime = resp.headers.get('content-type') || '';
+    if (/\.(js|css)$/.test(assetPath) && /text\/html/i.test(mime)) {
+      throw new Error('Unexpected response: ' + assetPath);
+    }
+    const copy = resp.clone();
+    const bytes = await resp.arrayBuffer();
+    if (!bytes.byteLength) throw new Error('Empty update asset: ' + assetPath);
+    totalBytes += bytes.byteLength;
+    staged.push([assetPath, copy]);
+    fetchedCount++;
     const pct = Math.min(88, 8 + Math.round(((i + 1) / assets.length) * 80));
     onProgress({
       status: 'downloading',
@@ -268,9 +269,11 @@ export async function applyOtaInAppUpdate({
     message: 'Service Worker ve önbellek güncelleniyor...',
   });
 
+  // Only the activated service worker can retire the previous cache.
+  if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
   if (typeof caches !== 'undefined') {
-    const keys = await caches.keys();
-    await Promise.all(keys.filter((k) => k !== cacheName).map((k) => caches.delete(k)));
+    const cache = await caches.open(cacheName);
+    for (const [asset, response] of staged) await cache.put(asset, response);
   }
 
   await checkPwaServiceWorkerUpdate();
