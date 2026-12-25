@@ -76,7 +76,7 @@ async function runIdempotentV7Migration() {
   }
 
   const Client = pg.Client || pg.default?.Client;
-  const migrationFiles = ['v7_whatsapp_parity.sql', 'v8_realtime_scale.sql', 'v9_chat_features.sql', 'v10_all_emojis_ergonomics.sql', 'v13_production_hardening.sql', 'v14_session_revocation.sql', 'v15_high_scale_architecture.sql', 'v17_ops_recovery_retention.sql', 'v20_security_and_compliance.sql', 'v24_sovereign_pqc_enterprise.sql', 'v25_billing_security_and_entitlements.sql', 'v26_google_oauth_auth_hardening.sql', 'v27_unified_identity_and_email_only.sql', 'v28_group_admin_controls.sql', 'v29_cloud_key_vault.sql', 'v31_channels_and_rich_features.sql', 'v32_security_hardening_audit.sql'];
+  const migrationFiles = ['v7_whatsapp_parity.sql', 'v8_realtime_scale.sql', 'v9_chat_features.sql', 'v10_all_emojis_ergonomics.sql', 'v13_production_hardening.sql', 'v14_session_revocation.sql', 'v15_high_scale_architecture.sql', 'v17_ops_recovery_retention.sql', 'v20_security_and_compliance.sql', 'v24_sovereign_pqc_enterprise.sql', 'v25_billing_security_and_entitlements.sql', 'v26_google_oauth_auth_hardening.sql', 'v27_unified_identity_and_email_only.sql', 'v28_group_admin_controls.sql', 'v29_cloud_key_vault.sql', 'v31_channels_and_rich_features.sql', 'v32_security_hardening_audit.sql', 'v33_rich_status_stories.sql'];
   const migrations = migrationFiles
     .map((name) => ({ name, path: path.join(ROOT, 'sql', name) }))
     .filter((m) => fs.existsSync(m.path))

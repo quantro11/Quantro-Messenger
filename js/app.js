@@ -40,6 +40,15 @@ import { applyMessageClustering, pruneOffscreenMessages, rebuildDateDividers as 
 import { avatarToneIndex, escapeHtml, initialOf, isLightHex, normalizeTrPhone } from './format-utils.js';
 import { HighScaleRealtimeClient } from './realtime-client.js';
 import { createInitialState } from './state-factory.js';
+import {
+  STORY_MAX_VOICE_SECONDS,
+  compressStatusPhoto,
+  decodeStoryPayload,
+  encodeStoryPayload,
+  formatVoiceDuration,
+  isStoryOwnerMuted,
+  summarizeStoryPayload,
+} from './story-studio.js';
 import { activateFocusTrap, attachUniversalModalFocusTraps, releaseFocusTrap } from './ui-a11y.js';
 
 export { normalizeTrPhone };
@@ -5841,10 +5850,194 @@ async function openSettingsDetail(id) {
   await wpSettings.openRoute(id);
 }
 
-// ---------------- Quantro Editorial Anlar / Durumlar (24h Stories + Fullscreen Viewer) ----------------
+// ---------------- Quantro Editorial Anlar / Durumlar (v27.2 Full Story Studio + Interactive Viewer) ----------------
 let storyGroupsCache = [];
-let storyViewerState = { groupIdx: 0, itemIdx: 0, paused: false, timer: null, elapsedMs: 0 };
+let storyViewerState = { groupIdx: 0, itemIdx: 0, paused: false, timer: null, elapsedMs: 0, durationMs: 5000 };
 const STORY_DURATION_MS = 5000;
+const storyComposerState = {
+  mode: 'text',
+  photoDataUrl: null,
+  voiceDataUrl: null,
+  voiceDuration: 0,
+  voiceRecorder: null,
+  voiceChunks: [],
+  voiceTimer: null,
+  voiceElapsed: 0,
+  voiceStream: null,
+};
+
+function getMutedStatusOwners() {
+  try {
+    const raw = localStorage.getItem('quantro_muted_status_owners');
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveMutedStatusOwners(list) {
+  try { localStorage.setItem('quantro_muted_status_owners', JSON.stringify(list.slice(0, 200))); } catch { /* ignore */ }
+}
+
+function setStoryComposerMode(mode = 'text') {
+  const safe = ['text', 'photo', 'voice'].includes(mode) ? mode : 'text';
+  storyComposerState.mode = safe;
+  document.querySelectorAll('.story-mode-tabs .wp-pill-btn').forEach((btn) => {
+    const active = btn.dataset.arg === safe;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  document.getElementById('status-panel-text')?.classList.toggle('hidden', safe !== 'text');
+  document.getElementById('status-panel-photo')?.classList.toggle('hidden', safe !== 'photo');
+  document.getElementById('status-panel-voice')?.classList.toggle('hidden', safe !== 'voice');
+}
+
+function clearStatusPhoto() {
+  storyComposerState.photoDataUrl = null;
+  const inp = document.getElementById('status-photo-input');
+  if (inp) inp.value = '';
+  const img = document.getElementById('status-photo-preview-img');
+  if (img) img.removeAttribute('src');
+  document.getElementById('status-photo-preview-wrap')?.classList.add('hidden');
+  document.getElementById('status-photo-drop')?.classList.remove('hidden');
+}
+
+async function handleStatusPhotoFile(file) {
+  if (!file) return;
+  try {
+    const compressed = await compressStatusPhoto(file, 900);
+    storyComposerState.photoDataUrl = compressed;
+    const img = document.getElementById('status-photo-preview-img');
+    if (img) img.src = compressed;
+    document.getElementById('status-photo-preview-wrap')?.classList.remove('hidden');
+    document.getElementById('status-photo-drop')?.classList.add('hidden');
+    showAppToast('Fotoğraf hazırlandı ✓');
+  } catch (err) {
+    showAppToast(err?.message || 'Fotoğraf işlenemedi.');
+  }
+}
+
+function stopStatusVoiceTracks() {
+  if (storyComposerState.voiceTimer) { clearInterval(storyComposerState.voiceTimer); storyComposerState.voiceTimer = null; }
+  if (storyComposerState.voiceStream) {
+    storyComposerState.voiceStream.getTracks().forEach((t) => { try { t.stop(); } catch { /* ignore */ } });
+    storyComposerState.voiceStream = null;
+  }
+}
+
+function clearStatusVoice() {
+  if (storyComposerState.voiceRecorder && storyComposerState.voiceRecorder.state === 'recording') {
+    try { storyComposerState.voiceRecorder.stop(); } catch { /* ignore */ }
+  }
+  stopStatusVoiceTracks();
+  storyComposerState.voiceRecorder = null;
+  storyComposerState.voiceDataUrl = null;
+  storyComposerState.voiceDuration = 0;
+  storyComposerState.voiceElapsed = 0;
+  const btn = document.getElementById('status-voice-rec-btn');
+  if (btn) { btn.classList.remove('recording'); btn.textContent = '🎙️ Kaydı Başlat'; }
+  const timer = document.getElementById('status-voice-timer');
+  if (timer) timer.textContent = `0:00 / 0:${STORY_MAX_VOICE_SECONDS}`;
+  const audio = document.getElementById('status-voice-audio');
+  if (audio) { audio.pause(); audio.removeAttribute('src'); audio.classList.add('hidden'); }
+  document.getElementById('status-voice-clear-btn')?.classList.add('hidden');
+}
+
+async function toggleStatusVoiceRecording() {
+  const btn = document.getElementById('status-voice-rec-btn');
+  const timer = document.getElementById('status-voice-timer');
+  if (storyComposerState.voiceRecorder && storyComposerState.voiceRecorder.state === 'recording') {
+    try { storyComposerState.voiceRecorder.stop(); } catch { /* ignore */ }
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    showAppToast('Bu tarayıcıda ses kaydı desteklenmiyor.');
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    storyComposerState.voiceStream = stream;
+    storyComposerState.voiceChunks = [];
+    storyComposerState.voiceElapsed = 0;
+    const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+    const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
+    const rec = mimeType ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 24000 }) : new MediaRecorder(stream);
+    storyComposerState.voiceRecorder = rec;
+
+    rec.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) storyComposerState.voiceChunks.push(ev.data);
+    };
+    rec.onstop = async () => {
+      stopStatusVoiceTracks();
+      if (btn) { btn.classList.remove('recording'); btn.textContent = '🎙️ Yeniden Kaydet'; }
+      const blob = new Blob(storyComposerState.voiceChunks, { type: rec.mimeType || 'audio/webm' });
+      if (!blob.size) return;
+      const dataUrl = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.addEventListener('load', () => resolve(String(reader.result || '')));
+        reader.addEventListener('error', () => resolve(''));
+        reader.readAsDataURL(blob);
+      });
+      if (!dataUrl) return;
+      storyComposerState.voiceDataUrl = dataUrl;
+      storyComposerState.voiceDuration = Math.max(1, Math.min(STORY_MAX_VOICE_SECONDS, storyComposerState.voiceElapsed || 1));
+      const audio = document.getElementById('status-voice-audio');
+      if (audio) { audio.src = dataUrl; audio.classList.remove('hidden'); }
+      document.getElementById('status-voice-clear-btn')?.classList.remove('hidden');
+      showAppToast(`Sesli an kaydedildi (${formatVoiceDuration(storyComposerState.voiceDuration)}) ✓`);
+    };
+
+    rec.start(250);
+    if (btn) { btn.classList.add('recording'); btn.textContent = '⏹ Kaydı Durdur'; }
+    if (timer) timer.textContent = `0:00 / 0:${STORY_MAX_VOICE_SECONDS}`;
+    storyComposerState.voiceTimer = setInterval(() => {
+      storyComposerState.voiceElapsed += 1;
+      if (timer) timer.textContent = `${formatVoiceDuration(storyComposerState.voiceElapsed)} / 0:${STORY_MAX_VOICE_SECONDS}`;
+      if (storyComposerState.voiceElapsed >= STORY_MAX_VOICE_SECONDS && rec.state === 'recording') {
+        try { rec.stop(); } catch { /* ignore */ }
+      }
+    }, 1000);
+  } catch {
+    showAppToast('Mikrofon izni alınamadı.');
+  }
+}
+
+async function sendStoryEngagementToChat(grp, item, bodyText, { openChat = false } = {}) {
+  if (!grp || !item || grp.isMine) return false;
+  const snippet = summarizeStoryPayload(item.content).slice(0, 72);
+  const fullText = `Anına yanıt · «${snippet}»\n${bodyText}`;
+  const targetRoom = (state.rooms || []).find((r) =>
+    r.room_type === 'direct' && ((grp.ownerId && r.other_id === grp.ownerId) || r.name === grp.ownerName),
+  );
+  if (!targetRoom) return false;
+
+  try {
+    const wireContent = await encryptOutgoingText(fullText, targetRoom.room_id, null);
+    if (state.demoMode) {
+      const msg = {
+        id: 'demo-story-reply-' + Date.now(),
+        room_id: targetRoom.room_id,
+        sender: state.user?.display_name || 'Sen',
+        sender_id: state.user?.id,
+        content: wireContent,
+        created_at: new Date().toISOString(),
+      };
+      (state.demoMessages[targetRoom.room_id] = state.demoMessages[targetRoom.room_id] || []).push(msg);
+    } else {
+      await apiFetch('/api/messages', {
+        method: 'POST',
+        body: { action: 'send', room_id: targetRoom.room_id, content: wireContent },
+      });
+    }
+    if (openChat) {
+      await openRoom(targetRoom);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function syncStatusLivePreview() {
   const prev = document.getElementById('status-live-preview');
@@ -5865,7 +6058,7 @@ function syncStatusLivePreview() {
 function groupStatusesByOwner(list = []) {
   const map = new Map();
   for (const s of list) {
-    const key = s.owner_id || s.owner_name || 'user';
+    const key = String(s.owner_id || s.owner_name || 'user');
     if (!map.has(key)) {
       map.set(key, { key, ownerId: s.owner_id || null, ownerName: s.owner_name || 'Kullanıcı', isMine: Boolean(s.is_mine), items: [] });
     }
@@ -5876,6 +6069,9 @@ function groupStatusesByOwner(list = []) {
 
 function closeStoryViewer() {
   if (storyViewerState.timer) { clearInterval(storyViewerState.timer); storyViewerState.timer = null; }
+  const voiceEl = document.getElementById('sv-voice-audio');
+  if (voiceEl) { try { voiceEl.pause(); } catch { /* ignore */ } }
+  document.getElementById('sv-viewers-drawer')?.classList.add('hidden');
   document.getElementById('story-viewer-overlay')?.classList.add('hidden');
 }
 
@@ -5885,8 +6081,15 @@ function renderActiveStorySlide() {
   if (!grp || !item) { closeStoryViewer(); return; }
 
   state.seenStatusIds = state.seenStatusIds || new Set();
+  const isFirstView = !state.seenStatusIds.has(item.id);
   state.seenStatusIds.add(item.id);
 
+  // Record real view in backend for non-owner statuses
+  if (isFirstView && !grp.isMine && !state.demoMode && item.id) {
+    apiFetch('/api/settings', { method: 'POST', body: { action: 'record_status_view', status_id: item.id } }).catch(() => {});
+  }
+
+  const decoded = decodeStoryPayload(item.content);
   const bg = item.bg_color || '#0f131d';
   const isLight = isLightHex(bg);
   const stage = document.getElementById('sv-stage');
@@ -5895,38 +6098,103 @@ function renderActiveStorySlide() {
   const nameEl = document.getElementById('sv-name');
   const timeEl = document.getElementById('sv-time');
   const delBtn = document.getElementById('sv-delete-btn');
+  const muteBtn = document.getElementById('sv-mute-btn');
+  const ownerBar = document.getElementById('sv-owner-bar');
+  const engageBar = document.getElementById('sv-engage-bar');
+  const viewersDrawer = document.getElementById('sv-viewers-drawer');
+  const viewersBtn = document.getElementById('sv-viewers-btn');
   const bars = document.getElementById('sv-progress-bars');
 
-  if (stage) { stage.style.background = bg; stage.style.color = isLight ? '#0f172a' : '#f8fafc'; }
-  if (content) content.textContent = item.content || '';
+  if (viewersDrawer) { viewersDrawer.classList.add('hidden'); viewersDrawer.innerHTML = ''; }
+  if (viewersBtn) viewersBtn.textContent = '👁️ Görüntüleyenleri Gör';
+
+  if (stage) {
+    stage.classList.toggle('has-photo', decoded.kind === 'photo');
+    stage.style.background = decoded.kind === 'photo' ? '#050608' : bg;
+    stage.style.color = decoded.kind === 'photo' ? '#f8fafc' : (isLight ? '#0f172a' : '#f8fafc');
+  }
+  if (content) {
+    content.className = 'sv-content';
+    content.innerHTML = '';
+    if (decoded.kind === 'photo' && decoded.mediaDataUrl) {
+      const img = document.createElement('img');
+      img.className = 'sv-photo-img';
+      img.alt = decoded.caption || 'Durum fotoğrafı';
+      img.src = decoded.mediaDataUrl;
+      content.appendChild(img);
+      if (decoded.caption) {
+        const cap = document.createElement('div');
+        cap.className = 'sv-photo-caption';
+        cap.textContent = decoded.caption;
+        content.appendChild(cap);
+      }
+    } else if (decoded.kind === 'voice' && decoded.mediaDataUrl) {
+      const card = document.createElement('div');
+      card.className = 'sv-voice-card';
+      const icon = document.createElement('div');
+      icon.className = 'sv-voice-icon';
+      icon.textContent = '🎙️';
+      const cap = document.createElement('div');
+      cap.className = 'sv-voice-caption';
+      cap.textContent = decoded.caption || `Sesli An · ${formatVoiceDuration(decoded.durationSec)}`;
+      const audio = document.createElement('audio');
+      audio.id = 'sv-voice-audio';
+      audio.className = 'sv-voice-audio';
+      audio.controls = true;
+      audio.src = decoded.mediaDataUrl;
+      audio.addEventListener('play', () => { storyViewerState.paused = true; });
+      audio.addEventListener('ended', () => { storyViewerState.paused = false; advanceStorySlide(1); });
+      card.append(icon, cap, audio);
+      content.appendChild(card);
+    } else {
+      if (decoded.font === 'serif') content.classList.add('font-serif');
+      if (decoded.font === 'mono') content.classList.add('font-mono');
+      content.textContent = decoded.text || '';
+    }
+  }
+
   if (av) {
     av.className = `room-avatar small av-${avatarToneIndex(grp.ownerName)}`;
     av.textContent = initialOf(grp.ownerName);
   }
   if (nameEl) nameEl.textContent = `${grp.ownerName}${grp.isMine ? ' (Sen)' : ''}`;
-  if (timeEl) timeEl.textContent = timeAgo(item.created_at);
+  const scopeLabel = item.privacy_scope === 'everyone' ? ' · Herkes' : item.privacy_scope === 'private' ? ' · Sadece Ben' : '';
+  if (timeEl) timeEl.textContent = `${timeAgo(item.created_at)}${scopeLabel}`;
   if (delBtn) delBtn.classList.toggle('hidden', !grp.isMine);
+  if (muteBtn) {
+    muteBtn.classList.toggle('hidden', grp.isMine);
+    const muted = isStoryOwnerMuted(grp.key, getMutedStatusOwners());
+    muteBtn.textContent = muted ? '🔔' : '🔕';
+    muteBtn.title = muted ? 'Susturmayı kaldır' : 'Bu kişinin durumlarını sustur';
+  }
+  if (ownerBar) ownerBar.classList.toggle('hidden', !grp.isMine);
+  if (engageBar) engageBar.classList.toggle('hidden', grp.isMine);
 
   if (bars) {
     bars.innerHTML = grp.items.map((_, i) => `
       <div class="sv-bar-track"><div class="sv-bar-fill ${i < storyViewerState.itemIdx ? 'done' : ''}" data-sv-bar="${i}"></div></div>`).join('');
   }
 
+  storyViewerState.durationMs = decoded.kind === 'voice'
+    ? Math.max(STORY_DURATION_MS, (decoded.durationSec || 5) * 1000)
+    : (decoded.kind === 'photo' ? 7000 : STORY_DURATION_MS);
   storyViewerState.elapsedMs = 0;
   if (storyViewerState.timer) clearInterval(storyViewerState.timer);
   storyViewerState.timer = setInterval(() => {
     if (storyViewerState.paused) return;
     storyViewerState.elapsedMs += 100;
-    const pct = Math.min(100, (storyViewerState.elapsedMs / STORY_DURATION_MS) * 100);
+    const pct = Math.min(100, (storyViewerState.elapsedMs / storyViewerState.durationMs) * 100);
     const fill = document.querySelector(`[data-sv-bar="${storyViewerState.itemIdx}"]`);
     if (fill) fill.style.width = `${pct}%`;
-    if (storyViewerState.elapsedMs >= STORY_DURATION_MS) {
+    if (storyViewerState.elapsedMs >= storyViewerState.durationMs) {
       advanceStorySlide(1);
     }
   }, 100);
 }
 
 function advanceStorySlide(delta) {
+  const voiceEl = document.getElementById('sv-voice-audio');
+  if (voiceEl) { try { voiceEl.pause(); } catch { /* ignore */ } }
   const grp = storyGroupsCache[storyViewerState.groupIdx];
   if (!grp) { closeStoryViewer(); return; }
   const nextItem = storyViewerState.itemIdx + delta;
@@ -5945,11 +6213,40 @@ function advanceStorySlide(delta) {
 
 function openStoryViewer(groupIdx, itemIdx = 0) {
   if (!storyGroupsCache[groupIdx]) return;
-  storyViewerState = { groupIdx, itemIdx, paused: false, timer: null, elapsedMs: 0 };
+  storyViewerState = { groupIdx, itemIdx, paused: false, timer: null, elapsedMs: 0, durationMs: STORY_DURATION_MS };
   const pauseBtn = document.getElementById('sv-pause-btn');
   if (pauseBtn) pauseBtn.textContent = '⏸';
   document.getElementById('story-viewer-overlay')?.classList.remove('hidden');
   renderActiveStorySlide();
+}
+
+function renderStoryFeedTileHtml(g, gIdx, s, iIdx) {
+  const decoded = decodeStoryPayload(s.content);
+  const bg = s.bg_color || '#0f131d';
+  const fg = decoded.kind === 'photo' ? '#f8fafc' : (isLightHex(bg) ? '#0f172a' : '#f8fafc');
+  const styleAttr = decoded.kind === 'photo' && decoded.mediaDataUrl
+    ? `background-image:url('${decoded.mediaDataUrl}');color:#f8fafc;`
+    : `background:${escapeHtml(bg)};color:${fg};`;
+  const badge = decoded.kind === 'photo'
+    ? '<span class="story-feed-badge">📷 Fotoğraf</span>'
+    : decoded.kind === 'voice'
+      ? `<span class="story-feed-badge">🎙️ ${formatVoiceDuration(decoded.durationSec)}</span>`
+      : '';
+  const snippet = decoded.kind === 'photo'
+    ? (decoded.caption || 'Fotoğraf anı')
+    : decoded.kind === 'voice'
+      ? (decoded.caption || 'Sesli paylaşım')
+      : decoded.text;
+  return `<button type="button" class="story-feed-tile ${decoded.kind === 'photo' ? 'has-photo' : ''}" style="${styleAttr}" data-action="open-story-item" data-arg="${gIdx}|${iIdx}">
+    <div>
+      ${badge}
+      <div class="story-feed-snippet">${escapeHtml(snippet)}</div>
+    </div>
+    <div class="story-feed-meta">
+      <span>${escapeHtml(g.isMine ? 'Sen' : g.ownerName)}</span>
+      <span>${timeAgo(s.created_at)}</span>
+    </div>
+  </button>`;
 }
 
 async function openStatusOverlay() {
@@ -5959,11 +6256,26 @@ async function openStatusOverlay() {
     inp.dataset.previewBound = '1';
     inp.addEventListener('input', syncStatusLivePreview);
   }
+  const photoInp = document.getElementById('status-photo-input');
+  if (photoInp && !photoInp.dataset.bound) {
+    photoInp.dataset.bound = '1';
+    photoInp.addEventListener('change', (ev) => {
+      const f = ev.target?.files?.[0];
+      if (f) handleStatusPhotoFile(f);
+    });
+  }
+  const privSel = document.getElementById('status-privacy-select');
+  if (privSel && state.wpPrefs?.status_scope) {
+    privSel.value = state.wpPrefs.status_scope;
+  }
   if (!state.statusBgColor || state.statusBgColor === '#134e4a') state.statusBgColor = '#0f131d';
   syncStatusLivePreview();
 
   const rail = document.getElementById('status-ring-rail');
   const box = document.getElementById('status-list');
+  const mutedSection = document.getElementById('status-muted-section');
+  const mutedToggle = document.getElementById('status-muted-toggle');
+  const mutedListEl = document.getElementById('status-muted-list');
   if (!box) return;
   box.innerHTML = '<p class="hint">Anlar yükleniyor...</p>';
   let list = state.demoStatuses || [];
@@ -5975,15 +6287,23 @@ async function openStatusOverlay() {
   }
   storyGroupsCache = groupStatusesByOwner(list);
   state.seenStatusIds = state.seenStatusIds || new Set();
+  const mutedOwners = getMutedStatusOwners();
+
+  const activeGroups = [];
+  const mutedGroups = [];
+  storyGroupsCache.forEach((g, idx) => {
+    if (!g.isMine && isStoryOwnerMuted(g.key, mutedOwners)) mutedGroups.push({ g, idx });
+    else activeGroups.push({ g, idx });
+  });
 
   if (rail) {
     const addTile = `<button type="button" class="story-ring-item" data-action="toggle-status-composer">
       <div class="story-ring-wrap"><div class="story-ring-inner">+</div></div>
       <span class="story-ring-name">Yeni An</span>
     </button>`;
-    const ringTiles = storyGroupsCache.map((g, gIdx) => {
+    const ringTiles = activeGroups.map(({ g, idx }) => {
       const allSeen = g.items.every((it) => state.seenStatusIds.has(it.id));
-      return `<button type="button" class="story-ring-item" data-action="open-story-group" data-arg="${gIdx}">
+      return `<button type="button" class="story-ring-item" data-action="open-story-group" data-arg="${idx}">
         <div class="story-ring-wrap ${allSeen ? 'seen' : ''}"><div class="story-ring-inner">${escapeHtml(initialOf(g.ownerName))}</div></div>
         <span class="story-ring-name">${escapeHtml(g.isMine ? 'Sen' : g.ownerName)}</span>
       </button>`;
@@ -5991,21 +6311,17 @@ async function openStatusOverlay() {
     rail.innerHTML = addTile + ringTiles;
   }
 
-  if (!list.length) {
-    box.innerHTML = '<p class="hint" style="grid-column:1/-1;">Henüz aktif 24 saatlik paylaşım yok. Sağ üstten <strong>+ Paylaş</strong> ile ilk anını bırak.</p>';
-    return;
+  if (!activeGroups.length) {
+    box.innerHTML = '<p class="hint" style="grid-column:1/-1;">Henüz aktif 24 saatlik paylaşım yok. Sağ üstten <strong>+ Paylaş</strong> ile fotoğraf, ses veya metin anı bırak.</p>';
+  } else {
+    box.innerHTML = activeGroups.flatMap(({ g, idx }) => g.items.map((s, iIdx) => renderStoryFeedTileHtml(g, idx, s, iIdx))).join('');
   }
-  box.innerHTML = storyGroupsCache.flatMap((g, gIdx) => g.items.map((s, iIdx) => {
-    const bg = s.bg_color || '#0f131d';
-    const fg = isLightHex(bg) ? '#0f172a' : '#f8fafc';
-    return `<button type="button" class="story-feed-tile" style="background:${escapeHtml(bg)};color:${fg};" data-action="open-story-item" data-arg="${gIdx}|${iIdx}">
-      <div class="story-feed-snippet">${escapeHtml(s.content)}</div>
-      <div class="story-feed-meta">
-        <span>${escapeHtml(g.isMine ? 'Sen' : g.ownerName)}</span>
-        <span>${timeAgo(s.created_at)}</span>
-      </div>
-    </button>`;
-  })).join('');
+
+  if (mutedSection && mutedToggle && mutedListEl) {
+    mutedSection.classList.toggle('hidden', mutedGroups.length === 0);
+    mutedToggle.textContent = `Susturulan Durumlar (${mutedGroups.length})`;
+    mutedListEl.innerHTML = mutedGroups.flatMap(({ g, idx }) => g.items.map((s, iIdx) => renderStoryFeedTileHtml(g, idx, s, iIdx))).join('');
+  }
 }
 
 async function saveSettings(patch) {
@@ -6819,6 +7135,23 @@ function setupEventDelegation() {
         }
         return;
       }
+      case 'pick-status-mode':
+        setStoryComposerMode(arg || 'text');
+        return;
+      case 'pick-status-photo':
+        document.getElementById('status-photo-input')?.click();
+        return;
+      case 'clear-status-photo':
+        clearStatusPhoto();
+        return;
+      case 'toggle-status-voice-rec':
+        return toggleStatusVoiceRecording();
+      case 'clear-status-voice':
+        clearStatusVoice();
+        return;
+      case 'toggle-muted-statuses':
+        document.getElementById('status-muted-list')?.classList.toggle('hidden');
+        return;
       case 'pick-status-bg':
         state.statusBgColor = arg || '#0f131d';
         document.querySelectorAll('.wp-color-dot').forEach((d) => d.classList.toggle('active', d.dataset.arg === state.statusBgColor));
@@ -6843,6 +7176,55 @@ function setupEventDelegation() {
         if (btn) btn.textContent = storyViewerState.paused ? '▶' : '⏸';
         return;
       }
+      case 'story-toggle-mute': {
+        const grp = storyGroupsCache[storyViewerState.groupIdx];
+        if (!grp || grp.isMine) return;
+        const muted = getMutedStatusOwners();
+        const idx = muted.indexOf(grp.key);
+        if (idx >= 0) {
+          muted.splice(idx, 1);
+          showAppToast(`${grp.ownerName} durumları tekrar açıldı.`);
+        } else {
+          muted.push(grp.key);
+          showAppToast(`${grp.ownerName} durumları susturuldu.`);
+        }
+        saveMutedStatusOwners(muted);
+        const btn = document.getElementById('sv-mute-btn');
+        if (btn) btn.textContent = idx >= 0 ? '🔕' : '🔔';
+        return;
+      }
+      case 'story-show-viewers': {
+        const grp = storyGroupsCache[storyViewerState.groupIdx];
+        const item = grp?.items?.[storyViewerState.itemIdx];
+        const drawer = document.getElementById('sv-viewers-drawer');
+        const btn = document.getElementById('sv-viewers-btn');
+        if (!grp?.isMine || !item || !drawer) return;
+        if (!drawer.classList.contains('hidden')) {
+          drawer.classList.add('hidden');
+          return;
+        }
+        storyViewerState.paused = true;
+        drawer.classList.remove('hidden');
+        drawer.innerHTML = '<div class="sv-viewer-row"><span>Yükleniyor...</span></div>';
+        let viewers = [];
+        if (!state.demoMode && item.id) {
+          try {
+            const res = await apiFetch(`/api/settings?resource=status_viewers&status_id=${encodeURIComponent(item.id)}`);
+            viewers = res.viewers || [];
+          } catch { viewers = []; }
+        }
+        if (btn) btn.textContent = `👁️ ${viewers.length} Görüntüleme`;
+        if (!viewers.length) {
+          drawer.innerHTML = '<div class="sv-viewer-row"><span>Henüz görüntüleyen yok.</span></div>';
+        } else {
+          drawer.innerHTML = viewers.map((v) => `
+            <div class="sv-viewer-row">
+              <strong>${escapeHtml(v.viewer_name || 'Kullanıcı')}</strong>
+              <span>${timeAgo(v.viewed_at)}</span>
+            </div>`).join('');
+        }
+        return;
+      }
       case 'story-delete-current': {
         const grp = storyGroupsCache[storyViewerState.groupIdx];
         const item = grp?.items?.[storyViewerState.itemIdx];
@@ -6857,34 +7239,91 @@ function setupEventDelegation() {
         return openStatusOverlay();
       }
       case 'story-react': {
-        showAppToast(`Duruma ${arg} ifadesi bırakıldı ✓`);
+        const grp = storyGroupsCache[storyViewerState.groupIdx];
+        const item = grp?.items?.[storyViewerState.itemIdx];
+        const delivered = await sendStoryEngagementToChat(grp, item, arg, { openChat: false });
+        showAppToast(delivered ? `Duruma ${arg} ifadesi sohbete iletildi ✓` : `Duruma ${arg} ifadesi bırakıldı ✓`);
         return;
       }
       case 'story-send-reply': {
+        const grp = storyGroupsCache[storyViewerState.groupIdx];
+        const item = grp?.items?.[storyViewerState.itemIdx];
         const replyInp = document.getElementById('sv-reply-input');
         const txt = replyInp?.value.trim() || '';
         if (!txt) return;
         replyInp.value = '';
         closeStoryViewer();
         closeOverlay('status-overlay');
-        showAppToast('Durum yanıtınız iletildi ✓');
+        const delivered = await sendStoryEngagementToChat(grp, item, txt, { openChat: true });
+        showAppToast(delivered ? 'Durum yanıtınız sohbete iletildi ✓' : 'Durum yanıtınız kaydedildi ✓');
         return;
       }
       case 'post-status': {
-        const text = document.getElementById('status-text-input')?.value.trim() || '';
-        if (!text) return;
-        document.getElementById('status-text-input').value = '';
+        const mode = storyComposerState.mode || 'text';
+        const privacyScope = document.getElementById('status-privacy-select')?.value || state.wpPrefs?.status_scope || 'contacts';
+        let encodedContent = '';
+        try {
+          if (mode === 'photo') {
+            if (!storyComposerState.photoDataUrl) { showAppToast('Lütfen önce bir fotoğraf seçin.'); return; }
+            const caption = document.getElementById('status-photo-caption')?.value.trim() || '';
+            encodedContent = encodeStoryPayload({ kind: 'photo', mediaDataUrl: storyComposerState.photoDataUrl, caption });
+          } else if (mode === 'voice') {
+            if (!storyComposerState.voiceDataUrl) { showAppToast('Lütfen önce ses kaydı yapın.'); return; }
+            const caption = document.getElementById('status-voice-caption')?.value.trim() || '';
+            encodedContent = encodeStoryPayload({
+              kind: 'voice',
+              mediaDataUrl: storyComposerState.voiceDataUrl,
+              durationSec: storyComposerState.voiceDuration || 1,
+              caption,
+            });
+          } else {
+            const text = document.getElementById('status-text-input')?.value.trim() || '';
+            if (!text) return;
+            encodedContent = encodeStoryPayload({ kind: 'text', text, font: state.statusFont || 'sans' });
+          }
+        } catch (err) {
+          showAppToast(err?.message || 'Durum hazırlanamadı.');
+          return;
+        }
+
+        const txtEl = document.getElementById('status-text-input');
+        if (txtEl) txtEl.value = '';
+        const photoCapEl = document.getElementById('status-photo-caption');
+        if (photoCapEl) photoCapEl.value = '';
+        const voiceCapEl = document.getElementById('status-voice-caption');
+        if (voiceCapEl) voiceCapEl.value = '';
+        clearStatusPhoto();
+        clearStatusVoice();
         document.getElementById('status-composer-card')?.classList.add('hidden');
+
         if (state.demoMode) {
-          state.demoStatuses.unshift({ id: 'st-' + Date.now(), owner_name: state.user.display_name, content: text, bg_color: state.statusBgColor, created_at: new Date().toISOString(), is_mine: true });
+          state.demoStatuses.unshift({
+            id: 'st-' + Date.now(),
+            owner_id: state.user?.id,
+            owner_name: state.user.display_name,
+            content: encodedContent,
+            bg_color: state.statusBgColor,
+            privacy_scope: privacyScope,
+            created_at: new Date().toISOString(),
+            is_mine: true,
+          });
         } else {
           try {
             await apiFetch('/api/settings', {
               method: 'POST',
-              body: { action: 'post_status', content: text, bg_color: state.statusBgColor, privacy_scope: state.wpPrefs?.status_scope || 'contacts' },
+              body: { action: 'post_status', content: encodedContent, bg_color: state.statusBgColor, privacy_scope: privacyScope },
             });
           } catch {
-            state.demoStatuses.unshift({ id: 'st-' + Date.now(), owner_name: state.user.display_name, content: text, bg_color: state.statusBgColor, created_at: new Date().toISOString(), is_mine: true });
+            state.demoStatuses.unshift({
+              id: 'st-' + Date.now(),
+              owner_id: state.user?.id,
+              owner_name: state.user.display_name,
+              content: encodedContent,
+              bg_color: state.statusBgColor,
+              privacy_scope: privacyScope,
+              created_at: new Date().toISOString(),
+              is_mine: true,
+            });
           }
         }
         showAppToast('Anınız 24 saatliğine paylaşıldı ✓');

@@ -24,6 +24,47 @@ const VALID_PLANS = new Set(['free', 'pro', 'teams', 'sovereign', 'ultra']);
 const VALID_SCOPES = new Set(['everyone', 'contacts', 'private']);
 const VALID_FEEDBACK_CATS = new Set(['bug', 'security', 'feature', 'account', 'other']);
 const VALID_ABUSE_REASONS = new Set(['spam', 'harassment', 'impersonation', 'malware', 'illegal', 'other']);
+const VALID_STORY_FONTS = new Set(['sans', 'serif', 'mono']);
+const SAFE_STORY_PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+const SAFE_STORY_VOICE_RE = /^data:audio\/(webm|ogg|mp4|mpeg|wav)(;codecs=[a-z0-9.,_-]+)?;base64,[A-Za-z0-9+/=]+$/i;
+
+export function validateStoryContent(rawInput) {
+  const raw = String(rawInput || '').trim();
+  if (!raw) return null;
+  if (!raw.startsWith('QST1:')) {
+    return validateSafeText(raw, 500);
+  }
+  if (raw.length > 145_000) return null;
+  try {
+    const obj = JSON.parse(raw.slice(5));
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    if (obj.k === 'photo') {
+      const m = String(obj.m || '').trim();
+      if (!m || m.length > 135_000 || !SAFE_STORY_PHOTO_RE.test(m)) return null;
+      const cap = obj.c ? validateSafeText(String(obj.c).trim(), 240) : '';
+      if (obj.c && !cap) return null;
+      return raw;
+    }
+    if (obj.k === 'voice') {
+      const m = String(obj.m || '').trim();
+      if (!m || m.length > 135_000 || !SAFE_STORY_VOICE_RE.test(m)) return null;
+      const cap = obj.c ? validateSafeText(String(obj.c).trim(), 160) : '';
+      if (obj.c && !cap) return null;
+      const dur = Number(obj.d);
+      if (!Number.isFinite(dur) || dur < 1 || dur > 30) return null;
+      return raw;
+    }
+    if (obj.k === 'text') {
+      const t = validateSafeText(String(obj.t || '').trim(), 500);
+      if (!t) return null;
+      if (obj.f && !VALID_STORY_FONTS.has(obj.f)) return null;
+      return raw;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export function isPrivateOrReservedIp(ip) {
   const raw = String(ip || '').trim().toLowerCase();
@@ -224,6 +265,17 @@ export default async function handler(req, res) {
         const data = await callSupabaseRpc('list_active_statuses', {}, token);
         return res.status(200).json({ ok: true, statuses: data || [] });
       }
+      if (resource === 'status_viewers') {
+        const statusId = validateUuid(req.query?.status_id);
+        if (!statusId) return res.status(400).json({ ok: false, error: 'Geçersiz status_id' });
+        try {
+          const data = await callSupabaseRpc('list_status_viewers', { p_status_id: statusId }, token);
+          return res.status(200).json({ ok: true, viewers: data || [] });
+        } catch (err) {
+          if (isMissingRpcError(err)) return res.status(200).json({ ok: true, viewers: [] });
+          throw err;
+        }
+      }
       if (resource === 'audit') {
         const data = await callSupabaseRpc('list_my_audit_log', {}, token);
         return res.status(200).json({ ok: true, logs: data || [] });
@@ -380,16 +432,27 @@ export default async function handler(req, res) {
     }
 
     if (action === 'post_status') {
-      const content = validateSafeText(String(body.content || '').trim(), 500);
-      const bgColor = validateHexColor(body.bg_color) || '#134e4a';
+      const content = validateStoryContent(body.content);
+      const bgColor = validateHexColor(body.bg_color) || '#0f131d';
       const scope = VALID_SCOPES.has(body.privacy_scope) ? body.privacy_scope : 'contacts';
-      if (!content) return res.status(400).json({ ok: false, error: 'Durum metni boş olamaz' });
+      if (!content) return res.status(400).json({ ok: false, error: 'Durum içeriği geçersiz veya boyut sınırını aşıyor' });
       const data = await callSupabaseRpc('post_status', {
         p_content: content,
         p_bg_color: bgColor,
         p_privacy_scope: scope,
       }, token);
       return res.status(200).json({ ok: true, status: data });
+    }
+
+    if (action === 'record_status_view') {
+      const statusId = validateUuid(body.status_id);
+      if (!statusId) return res.status(400).json({ ok: false, error: 'Geçersiz status_id' });
+      try {
+        await callSupabaseRpc('record_status_view', { p_status_id: statusId }, token);
+      } catch (err) {
+        if (!isMissingRpcError(err)) throw err;
+      }
+      return res.status(200).json({ ok: true });
     }
 
     if (action === 'delete_status') {
