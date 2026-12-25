@@ -5,7 +5,7 @@
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS public.user_key_backups (
-  user_id UUID PRIMARY KEY REFERENCES public.chat_users(id) ON DELETE CASCADE,
+  user_id UUID PRIMARY KEY REFERENCES public.chat_users(id) ON UPDATE CASCADE ON DELETE CASCADE,
   encrypted_blob JSONB NOT NULL,
   fingerprint TEXT NOT NULL CHECK (char_length(fingerprint) BETWEEN 4 AND 128),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()

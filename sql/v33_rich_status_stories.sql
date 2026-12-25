@@ -36,7 +36,7 @@ $$;
 -- 3. Status Views table (who viewed each 24h status & when)
 CREATE TABLE IF NOT EXISTS public.user_status_views (
   status_id uuid NOT NULL REFERENCES public.user_statuses(id) ON DELETE CASCADE,
-  viewer_id uuid NOT NULL REFERENCES public.chat_users(id) ON DELETE CASCADE,
+  viewer_id uuid NOT NULL REFERENCES public.chat_users(id) ON UPDATE CASCADE ON DELETE CASCADE,
   viewer_name text NOT NULL DEFAULT 'Kullanıcı',
   viewed_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (status_id, viewer_id)

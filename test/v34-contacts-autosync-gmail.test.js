@@ -76,3 +76,16 @@ test('v34 SQL migration wires bulk_sync_my_contacts, unified Google+Phone matchi
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   assert.ok(sw.includes('/js/contacts-sync.js'));
 });
+
+test('v36 FK cascade guard: every recent SQL migration referencing chat_users(id) includes ON UPDATE CASCADE', () => {
+  for (const file of ['v29_cloud_key_vault.sql', 'v31_channels_and_rich_features.sql', 'v33_rich_status_stories.sql', 'v36_fix_fk_on_update_cascade.sql']) {
+    const sql = fs.readFileSync(path.join(ROOT, 'sql', file), 'utf8');
+    const lines = sql.split(/\r?\n/).filter((l) => /REFERENCES\s+public\.chat_users\(id\)/i.test(l));
+    assert.ok(lines.length > 0, `${file} should reference chat_users(id)`);
+    for (const line of lines) {
+      assert.match(line, /ON UPDATE CASCADE/i, `Missing ON UPDATE CASCADE in ${file}: ${line.trim()}`);
+    }
+  }
+  const migrate = fs.readFileSync(path.join(ROOT, 'scripts', 'migrate.mjs'), 'utf8');
+  assert.ok(migrate.includes('v36_fix_fk_on_update_cascade.sql'));
+});

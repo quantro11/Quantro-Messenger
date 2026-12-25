@@ -5,7 +5,7 @@
 
 CREATE TABLE IF NOT EXISTS public.broadcast_channels (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  owner_id UUID NOT NULL REFERENCES public.chat_users(id) ON DELETE CASCADE,
+  owner_id UUID NOT NULL REFERENCES public.chat_users(id) ON UPDATE CASCADE ON DELETE CASCADE,
   handle TEXT NOT NULL UNIQUE CHECK (handle ~ '^[a-z0-9_]{3,32}$'),
   title TEXT NOT NULL CHECK (char_length(trim(title)) BETWEEN 2 AND 60),
   description TEXT NOT NULL DEFAULT '' CHECK (char_length(description) <= 300),
@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS public.broadcast_channels (
 
 CREATE TABLE IF NOT EXISTS public.channel_subscribers (
   channel_id UUID NOT NULL REFERENCES public.broadcast_channels(id) ON DELETE CASCADE,
-  user_id UUID NOT NULL REFERENCES public.chat_users(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.chat_users(id) ON UPDATE CASCADE ON DELETE CASCADE,
   subscribed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (channel_id, user_id)
 );
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS public.channel_subscribers (
 CREATE TABLE IF NOT EXISTS public.channel_posts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   channel_id UUID NOT NULL REFERENCES public.broadcast_channels(id) ON DELETE CASCADE,
-  author_id UUID NOT NULL REFERENCES public.chat_users(id) ON DELETE CASCADE,
+  author_id UUID NOT NULL REFERENCES public.chat_users(id) ON UPDATE CASCADE ON DELETE CASCADE,
   content TEXT NOT NULL CHECK (char_length(trim(content)) BETWEEN 1 AND 2000),
   reactions JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
