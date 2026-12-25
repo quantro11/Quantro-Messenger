@@ -245,6 +245,7 @@ REVOKE ALL ON FUNCTION public.add_room_member(uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.add_room_member(uuid, text) TO authenticated;
 
 -- 5. Upgrade list_my_rooms so Google-only users show clean @username instead of raw google:sub
+DROP FUNCTION IF EXISTS public.list_my_rooms();
 CREATE OR REPLACE FUNCTION public.list_my_rooms()
 RETURNS TABLE (
   room_id uuid, room_name text, is_direct boolean,
@@ -659,6 +660,7 @@ REVOKE ALL ON FUNCTION public.merge_phone_account_into_me(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.merge_phone_account_into_me(text) TO authenticated;
 
 -- 11. Privacy-preserving bounded device contact discovery (matches up to 200 normalized +905... numbers, rate-limited)
+DROP FUNCTION IF EXISTS public.match_registered_phones(text[]);
 CREATE OR REPLACE FUNCTION public.match_registered_phones(p_phones text[])
 RETURNS TABLE (
   phone text,

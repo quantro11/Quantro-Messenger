@@ -45,7 +45,7 @@ BEGIN
     END IF;
 
     IF v_phone IS NOT NULL THEN
-      v_name := left(regexp_replace(trim(coalesce(v_item->>'name', v_phone)), '[\x00-\x1F\x7F]', '', 'g'), 48);
+      v_name := left(regexp_replace(trim(coalesce(v_item->>'name', v_phone)), '[[:cntrl:]]', '', 'g'), 48);
       IF char_length(v_name) < 1 THEN v_name := v_phone; END IF;
 
       INSERT INTO public.user_contacts (owner_id, phone, saved_name)
