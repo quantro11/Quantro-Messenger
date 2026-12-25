@@ -5880,10 +5880,25 @@ function saveMutedStatusOwners(list) {
   try { localStorage.setItem('quantro_muted_status_owners', JSON.stringify(list.slice(0, 200))); } catch { /* ignore */ }
 }
 
+function openStatusComposer(mode = 'text') {
+  document.getElementById('status-feed-view')?.classList.add('hidden');
+  document.getElementById('status-composer-card')?.classList.remove('hidden');
+  setStoryComposerMode(mode);
+  syncStatusLivePreview();
+  if (mode === 'text') {
+    document.getElementById('status-text-input')?.focus();
+  }
+}
+
+function closeStatusComposer() {
+  document.getElementById('status-composer-card')?.classList.add('hidden');
+  document.getElementById('status-feed-view')?.classList.remove('hidden');
+}
+
 function setStoryComposerMode(mode = 'text') {
   const safe = ['text', 'photo', 'voice'].includes(mode) ? mode : 'text';
   storyComposerState.mode = safe;
-  document.querySelectorAll('.story-mode-tabs .wp-pill-btn').forEach((btn) => {
+  document.querySelectorAll('.story-segmented .story-seg-btn').forEach((btn) => {
     const active = btn.dataset.arg === safe;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -5936,7 +5951,7 @@ function clearStatusVoice() {
   storyComposerState.voiceDuration = 0;
   storyComposerState.voiceElapsed = 0;
   const btn = document.getElementById('status-voice-rec-btn');
-  if (btn) { btn.classList.remove('recording'); btn.textContent = '🎙️ Kaydı Başlat'; }
+  if (btn) { btn.classList.remove('recording'); btn.textContent = '🎙️'; }
   const timer = document.getElementById('status-voice-timer');
   if (timer) timer.textContent = `0:00 / 0:${STORY_MAX_VOICE_SECONDS}`;
   const audio = document.getElementById('status-voice-audio');
@@ -5970,7 +5985,7 @@ async function toggleStatusVoiceRecording() {
     };
     rec.onstop = async () => {
       stopStatusVoiceTracks();
-      if (btn) { btn.classList.remove('recording'); btn.textContent = '🎙️ Yeniden Kaydet'; }
+      if (btn) { btn.classList.remove('recording'); btn.textContent = '🎙️'; }
       const blob = new Blob(storyComposerState.voiceChunks, { type: rec.mimeType || 'audio/webm' });
       if (!blob.size) return;
       const dataUrl = await new Promise((resolve) => {
@@ -5989,7 +6004,7 @@ async function toggleStatusVoiceRecording() {
     };
 
     rec.start(250);
-    if (btn) { btn.classList.add('recording'); btn.textContent = '⏹ Kaydı Durdur'; }
+    if (btn) { btn.classList.add('recording'); btn.textContent = '⏹'; }
     if (timer) timer.textContent = `0:00 / 0:${STORY_MAX_VOICE_SECONDS}`;
     storyComposerState.voiceTimer = setInterval(() => {
       storyComposerState.voiceElapsed += 1;
@@ -6041,9 +6056,7 @@ async function sendStoryEngagementToChat(grp, item, bodyText, { openChat = false
 
 function syncStatusLivePreview() {
   const prev = document.getElementById('status-live-preview');
-  const txtEl = document.getElementById('status-live-preview-text');
-  const inp = document.getElementById('status-text-input');
-  if (!prev || !txtEl) return;
+  if (!prev) return;
   const bg = state.statusBgColor || '#0f131d';
   const isLight = isLightHex(bg);
   prev.style.background = bg;
@@ -6051,8 +6064,6 @@ function syncStatusLivePreview() {
   prev.classList.remove('font-serif', 'font-mono');
   if (state.statusFont === 'serif') prev.classList.add('font-serif');
   if (state.statusFont === 'mono') prev.classList.add('font-mono');
-  const raw = (inp?.value || '').trim();
-  txtEl.textContent = raw || 'Düşünceni buraya yaz...';
 }
 
 function groupStatusesByOwner(list = []) {
@@ -6251,10 +6262,10 @@ function renderStoryFeedTileHtml(g, gIdx, s, iIdx) {
 
 async function openStatusOverlay() {
   document.getElementById('status-overlay')?.classList.remove('hidden');
-  const inp = document.getElementById('status-text-input');
-  if (inp && !inp.dataset.previewBound) {
-    inp.dataset.previewBound = '1';
-    inp.addEventListener('input', syncStatusLivePreview);
+  closeStatusComposer();
+  const myAv = document.getElementById('status-my-avatar');
+  if (myAv && state.user?.display_name) {
+    myAv.textContent = initialOf(state.user.display_name);
   }
   const photoInp = document.getElementById('status-photo-input');
   if (photoInp && !photoInp.dataset.bound) {
@@ -6297,29 +6308,25 @@ async function openStatusOverlay() {
   });
 
   if (rail) {
-    const addTile = `<button type="button" class="story-ring-item" data-action="toggle-status-composer">
-      <div class="story-ring-wrap"><div class="story-ring-inner">+</div></div>
-      <span class="story-ring-name">Yeni An</span>
-    </button>`;
-    const ringTiles = activeGroups.map(({ g, idx }) => {
+    rail.classList.toggle('hidden', activeGroups.length === 0);
+    rail.innerHTML = activeGroups.map(({ g, idx }) => {
       const allSeen = g.items.every((it) => state.seenStatusIds.has(it.id));
       return `<button type="button" class="story-ring-item" data-action="open-story-group" data-arg="${idx}">
         <div class="story-ring-wrap ${allSeen ? 'seen' : ''}"><div class="story-ring-inner">${escapeHtml(initialOf(g.ownerName))}</div></div>
         <span class="story-ring-name">${escapeHtml(g.isMine ? 'Sen' : g.ownerName)}</span>
       </button>`;
     }).join('');
-    rail.innerHTML = addTile + ringTiles;
   }
 
   if (!activeGroups.length) {
-    box.innerHTML = '<p class="hint" style="grid-column:1/-1;">Henüz aktif 24 saatlik paylaşım yok. Sağ üstten <strong>+ Paylaş</strong> ile fotoğraf, ses veya metin anı bırak.</p>';
+    box.innerHTML = '<p class="hint" style="grid-column:1/-1;">Henüz aktif paylaşım yok. Yukarıdan tek dokunuşla metin, fotoğraf veya sesli an bırak.</p>';
   } else {
     box.innerHTML = activeGroups.flatMap(({ g, idx }) => g.items.map((s, iIdx) => renderStoryFeedTileHtml(g, idx, s, iIdx))).join('');
   }
 
   if (mutedSection && mutedToggle && mutedListEl) {
     mutedSection.classList.toggle('hidden', mutedGroups.length === 0);
-    mutedToggle.textContent = `Susturulan Durumlar (${mutedGroups.length})`;
+    mutedToggle.textContent = `Susturulanlar (${mutedGroups.length})`;
     mutedListEl.innerHTML = mutedGroups.flatMap(({ g, idx }) => g.items.map((s, iIdx) => renderStoryFeedTileHtml(g, idx, s, iIdx))).join('');
   }
 }
@@ -7124,17 +7131,15 @@ function setupEventDelegation() {
       case 'settings-back': return wpSettings ? wpSettings.goBack() : null;
       case 'settings-detail': return openSettingsDetail(arg);
       case 'open-status': return openStatusOverlay();
-      case 'toggle-status-composer': {
-        const card = document.getElementById('status-composer-card');
-        if (card) {
-          card.classList.toggle('hidden');
-          if (!card.classList.contains('hidden')) {
-            syncStatusLivePreview();
-            document.getElementById('status-text-input')?.focus();
-          }
-        }
+      case 'open-status-composer':
+        openStatusComposer(arg || 'text');
         return;
-      }
+      case 'close-status-composer':
+        closeStatusComposer();
+        return;
+      case 'toggle-status-composer':
+        openStatusComposer('text');
+        return;
       case 'pick-status-mode':
         setStoryComposerMode(arg || 'text');
         return;
@@ -7159,7 +7164,7 @@ function setupEventDelegation() {
         return;
       case 'pick-status-font':
         state.statusFont = arg || 'sans';
-        document.querySelectorAll('.story-font-pills .wp-pill-btn').forEach((b) => b.classList.toggle('active', b.dataset.arg === state.statusFont));
+        document.querySelectorAll('.story-font-pills .story-font-chip').forEach((b) => b.classList.toggle('active', b.dataset.arg === state.statusFont));
         syncStatusLivePreview();
         return;
       case 'open-story-group': return openStoryViewer(Number(arg) || 0, 0);

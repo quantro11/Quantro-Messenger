@@ -1380,35 +1380,67 @@
   </div>
 </div>
 
-<!-- ======================= QUANTRO ANLAR / DURUMLAR (EDITORIAL 24H STORIES) ======================= -->
+<!-- ======================= QUANTRO ANLAR / DURUMLAR (CLEAN 2-VIEW EDITORIAL STUDIO) ======================= -->
 <div id="status-overlay" class="overlay hidden" data-backdrop="status-overlay">
   <div class="sheet status-studio-sheet">
     <div class="sheet-handle"></div>
-    <div class="status-studio-head">
-      <div>
-        <div class="sheet-title" style="margin:0;">Anlar</div>
-        <div class="sheet-sub" style="margin:2px 0 0;">24 saat sonra kendiliğinden silinen fotoğraf, ses ve metin paylaşımları</div>
+
+    <!-- VIEW A: CLEAN DISCOVERY FEED -->
+    <div id="status-feed-view" class="status-feed-view">
+      <div class="status-studio-head">
+        <div>
+          <div class="sheet-title" style="margin:0;">Anlar</div>
+          <div class="sheet-sub" style="margin:2px 0 0;">24 saat sonra kendiliğinden kaybolur</div>
+        </div>
+        <button type="button" class="icon-btn ghost" aria-label="Kapat" data-action="close-overlay" data-arg="status-overlay">✕</button>
       </div>
-      <button type="button" class="wp-pill-btn active" id="status-toggle-composer-btn" data-action="toggle-status-composer">+ Paylaş</button>
+
+      <!-- 1-Tap Hero Action Bar -->
+      <div class="story-hero-row">
+        <div class="story-hero-info">
+          <div id="status-my-avatar" class="story-hero-avatar">Q</div>
+          <div>
+            <div class="story-hero-title">Benim Anım</div>
+            <div class="story-hero-sub">Tek dokunuşla paylaş</div>
+          </div>
+        </div>
+        <div class="story-hero-actions">
+          <button type="button" class="story-quick-btn" title="Metin anı yaz" aria-label="Metin anı" data-action="open-status-composer" data-arg="text">Aa</button>
+          <button type="button" class="story-quick-btn" title="Fotoğraf anı paylaş" aria-label="Fotoğraf anı" data-action="open-status-composer" data-arg="photo">📷</button>
+          <button type="button" class="story-quick-btn" title="Sesli an kaydet" aria-label="Sesli an" data-action="open-status-composer" data-arg="voice">🎙️</button>
+        </div>
+      </div>
+
+      <div id="status-ring-rail" class="story-rail hidden" role="list" aria-label="Aktif durumlar"></div>
+
+      <div class="status-section-label">Güncellemeler</div>
+      <div id="status-list" class="story-cards-feed"></div>
+
+      <div id="status-muted-section" class="status-muted-section hidden">
+        <button type="button" class="status-muted-toggle" id="status-muted-toggle" data-action="toggle-muted-statuses">Susturulanlar (0)</button>
+        <div id="status-muted-list" class="story-cards-feed hidden" style="margin-top:8px;"></div>
+      </div>
     </div>
 
-    <div id="status-ring-rail" class="story-rail" role="list" aria-label="Aktif durumlar"></div>
-
-    <div id="status-composer-card" class="story-composer-card hidden">
-      <div class="story-mode-tabs" role="tablist" aria-label="Durum türü">
-        <button type="button" class="wp-pill-btn active" data-action="pick-status-mode" data-arg="text" role="tab" aria-selected="true">Metin</button>
-        <button type="button" class="wp-pill-btn" data-action="pick-status-mode" data-arg="photo" role="tab" aria-selected="false">Fotoğraf</button>
-        <button type="button" class="wp-pill-btn" data-action="pick-status-mode" data-arg="voice" role="tab" aria-selected="false">Sesli · 30 sn</button>
+    <!-- VIEW B: FULL-FOCUS COMPOSER STUDIO (REPLACES FEED, ZERO CLUTTER) -->
+    <div id="status-composer-card" class="story-composer-studio hidden">
+      <div class="story-studio-topbar">
+        <button type="button" class="story-back-btn" data-action="close-status-composer">← Geri</button>
+        <div class="story-segmented" role="tablist" aria-label="Durum türü">
+          <button type="button" class="story-seg-btn active" data-action="pick-status-mode" data-arg="text" role="tab" aria-selected="true">Metin</button>
+          <button type="button" class="story-seg-btn" data-action="pick-status-mode" data-arg="photo" role="tab" aria-selected="false">Fotoğraf</button>
+          <button type="button" class="story-seg-btn" data-action="pick-status-mode" data-arg="voice" role="tab" aria-selected="false">Ses</button>
+        </div>
+        <button type="button" class="icon-btn ghost" aria-label="Kapat" data-action="close-overlay" data-arg="status-overlay">✕</button>
       </div>
 
-      <!-- MODE 1: TEXT -->
+      <!-- MODE 1: DIRECT-TYPE TEXT CANVAS -->
       <div id="status-panel-text" class="story-mode-panel">
-        <div id="status-live-preview" class="story-live-preview" style="background:#0f131d; color:#f8fafc;">
-          <span id="status-live-preview-text">Düşünceni buraya yaz...</span>
+        <div id="status-live-preview" class="story-canvas story-text-canvas" style="background:#0f131d; color:#f8fafc;">
+          <textarea id="status-text-input" class="story-canvas-input" rows="4" maxlength="500" placeholder="Ne düşünüyorsun?"></textarea>
         </div>
-        <textarea id="status-text-input" rows="2" maxlength="500" placeholder="Kısa bir an, not veya güncelleme yaz..." style="margin-top:10px;"></textarea>
-        <div class="story-composer-controls">
-          <div class="wp-quick-chips" style="margin:0;">
+        <div class="story-toolbar-row">
+          <div class="story-swatches">
             <button type="button" class="wp-color-dot active" style="background:#0f131d;" data-action="pick-status-bg" data-arg="#0f131d" aria-label="Obsidian"></button>
             <button type="button" class="wp-color-dot" style="background:#1e1b4b;" data-action="pick-status-bg" data-arg="#1e1b4b" aria-label="Gece İndigo"></button>
             <button type="button" class="wp-color-dot" style="background:#0d2b24;" data-action="pick-status-bg" data-arg="#0d2b24" aria-label="Derin Çam"></button>
@@ -1419,57 +1451,51 @@
             <button type="button" class="wp-color-dot" style="background:#f1f5f9;" data-action="pick-status-bg" data-arg="#f1f5f9" aria-label="Alabaster"></button>
           </div>
           <div class="story-font-pills">
-            <button type="button" class="wp-pill-btn active" data-action="pick-status-font" data-arg="sans">Sans</button>
-            <button type="button" class="wp-pill-btn" data-action="pick-status-font" data-arg="serif">Serif</button>
-            <button type="button" class="wp-pill-btn" data-action="pick-status-font" data-arg="mono">Mono</button>
+            <button type="button" class="story-font-chip active" data-action="pick-status-font" data-arg="sans">Sans</button>
+            <button type="button" class="story-font-chip" data-action="pick-status-font" data-arg="serif">Serif</button>
+            <button type="button" class="story-font-chip" data-action="pick-status-font" data-arg="mono">Mono</button>
           </div>
         </div>
       </div>
 
-      <!-- MODE 2: PHOTO -->
+      <!-- MODE 2: FULL-BLEED PHOTO CANVAS -->
       <div id="status-panel-photo" class="story-mode-panel hidden">
         <input type="file" id="status-photo-input" accept="image/jpeg,image/png,image/webp" class="hidden">
-        <div id="status-photo-drop" class="story-photo-drop">
-          <button type="button" class="btn btn-secondary" style="margin:0;width:auto;" data-action="pick-status-photo">Fotoğraf Seç (Otomatik Sıkıştırma)</button>
-          <span class="hint" style="margin-top:6px;">JPEG, PNG veya WebP · Tam ekran an olarak yayınlanır</span>
-        </div>
-        <div id="status-photo-preview-wrap" class="story-photo-preview-wrap hidden">
+        <button type="button" id="status-photo-drop" class="story-canvas story-photo-empty" data-action="pick-status-photo">
+          <span class="story-photo-empty-icon">📷</span>
+          <span class="story-photo-empty-title">Fotoğraf Seç</span>
+          <span class="story-photo-empty-sub">Otomatik optimize edilir · JPEG, PNG, WebP</span>
+        </button>
+        <div id="status-photo-preview-wrap" class="story-canvas story-photo-preview-wrap hidden">
           <img id="status-photo-preview-img" class="story-photo-preview-img" alt="Durum fotoğrafı önizleme">
-          <button type="button" class="story-photo-clear-btn" data-action="clear-status-photo" aria-label="Fotoğrafı kaldır">✕</button>
+          <button type="button" class="story-photo-clear-btn" data-action="clear-status-photo" aria-label="Fotoğrafı değiştir">✕</button>
+          <input type="text" id="status-photo-caption" class="story-floating-caption" maxlength="240" placeholder="Açıklama ekle (isteğe bağlı)...">
         </div>
-        <input type="text" id="status-photo-caption" maxlength="240" placeholder="Fotoğrafa başlık veya açıklama ekle (isteğe bağlı)..." style="margin-top:10px;">
       </div>
 
-      <!-- MODE 3: VOICE (UP TO 30s) -->
+      <!-- MODE 3: MINIMAL VOICE STUDIO CANVAS -->
       <div id="status-panel-voice" class="story-mode-panel hidden">
-        <div class="story-voice-recorder">
-          <button type="button" id="status-voice-rec-btn" class="story-voice-rec-btn" data-action="toggle-status-voice-rec">🎙️ Kaydı Başlat</button>
+        <div class="story-canvas story-voice-canvas">
+          <button type="button" id="status-voice-rec-btn" class="story-voice-circle-btn" data-action="toggle-status-voice-rec" aria-label="Ses kaydını başlat">🎙️</button>
           <div id="status-voice-timer" class="story-voice-timer">0:00 / 0:30</div>
-          <button type="button" id="status-voice-clear-btn" class="wp-pill-btn hidden" data-action="clear-status-voice">Sil</button>
+          <div class="story-voice-hint">Kaydı başlatmak için dokun · Maks. 30 saniye</div>
+          <div class="story-voice-preview-bar">
+            <audio id="status-voice-audio" class="story-voice-audio hidden" controls></audio>
+            <button type="button" id="status-voice-clear-btn" class="story-font-chip hidden" data-action="clear-status-voice">Temizle</button>
+          </div>
         </div>
-        <audio id="status-voice-audio" class="story-voice-audio hidden" controls></audio>
-        <input type="text" id="status-voice-caption" maxlength="160" placeholder="Sesli an için kısa bir not (isteğe bağlı)..." style="margin-top:10px;">
+        <input type="text" id="status-voice-caption" class="story-voice-note-input" maxlength="160" placeholder="Kısa bir not ekle (isteğe bağlı)...">
       </div>
 
       <div class="story-publish-row">
         <select id="status-privacy-select" class="story-privacy-select" aria-label="Durum gizliliği">
-          <option value="contacts">Gizlilik: Kişilerim</option>
-          <option value="everyone">Gizlilik: Herkes</option>
-          <option value="private">Gizlilik: Sadece Ben</option>
+          <option value="contacts">🔒 Kişilerim</option>
+          <option value="everyone">🌍 Herkes</option>
+          <option value="private">👤 Sadece Ben</option>
         </select>
-        <button type="button" class="btn btn-primary" style="margin-top:0;flex:1;" data-action="post-status">Anı Paylaş · 24 Saat</button>
+        <button type="button" class="btn btn-primary" style="margin-top:0;flex:1;" data-action="post-status">Paylaş · 24 Saat</button>
       </div>
     </div>
-
-    <div class="status-section-label">Son Paylaşımlar</div>
-    <div id="status-list" class="story-cards-feed"></div>
-
-    <div id="status-muted-section" class="status-muted-section hidden">
-      <button type="button" class="status-muted-toggle" id="status-muted-toggle" data-action="toggle-muted-statuses">Susturulan Durumlar (0)</button>
-      <div id="status-muted-list" class="story-cards-feed hidden" style="margin-top:8px;"></div>
-    </div>
-
-    <button type="button" class="link-btn" data-action="close-overlay" data-arg="status-overlay">Kapat</button>
   </div>
 </div>
 
