@@ -30,6 +30,7 @@ const SHELL_ASSETS = [
   '/js/cloud-key-vault.js',
   '/js/live-features.js',
   '/js/group-call.js',
+  '/js/competitor-parity.js',
   '/js/emoji-data.js',
   '/js/app.js',
   '/assets/icon.svg',

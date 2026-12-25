@@ -54,8 +54,10 @@ export function formatMessageMarkdown(rawText) {
     return `<a class="msg-link" href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
   });
 
-  // WhatsApp markdown formatting
+  // WhatsApp & Telegram markdown formatting (*bold*, _italic_, ~strike~, ||spoiler||, > quote)
   work = work
+    .replace(/\|\|([^|\n]{1,300})\|\|/g, '<span class="msg-spoiler" role="button" tabindex="0" data-action="reveal-spoiler" title="Görmek için dokun">$1</span>')
+    .replace(/(^|\n)&gt;\s?([^\n]+)/g, '$1<blockquote class="msg-quote">$2</blockquote>')
     .replace(/(^|[\s(>])\*([^*\n]+)\*(?=$|[\s.,!?;:)<])/g, '$1<strong>$2</strong>')
     .replace(/(^|[\s(>])_([^_\n]+)_(?=$|[\s.,!?;:)<])/g, '$1<em>$2</em>')
     .replace(/(^|[\s(>])~([^~\n]+)~(?=$|[\s.,!?;:)<])/g, '$1<del>$2</del>');

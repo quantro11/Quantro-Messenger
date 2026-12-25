@@ -78,6 +78,17 @@ export default async function handler(req, res) {
         const data = await callSupabaseRpc('get_group_admin_info', { p_room_id: roomId }, token);
         return res.status(200).json({ ok: true, group: data || null });
       }
+      if (resource === 'channels') {
+        const q = String(req.query?.q || '').replace(/[\u0000-\u001F]/g, '').slice(0, 40);
+        const data = await callSupabaseRpc('list_broadcast_channels', { p_query: q }, token);
+        return res.status(200).json({ ok: true, channels: Array.isArray(data) ? data : [] });
+      }
+      if (resource === 'channel_posts') {
+        const channelId = validateUuid(req.query?.channel_id);
+        if (!channelId) return res.status(400).json({ ok: false, error: 'Geçersiz channel_id' });
+        const data = await callSupabaseRpc('list_channel_posts', { p_channel_id: channelId }, token);
+        return res.status(200).json({ ok: true, posts: Array.isArray(data) ? data : [] });
+      }
       return res.status(400).json({ ok: false, error: 'Geçersiz resource' });
     }
 
@@ -397,6 +408,42 @@ export default async function handler(req, res) {
       if (code.length < 12) return res.status(400).json({ ok: false, error: 'Geçersiz grup davet kodu' });
       const roomId = await callSupabaseRpc('join_group_by_invite_code', { p_code: code }, token);
       return res.status(200).json({ ok: true, room_id: roomId });
+    }
+
+    if (action === 'channel_create') {
+      const handle = String(body.handle || '').trim().toLowerCase().replace(/^@+/, '');
+      const title = validateDisplayName(body.title);
+      const description = String(body.description || '').replace(/[\u0000-\u001F]/g, '').slice(0, 300);
+      if (!/^[a-z0-9_]{3,32}$/.test(handle) || !title) {
+        return res.status(400).json({ ok: false, error: 'Geçerli kanal adresi (@handle, 3-32) ve başlık girin.' });
+      }
+      const ch = await callSupabaseRpc('create_broadcast_channel', {
+        p_handle: handle,
+        p_title: title,
+        p_description: description,
+      }, token);
+      return res.status(200).json({ ok: true, channel: ch });
+    }
+
+    if (action === 'channel_subscribe') {
+      const channelId = validateUuid(body.channel_id);
+      if (!channelId) return res.status(400).json({ ok: false, error: 'Geçersiz channel_id' });
+      await callSupabaseRpc('toggle_channel_subscription', {
+        p_channel_id: channelId,
+        p_subscribe: body.subscribe !== false,
+      }, token);
+      return res.status(200).json({ ok: true, subscribed: body.subscribe !== false });
+    }
+
+    if (action === 'channel_post') {
+      const channelId = validateUuid(body.channel_id);
+      const content = String(body.content || '').replace(/[\u0000-\u001F]/g, '').trim().slice(0, 2000);
+      if (!channelId || !content) return res.status(400).json({ ok: false, error: 'Geçersiz yayın içeriği' });
+      const post = await callSupabaseRpc('publish_channel_post', {
+        p_channel_id: channelId,
+        p_content: content,
+      }, token);
+      return res.status(200).json({ ok: true, post });
     }
 
     return res.status(400).json({ ok: false, error: 'Geçersiz action' });

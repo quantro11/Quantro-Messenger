@@ -150,6 +150,29 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true, preview: { url: urlObj.toString(), host: urlObj.hostname, title: urlObj.hostname, description: '' } });
       }
     }
+    if (preBody?.action === 'translate_text') {
+      const ALLOWED_LANGS = new Set(['tr', 'en', 'de', 'fr', 'es', 'ar']);
+      const text = validateSafeText(String(preBody.text || '').trim(), 600);
+      const from = ALLOWED_LANGS.has(preBody.from) ? preBody.from : 'en';
+      const to = ALLOWED_LANGS.has(preBody.to) ? preBody.to : 'tr';
+      if (!text) return res.status(400).json({ ok: false, error: 'Çevrilecek metin geçersiz.' });
+      if (from === to) return res.status(200).json({ ok: true, translated: text, from, to });
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3500);
+        const resp = await fetch(
+          `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${encodeURIComponent(`${from}|${to}`)}`,
+          { method: 'GET', signal: controller.signal },
+        );
+        clearTimeout(timer);
+        if (resp.ok) {
+          const data = await resp.json();
+          const out = validateSafeText(String(data?.responseData?.translatedText || '').trim(), 800);
+          if (out) return res.status(200).json({ ok: true, translated: out, from, to });
+        }
+      } catch { /* graceful fallback */ }
+      return res.status(200).json({ ok: true, translated: text, from, to, fallback: true });
+    }
   }
 
   if (!getSupabaseConfig().configured) return res.status(503).json({ ok: false, error: 'Veritabanı yapılandırılmadı' });

@@ -84,6 +84,12 @@ import {
 } from './live-features.js';
 import { GroupCallManager } from './group-call.js';
 import {
+  VIDEO_NOTE_MAX_SEC,
+  buildSilentMessagePayload,
+  detectSimpleLanguage,
+  sanitizeChannelHandle,
+} from './competitor-parity.js';
+import {
   ALL_EMOJI_CATEGORIES,
   DEFAULT_QUICK_REACTIONS,
   SKIN_TONES,
@@ -235,6 +241,58 @@ async function startGroupConferenceCall(mode = 'audio') {
     });
   } catch (err) {
     showAppToast(err?.message || 'Grup araması başlatılamadı.', true);
+  }
+}
+
+async function loadBroadcastChannelsUi() {
+  const body = document.getElementById('channels-list-body');
+  if (!body) return;
+  if (state.demoMode) {
+    body.innerHTML = `<div class="ci-doc-row">
+      <div><b>Quantro Duyurular</b> <span style="color:var(--muted);font-size:11px;">@quantro · 1.2K abone</span></div>
+      <span class="ci-role-badge">Demo</span>
+    </div>`;
+    return;
+  }
+  try {
+    const res = await apiFetch('/api/rooms?resource=channels');
+    const channels = res?.channels || [];
+    if (!channels.length) {
+      body.innerHTML = '<p class="hint">Henüz yayın kanalı yok. Yukarıdan ilk kanalı oluşturabilirsiniz.</p>';
+      return;
+    }
+    body.innerHTML = `<div class="ci-list-stack">${channels.map((ch) => `
+      <div class="ci-doc-row">
+        <div data-action="channel-open" data-arg="${escapeHtml(ch.id)}|${ch.is_owner ? '1' : '0'}|${escapeHtml(ch.title)}" style="flex:1;cursor:pointer;">
+          <b>${escapeHtml(ch.title)}</b>
+          <div style="font-size:11px;color:var(--muted);">@${escapeHtml(ch.handle)} · ${Number(ch.subscriber_count || 0)} abone</div>
+        </div>
+        <button type="button" class="wp-pill-btn ${ch.subscribed ? 'active' : ''}" data-action="channel-subscribe" data-arg="${escapeHtml(ch.id)}|${ch.subscribed ? '0' : '1'}">
+          ${ch.subscribed ? 'Abone ✓' : 'Abone Ol'}
+        </button>
+      </div>`).join('')}</div>`;
+  } catch {
+    body.innerHTML = '<p class="hint">Kanallar yüklenemedi.</p>';
+  }
+}
+
+async function loadChannelPostsUi(channelId) {
+  const list = document.getElementById('channel-posts-list');
+  if (!list) return;
+  try {
+    const res = await apiFetch(`/api/rooms?resource=channel_posts&channel_id=${encodeURIComponent(channelId)}`);
+    const posts = res?.posts || [];
+    if (!posts.length) {
+      list.innerHTML = '<p class="hint">Bu kanalda henüz yayın yok.</p>';
+      return;
+    }
+    list.innerHTML = `<div class="ci-list-stack">${posts.map((p) => `
+      <div class="q-card" style="padding:10px;">
+        <div style="font-size:13px;">${formatMessageMarkdown(p.content || '')}</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:4px;">${p.created_at ? new Date(p.created_at).toLocaleString('tr-TR') : ''}</div>
+      </div>`).join('')}</div>`;
+  } catch {
+    list.innerHTML = '<p class="hint">Kanal yayınları yüklenemedi.</p>';
   }
 }
 let callTimerInterval = null;
@@ -4931,7 +4989,10 @@ function applyReactions(reactions) {
 function attachmentHtml(m, encDescriptor = null) {
   if (!m.attachment_url) return '';
   if (m.attachment_type === 'image') return `<img src="" data-src-path="${escapeHtml(m.attachment_url)}" class="msg-image" alt="Fotoğraf" loading="lazy" data-action="open-lightbox" data-name="${escapeHtml(m.attachment_name || 'photo.png')}">`;
-  if (m.attachment_type === 'video') return `<video data-src-path="${escapeHtml(m.attachment_url)}" class="msg-video" controls preload="metadata"></video>`;
+  if (m.attachment_type === 'video') {
+    const isNote = String(m.attachment_name || '').startsWith('video-note-');
+    return `<video data-src-path="${escapeHtml(m.attachment_url)}" class="msg-video${isNote ? ' video-note-circle' : ''}" controls preload="metadata" playsinline></video>`;
+  }
   if (m.attachment_type === 'audio') {
     const showTranscript = state.wpPrefs?.voice_transcripts !== false;
     const tx = encDescriptor?.transcript || '';
@@ -5198,6 +5259,8 @@ async function renderMessage(m, { isNewIncoming = false, autoScroll = true, inse
     bodyHtml = buildViewOnceCardHtml(m.id, { opened, mediaType: null });
   } else if (structured?.__qrsa_type === 'timed') {
     bodyHtml = `<div class="bubble-text">${highlightMentionsHtml(formatMessageMarkdown(structured.text), state.user)}</div><div style="margin-top:4px;"><span class="ttl-tag">Süreli (${structured.ttlSec}s)</span></div>`;
+  } else if (structured?.__qrsa_type === 'silent') {
+    bodyHtml = `<div class="bubble-text"><span class="silent-tag">Sessiz</span>${highlightMentionsHtml(formatMessageMarkdown(structured.text || ''), state.user)}</div>`;
   } else if (structured?.__qrsa_type === 'reply') {
     const replyText = structured.text || '';
     const emojiCount = countStandaloneEmojis(replyText);
@@ -7077,6 +7140,127 @@ function setupEventDelegation() {
       }
       case 'group-call-leave': {
         groupCallManager?.leave();
+        return;
+      }
+      case 'reveal-spoiler': {
+        ev.stopPropagation();
+        const el = ev.target?.closest?.('.msg-spoiler');
+        if (el) el.classList.toggle('revealed');
+        return;
+      }
+      case 'msg-translate': {
+        const msgId = state.actionMessageId;
+        closeOverlay('message-action-overlay');
+        const cached = state.activeMessagesCache.find((x) => x.id === msgId);
+        const text = String(cached?.plaintext || '').trim();
+        if (!text) { showAppToast('Bu mesajda çevrilecek metin bulunamadı.', true); return; }
+        const from = detectSimpleLanguage(text);
+        const to = from === 'tr' ? 'en' : 'tr';
+        try {
+          const res = state.demoMode
+            ? { translated: `[${to.toUpperCase()}] ${text}` }
+            : await apiFetch('/api/settings', { method: 'POST', body: { action: 'translate_text', text, from, to } });
+          const row = document.querySelector(`.msg-row[data-message-id="${CSS.escape(String(msgId))}"] .bubble`);
+          if (row && res?.translated) {
+            row.querySelector('.msg-translated-box')?.remove();
+            const box = document.createElement('div');
+            box.className = 'msg-translated-box';
+            box.textContent = `Çeviri (${to.toUpperCase()}): ${res.translated}`;
+            row.appendChild(box);
+          }
+        } catch (err) { showAppToast(err.message || 'Çeviri yapılamadı.', true); }
+        return;
+      }
+      case 'send-silent-from-attach': {
+        closeOverlay('attach-menu-overlay');
+        const inp = document.getElementById('msg-input');
+        const raw = inp?.value.trim() || '';
+        if (!raw) {
+          showAppToast('Önce mesajınızı yazın, ardından Ekle → Sessiz Gönder seçin.');
+          inp?.focus();
+          return;
+        }
+        inp.value = buildSilentMessagePayload(raw);
+        return sendMessage();
+      }
+      case 'record-video-note': {
+        closeOverlay('attach-menu-overlay');
+        if (!state.activeRoom) return;
+        if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+          showAppToast('Bu tarayıcı video notu kaydını desteklemiyor.', true);
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { width: { ideal: 480 }, height: { ideal: 480 }, facingMode: 'user' } });
+          const chunks = [];
+          const rec = new MediaRecorder(stream);
+          rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+          rec.onstop = async () => {
+            stream.getTracks().forEach((t) => t.stop());
+            if (!chunks.length) return;
+            const blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
+            const file = new File([blob], `video-note-${Date.now()}.webm`, { type: blob.type });
+            await uploadAndSendAttachment(file, 'video');
+          };
+          rec.start();
+          showAppToast(`Yuvarlak Video Notu kaydediliyor (5 sn otomatik gönderim, maks ${VIDEO_NOTE_MAX_SEC} sn)...`);
+          setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 5000);
+        } catch {
+          showAppToast('Kamera veya mikrofon izni alınamadı.', true);
+        }
+        return;
+      }
+      case 'open-channels': {
+        document.getElementById('channels-overlay')?.classList.remove('hidden');
+        return loadBroadcastChannelsUi();
+      }
+      case 'channel-create': {
+        const handle = sanitizeChannelHandle(document.getElementById('ch-create-handle')?.value || '');
+        const title = (document.getElementById('ch-create-title')?.value || '').trim();
+        if (!handle || title.length < 2) { showAppToast('Geçerli @kanal_adi (3+ karakter) ve başlık girin.', true); return; }
+        if (state.demoMode) { showAppToast('Demo modunda kanal oluşturuldu ✓'); return; }
+        try {
+          await apiFetch('/api/rooms', { method: 'POST', body: { action: 'channel_create', handle, title } });
+          document.getElementById('ch-create-handle').value = '';
+          document.getElementById('ch-create-title').value = '';
+          showAppToast(`@${handle} kanalı oluşturuldu ✓`);
+          return loadBroadcastChannelsUi();
+        } catch (err) { showAppToast(err.message, true); }
+        return;
+      }
+      case 'channel-subscribe': {
+        const [chId, subFlag] = String(arg || '').split('|');
+        if (state.demoMode) { showAppToast('Abonelik güncellendi ✓'); return; }
+        try {
+          await apiFetch('/api/rooms', { method: 'POST', body: { action: 'channel_subscribe', channel_id: chId, subscribe: subFlag === '1' } });
+          showAppToast(subFlag === '1' ? 'Kanala abone olundu ✓' : 'Abonelikten çıkıldı');
+          return loadBroadcastChannelsUi();
+        } catch (err) { showAppToast(err.message, true); }
+        return;
+      }
+      case 'channel-open': {
+        const [chId, isOwnerFlag, chTitle] = String(arg || '').split('|');
+        state.activeChannelId = chId;
+        state.activeChannelIsOwner = isOwnerFlag === '1';
+        const box = document.getElementById('channel-posts-box');
+        const titleEl = document.getElementById('channel-posts-title');
+        const compEl = document.getElementById('channel-post-compose');
+        if (titleEl) titleEl.textContent = chTitle || 'Kanal Yayınları';
+        if (box) box.classList.remove('hidden');
+        if (compEl) compEl.classList.toggle('hidden', !state.activeChannelIsOwner);
+        return loadChannelPostsUi(chId);
+      }
+      case 'channel-publish-post': {
+        const chId = state.activeChannelId;
+        const inp = document.getElementById('ch-post-input');
+        const content = inp?.value.trim() || '';
+        if (!chId || !content) return;
+        try {
+          await apiFetch('/api/rooms', { method: 'POST', body: { action: 'channel_post', channel_id: chId, content } });
+          inp.value = '';
+          showAppToast('Duyuru abonelere yayınlandı ✓');
+          return loadChannelPostsUi(chId);
+        } catch (err) { showAppToast(err.message, true); }
         return;
       }
       case 'call-accept': return callManager?.acceptIncoming({ myId: state.user.id, myName: state.user.display_name });

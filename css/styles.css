@@ -2636,3 +2636,56 @@ body.theme-light .incoming-call-banner {
     display: none !important;
   }
 }
+
+/* === v27.0 Competitor Parity: Spoiler, Blockquote, Silent Tag, Video Note & Translation === */
+.msg-spoiler {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.28);
+  color: transparent;
+  text-shadow: 0 0 9px rgba(248, 250, 252, 0.85);
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.18s ease, text-shadow 0.18s ease, background 0.18s ease;
+}
+.msg-spoiler.revealed {
+  color: inherit;
+  text-shadow: none;
+  background: rgba(148, 163, 184, 0.12);
+  user-select: text;
+}
+.msg-quote {
+  margin: 4px 0;
+  padding: 4px 10px;
+  border-left: 3px solid var(--cyan, #5b8cff);
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 4px;
+  font-size: 0.94em;
+  opacity: 0.9;
+}
+.silent-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--muted);
+  margin-right: 4px;
+}
+.msg-video.video-note-circle {
+  width: 210px;
+  height: 210px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid var(--border);
+}
+.msg-translated-box {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border-left: 2px solid var(--cyan, #5b8cff);
+  background: rgba(91, 140, 255, 0.08);
+  font-size: 12px;
+  line-height: 1.4;
+}
