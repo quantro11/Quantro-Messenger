@@ -42,6 +42,7 @@ import { HighScaleRealtimeClient } from './realtime-client.js';
 import { createInitialState } from './state-factory.js';
 import {
   STORY_MAX_VOICE_SECONDS,
+  STORY_PALETTES,
   compressStatusPhoto,
   decodeStoryPayload,
   encodeStoryPayload,
@@ -5880,8 +5881,14 @@ function saveMutedStatusOwners(list) {
   try { localStorage.setItem('quantro_muted_status_owners', JSON.stringify(list.slice(0, 200))); } catch { /* ignore */ }
 }
 
+const SV_ICON_PAUSE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
+const SV_ICON_PLAY = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+const SV_ICON_MUTED = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
+const SV_ICON_BELL = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
+const SC_ICON_MIC = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
+const SC_ICON_STOP = '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
+
 function openStatusComposer(mode = 'text') {
-  document.getElementById('status-feed-view')?.classList.add('hidden');
   document.getElementById('status-composer-card')?.classList.remove('hidden');
   setStoryComposerMode(mode);
   syncStatusLivePreview();
@@ -5891,14 +5898,14 @@ function openStatusComposer(mode = 'text') {
 }
 
 function closeStatusComposer() {
+  clearStatusVoice();
   document.getElementById('status-composer-card')?.classList.add('hidden');
-  document.getElementById('status-feed-view')?.classList.remove('hidden');
 }
 
 function setStoryComposerMode(mode = 'text') {
   const safe = ['text', 'photo', 'voice'].includes(mode) ? mode : 'text';
   storyComposerState.mode = safe;
-  document.querySelectorAll('.story-segmented .story-seg-btn').forEach((btn) => {
+  document.querySelectorAll('.sc-mode-switch .sc-mode-btn').forEach((btn) => {
     const active = btn.dataset.arg === safe;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -5906,6 +5913,16 @@ function setStoryComposerMode(mode = 'text') {
   document.getElementById('status-panel-text')?.classList.toggle('hidden', safe !== 'text');
   document.getElementById('status-panel-photo')?.classList.toggle('hidden', safe !== 'photo');
   document.getElementById('status-panel-voice')?.classList.toggle('hidden', safe !== 'voice');
+  document.getElementById('sc-text-tools')?.classList.toggle('hidden', safe !== 'text');
+  document.getElementById('status-photo-caption')?.classList.toggle('hidden', safe !== 'photo');
+  document.getElementById('status-voice-caption')?.classList.toggle('hidden', safe !== 'voice');
+  const shell = document.getElementById('status-live-preview');
+  if (shell && safe !== 'text') {
+    shell.style.background = '#0a0b0e';
+    shell.style.color = '#f8fafc';
+  } else {
+    syncStatusLivePreview();
+  }
 }
 
 function clearStatusPhoto() {
@@ -5951,7 +5968,7 @@ function clearStatusVoice() {
   storyComposerState.voiceDuration = 0;
   storyComposerState.voiceElapsed = 0;
   const btn = document.getElementById('status-voice-rec-btn');
-  if (btn) { btn.classList.remove('recording'); btn.textContent = '🎙️'; }
+  if (btn) { btn.classList.remove('recording'); btn.innerHTML = SC_ICON_MIC; }
   const timer = document.getElementById('status-voice-timer');
   if (timer) timer.textContent = `0:00 / 0:${STORY_MAX_VOICE_SECONDS}`;
   const audio = document.getElementById('status-voice-audio');
@@ -5985,7 +6002,7 @@ async function toggleStatusVoiceRecording() {
     };
     rec.onstop = async () => {
       stopStatusVoiceTracks();
-      if (btn) { btn.classList.remove('recording'); btn.textContent = '🎙️'; }
+      if (btn) { btn.classList.remove('recording'); btn.innerHTML = SC_ICON_MIC; }
       const blob = new Blob(storyComposerState.voiceChunks, { type: rec.mimeType || 'audio/webm' });
       if (!blob.size) return;
       const dataUrl = await new Promise((resolve) => {
@@ -6004,7 +6021,7 @@ async function toggleStatusVoiceRecording() {
     };
 
     rec.start(250);
-    if (btn) { btn.classList.add('recording'); btn.textContent = '⏹'; }
+    if (btn) { btn.classList.add('recording'); btn.innerHTML = SC_ICON_STOP; }
     if (timer) timer.textContent = `0:00 / 0:${STORY_MAX_VOICE_SECONDS}`;
     storyComposerState.voiceTimer = setInterval(() => {
       storyComposerState.voiceElapsed += 1;
@@ -6021,7 +6038,7 @@ async function toggleStatusVoiceRecording() {
 async function sendStoryEngagementToChat(grp, item, bodyText, { openChat = false } = {}) {
   if (!grp || !item || grp.isMine) return false;
   const snippet = summarizeStoryPayload(item.content).slice(0, 72);
-  const fullText = `Anına yanıt · «${snippet}»\n${bodyText}`;
+  const fullText = `Durumuna yanıt · «${snippet}»\n${bodyText}`;
   const targetRoom = (state.rooms || []).find((r) =>
     r.room_type === 'direct' && ((grp.ownerId && r.other_id === grp.ownerId) || r.name === grp.ownerName),
   );
@@ -6142,12 +6159,9 @@ function renderActiveStorySlide() {
     } else if (decoded.kind === 'voice' && decoded.mediaDataUrl) {
       const card = document.createElement('div');
       card.className = 'sv-voice-card';
-      const icon = document.createElement('div');
-      icon.className = 'sv-voice-icon';
-      icon.textContent = '🎙️';
       const cap = document.createElement('div');
       cap.className = 'sv-voice-caption';
-      cap.textContent = decoded.caption || `Sesli An · ${formatVoiceDuration(decoded.durationSec)}`;
+      cap.textContent = decoded.caption || `Sesli durum · ${formatVoiceDuration(decoded.durationSec)}`;
       const audio = document.createElement('audio');
       audio.id = 'sv-voice-audio';
       audio.className = 'sv-voice-audio';
@@ -6155,7 +6169,7 @@ function renderActiveStorySlide() {
       audio.src = decoded.mediaDataUrl;
       audio.addEventListener('play', () => { storyViewerState.paused = true; });
       audio.addEventListener('ended', () => { storyViewerState.paused = false; advanceStorySlide(1); });
-      card.append(icon, cap, audio);
+      card.append(cap, audio);
       content.appendChild(card);
     } else {
       if (decoded.font === 'serif') content.classList.add('font-serif');
@@ -6169,15 +6183,17 @@ function renderActiveStorySlide() {
     av.textContent = initialOf(grp.ownerName);
   }
   if (nameEl) nameEl.textContent = `${grp.ownerName}${grp.isMine ? ' (Sen)' : ''}`;
-  const scopeLabel = item.privacy_scope === 'everyone' ? ' · Herkes' : item.privacy_scope === 'private' ? ' · Sadece Ben' : '';
+  const scopeLabel = item.privacy_scope === 'everyone' ? ' · Herkes' : item.privacy_scope === 'private' ? ' · Yalnızca ben' : '';
   if (timeEl) timeEl.textContent = `${timeAgo(item.created_at)}${scopeLabel}`;
   if (delBtn) delBtn.classList.toggle('hidden', !grp.isMine);
   if (muteBtn) {
     muteBtn.classList.toggle('hidden', grp.isMine);
     const muted = isStoryOwnerMuted(grp.key, getMutedStatusOwners());
-    muteBtn.textContent = muted ? '🔔' : '🔕';
+    muteBtn.innerHTML = muted ? SV_ICON_BELL : SV_ICON_MUTED;
     muteBtn.title = muted ? 'Susturmayı kaldır' : 'Bu kişinin durumlarını sustur';
   }
+  const viewersLabel = document.getElementById('sv-viewers-label');
+  if (viewersLabel) viewersLabel.textContent = 'Görüntüleyenler';
   if (ownerBar) ownerBar.classList.toggle('hidden', !grp.isMine);
   if (engageBar) engageBar.classList.toggle('hidden', grp.isMine);
 
@@ -6226,36 +6242,61 @@ function openStoryViewer(groupIdx, itemIdx = 0) {
   if (!storyGroupsCache[groupIdx]) return;
   storyViewerState = { groupIdx, itemIdx, paused: false, timer: null, elapsedMs: 0, durationMs: STORY_DURATION_MS };
   const pauseBtn = document.getElementById('sv-pause-btn');
-  if (pauseBtn) pauseBtn.textContent = '⏸';
+  if (pauseBtn) pauseBtn.innerHTML = SV_ICON_PAUSE;
+  const stage = document.getElementById('sv-stage');
+  if (stage && !stage.dataset.holdBound) {
+    stage.dataset.holdBound = '1';
+    stage.addEventListener('pointerdown', (ev) => {
+      if (ev.target?.closest('audio, button')) return;
+      storyViewerState.paused = true;
+    });
+    const resumeHold = () => {
+      if (document.getElementById('sv-viewers-drawer')?.classList.contains('hidden')) {
+        storyViewerState.paused = false;
+      }
+    };
+    stage.addEventListener('pointerup', resumeHold);
+    stage.addEventListener('pointercancel', resumeHold);
+  }
+  if (!window.__quantroStoryKeyBound) {
+    window.__quantroStoryKeyBound = true;
+    document.addEventListener('keydown', (ev) => {
+      const ov = document.getElementById('story-viewer-overlay');
+      if (!ov || ov.classList.contains('hidden')) return;
+      if (document.activeElement?.id === 'sv-reply-input') {
+        if (ev.key === 'Enter') { ev.preventDefault(); document.querySelector('[data-action="story-send-reply"]')?.click(); }
+        return;
+      }
+      if (ev.key === 'ArrowRight') advanceStorySlide(1);
+      else if (ev.key === 'ArrowLeft') advanceStorySlide(-1);
+      else if (ev.key === 'Escape') closeStoryViewer();
+    });
+  }
   document.getElementById('story-viewer-overlay')?.classList.remove('hidden');
   renderActiveStorySlide();
 }
 
-function renderStoryFeedTileHtml(g, gIdx, s, iIdx) {
-  const decoded = decodeStoryPayload(s.content);
-  const bg = s.bg_color || '#0f131d';
-  const fg = decoded.kind === 'photo' ? '#f8fafc' : (isLightHex(bg) ? '#0f172a' : '#f8fafc');
-  const styleAttr = decoded.kind === 'photo' && decoded.mediaDataUrl
-    ? `background-image:url('${decoded.mediaDataUrl}');color:#f8fafc;`
-    : `background:${escapeHtml(bg)};color:${fg};`;
-  const badge = decoded.kind === 'photo'
-    ? '<span class="story-feed-badge">📷 Fotoğraf</span>'
+function renderStatusContactRowHtml(g, gIdx, allSeen) {
+  const latest = g.items[0];
+  const decoded = decodeStoryPayload(latest?.content || '');
+  const kindHint = decoded.kind === 'photo'
+    ? 'Fotoğraf'
     : decoded.kind === 'voice'
-      ? `<span class="story-feed-badge">🎙️ ${formatVoiceDuration(decoded.durationSec)}</span>`
+      ? `Sesli durum (${formatVoiceDuration(decoded.durationSec)})`
       : '';
-  const snippet = decoded.kind === 'photo'
-    ? (decoded.caption || 'Fotoğraf anı')
-    : decoded.kind === 'voice'
-      ? (decoded.caption || 'Sesli paylaşım')
-      : decoded.text;
-  return `<button type="button" class="story-feed-tile ${decoded.kind === 'photo' ? 'has-photo' : ''}" style="${styleAttr}" data-action="open-story-item" data-arg="${gIdx}|${iIdx}">
-    <div>
-      ${badge}
-      <div class="story-feed-snippet">${escapeHtml(snippet)}</div>
+  const countHint = g.items.length > 1 ? ` · ${g.items.length} güncelleme` : '';
+  const subText = `${timeAgo(latest?.created_at)}${kindHint ? ` · ${kindHint}` : ''}${countHint}`;
+  const thumbStyle = decoded.kind === 'photo' && decoded.mediaDataUrl
+    ? `background-image:url('${decoded.mediaDataUrl}');color:transparent;`
+    : `background:${escapeHtml(latest?.bg_color || '#181c24')};color:${isLightHex(latest?.bg_color || '#181c24') ? '#0f172a' : '#f8fafc'};`;
+  const innerLabel = decoded.kind === 'photo' && decoded.mediaDataUrl ? '' : escapeHtml(initialOf(g.ownerName));
+  return `<button type="button" class="status-contact-row" data-action="open-story-group" data-arg="${gIdx}">
+    <div class="status-avatar-ring ${allSeen ? 'seen' : 'unseen'}">
+      <div class="status-avatar-inner" style="${thumbStyle}">${innerLabel}</div>
     </div>
-    <div class="story-feed-meta">
-      <span>${escapeHtml(g.isMine ? 'Sen' : g.ownerName)}</span>
-      <span>${timeAgo(s.created_at)}</span>
+    <div class="status-row-meta">
+      <div class="status-row-name">${escapeHtml(g.ownerName)}</div>
+      <div class="status-row-sub">${escapeHtml(subText)}</div>
     </div>
   </button>`;
 }
@@ -6282,13 +6323,6 @@ async function openStatusOverlay() {
   if (!state.statusBgColor || state.statusBgColor === '#134e4a') state.statusBgColor = '#0f131d';
   syncStatusLivePreview();
 
-  const rail = document.getElementById('status-ring-rail');
-  const box = document.getElementById('status-list');
-  const mutedSection = document.getElementById('status-muted-section');
-  const mutedToggle = document.getElementById('status-muted-toggle');
-  const mutedListEl = document.getElementById('status-muted-list');
-  if (!box) return;
-  box.innerHTML = '<p class="hint">Anlar yükleniyor...</p>';
   let list = state.demoStatuses || [];
   if (!state.demoMode) {
     try {
@@ -6300,34 +6334,62 @@ async function openStatusOverlay() {
   state.seenStatusIds = state.seenStatusIds || new Set();
   const mutedOwners = getMutedStatusOwners();
 
-  const activeGroups = [];
+  // 1. Update "Durumum" hero row (exact WhatsApp behavior)
+  const myGroupIdx = storyGroupsCache.findIndex((g) => g.isMine);
+  const myRing = document.getElementById('status-my-ring');
+  const mySub = document.getElementById('status-my-sub');
+  const myAddBadge = document.getElementById('status-my-add-badge');
+  if (myGroupIdx >= 0) {
+    const mine = storyGroupsCache[myGroupIdx];
+    const latest = mine.items[0];
+    if (myRing) { myRing.classList.add('unseen'); myRing.classList.remove('seen'); }
+    if (mySub) mySub.textContent = `${timeAgo(latest?.created_at)} · ${mine.items.length} güncelleme`;
+    if (myAddBadge) myAddBadge.classList.add('hidden');
+  } else {
+    if (myRing) { myRing.classList.remove('unseen', 'seen'); }
+    if (mySub) mySub.textContent = 'Durum güncellemesi eklemek için dokunun';
+    if (myAddBadge) myAddBadge.classList.remove('hidden');
+  }
+
+  // 2. Partition others into Recent (unseen), Viewed (all seen), and Muted
+  const recentGroups = [];
+  const viewedGroups = [];
   const mutedGroups = [];
   storyGroupsCache.forEach((g, idx) => {
-    if (!g.isMine && isStoryOwnerMuted(g.key, mutedOwners)) mutedGroups.push({ g, idx });
-    else activeGroups.push({ g, idx });
+    if (g.isMine) return;
+    if (isStoryOwnerMuted(g.key, mutedOwners)) {
+      mutedGroups.push({ g, idx });
+      return;
+    }
+    const allSeen = g.items.every((it) => state.seenStatusIds.has(it.id));
+    if (allSeen) viewedGroups.push({ g, idx });
+    else recentGroups.push({ g, idx });
   });
 
-  if (rail) {
-    rail.classList.toggle('hidden', activeGroups.length === 0);
-    rail.innerHTML = activeGroups.map(({ g, idx }) => {
-      const allSeen = g.items.every((it) => state.seenStatusIds.has(it.id));
-      return `<button type="button" class="story-ring-item" data-action="open-story-group" data-arg="${idx}">
-        <div class="story-ring-wrap ${allSeen ? 'seen' : ''}"><div class="story-ring-inner">${escapeHtml(initialOf(g.ownerName))}</div></div>
-        <span class="story-ring-name">${escapeHtml(g.isMine ? 'Sen' : g.ownerName)}</span>
-      </button>`;
-    }).join('');
-  }
+  const recentSec = document.getElementById('status-recent-section');
+  const recentList = document.getElementById('status-recent-list');
+  const viewedSec = document.getElementById('status-viewed-section');
+  const viewedList = document.getElementById('status-viewed-list');
+  const emptyEl = document.getElementById('status-empty-state');
+  const mutedSection = document.getElementById('status-muted-section');
+  const mutedLabel = document.getElementById('status-muted-label');
+  const mutedListEl = document.getElementById('status-muted-list');
 
-  if (!activeGroups.length) {
-    box.innerHTML = '<p class="hint" style="grid-column:1/-1;">Henüz aktif paylaşım yok. Yukarıdan tek dokunuşla metin, fotoğraf veya sesli an bırak.</p>';
-  } else {
-    box.innerHTML = activeGroups.flatMap(({ g, idx }) => g.items.map((s, iIdx) => renderStoryFeedTileHtml(g, idx, s, iIdx))).join('');
+  if (recentSec && recentList) {
+    recentSec.classList.toggle('hidden', recentGroups.length === 0);
+    recentList.innerHTML = recentGroups.map(({ g, idx }) => renderStatusContactRowHtml(g, idx, false)).join('');
   }
-
-  if (mutedSection && mutedToggle && mutedListEl) {
+  if (viewedSec && viewedList) {
+    viewedSec.classList.toggle('hidden', viewedGroups.length === 0);
+    viewedList.innerHTML = viewedGroups.map(({ g, idx }) => renderStatusContactRowHtml(g, idx, true)).join('');
+  }
+  if (emptyEl) {
+    emptyEl.classList.toggle('hidden', recentGroups.length > 0 || viewedGroups.length > 0);
+  }
+  if (mutedSection && mutedLabel && mutedListEl) {
     mutedSection.classList.toggle('hidden', mutedGroups.length === 0);
-    mutedToggle.textContent = `Susturulanlar (${mutedGroups.length})`;
-    mutedListEl.innerHTML = mutedGroups.flatMap(({ g, idx }) => g.items.map((s, iIdx) => renderStoryFeedTileHtml(g, idx, s, iIdx))).join('');
+    mutedLabel.textContent = `Susturulanlar (${mutedGroups.length})`;
+    mutedListEl.innerHTML = mutedGroups.map(({ g, idx }) => renderStatusContactRowHtml(g, idx, true)).join('');
   }
 }
 
@@ -7131,6 +7193,11 @@ function setupEventDelegation() {
       case 'settings-back': return wpSettings ? wpSettings.goBack() : null;
       case 'settings-detail': return openSettingsDetail(arg);
       case 'open-status': return openStatusOverlay();
+      case 'open-my-status': {
+        const myIdx = storyGroupsCache.findIndex((g) => g.isMine);
+        if (myIdx >= 0) return openStoryViewer(myIdx, 0);
+        return openStatusComposer('text');
+      }
       case 'open-status-composer':
         openStatusComposer(arg || 'text');
         return;
@@ -7140,6 +7207,20 @@ function setupEventDelegation() {
       case 'toggle-status-composer':
         openStatusComposer('text');
         return;
+      case 'cycle-status-bg': {
+        const curIdx = STORY_PALETTES.findIndex((p) => p.hex === (state.statusBgColor || '#0f131d'));
+        const next = STORY_PALETTES[(curIdx + 1) % STORY_PALETTES.length];
+        state.statusBgColor = next.hex;
+        syncStatusLivePreview();
+        return;
+      }
+      case 'cycle-status-font': {
+        const fonts = ['sans', 'serif', 'mono'];
+        const nextFont = fonts[(fonts.indexOf(state.statusFont || 'sans') + 1) % fonts.length];
+        state.statusFont = nextFont;
+        syncStatusLivePreview();
+        return;
+      }
       case 'pick-status-mode':
         setStoryComposerMode(arg || 'text');
         return;
@@ -7159,12 +7240,10 @@ function setupEventDelegation() {
         return;
       case 'pick-status-bg':
         state.statusBgColor = arg || '#0f131d';
-        document.querySelectorAll('.wp-color-dot').forEach((d) => d.classList.toggle('active', d.dataset.arg === state.statusBgColor));
         syncStatusLivePreview();
         return;
       case 'pick-status-font':
         state.statusFont = arg || 'sans';
-        document.querySelectorAll('.story-font-pills .story-font-chip').forEach((b) => b.classList.toggle('active', b.dataset.arg === state.statusFont));
         syncStatusLivePreview();
         return;
       case 'open-story-group': return openStoryViewer(Number(arg) || 0, 0);
@@ -7178,7 +7257,7 @@ function setupEventDelegation() {
       case 'story-toggle-pause': {
         storyViewerState.paused = !storyViewerState.paused;
         const btn = document.getElementById('sv-pause-btn');
-        if (btn) btn.textContent = storyViewerState.paused ? '▶' : '⏸';
+        if (btn) btn.innerHTML = storyViewerState.paused ? SV_ICON_PLAY : SV_ICON_PAUSE;
         return;
       }
       case 'story-toggle-mute': {
@@ -7195,17 +7274,18 @@ function setupEventDelegation() {
         }
         saveMutedStatusOwners(muted);
         const btn = document.getElementById('sv-mute-btn');
-        if (btn) btn.textContent = idx >= 0 ? '🔕' : '🔔';
+        if (btn) btn.innerHTML = idx >= 0 ? SV_ICON_MUTED : SV_ICON_BELL;
         return;
       }
       case 'story-show-viewers': {
         const grp = storyGroupsCache[storyViewerState.groupIdx];
         const item = grp?.items?.[storyViewerState.itemIdx];
         const drawer = document.getElementById('sv-viewers-drawer');
-        const btn = document.getElementById('sv-viewers-btn');
+        const labelEl = document.getElementById('sv-viewers-label');
         if (!grp?.isMine || !item || !drawer) return;
         if (!drawer.classList.contains('hidden')) {
           drawer.classList.add('hidden');
+          storyViewerState.paused = false;
           return;
         }
         storyViewerState.paused = true;
@@ -7218,7 +7298,7 @@ function setupEventDelegation() {
             viewers = res.viewers || [];
           } catch { viewers = []; }
         }
-        if (btn) btn.textContent = `👁️ ${viewers.length} Görüntüleme`;
+        if (labelEl) labelEl.textContent = `${viewers.length} Görüntüleme`;
         if (!viewers.length) {
           drawer.innerHTML = '<div class="sv-viewer-row"><span>Henüz görüntüleyen yok.</span></div>';
         } else {
@@ -7331,7 +7411,7 @@ function setupEventDelegation() {
             });
           }
         }
-        showAppToast('Anınız 24 saatliğine paylaşıldı ✓');
+        showAppToast('Durum paylaşıldı.');
         return openStatusOverlay();
       }
       case 'delete-status':

@@ -1380,122 +1380,142 @@
   </div>
 </div>
 
-<!-- ======================= QUANTRO ANLAR / DURUMLAR (CLEAN 2-VIEW EDITORIAL STUDIO) ======================= -->
+<!-- ======================= QUANTRO DURUM (NATIVE WHATSAPP-ERGONOMIC LIST) ======================= -->
 <div id="status-overlay" class="overlay hidden" data-backdrop="status-overlay">
-  <div class="sheet status-studio-sheet">
+  <div class="sheet status-sheet">
     <div class="sheet-handle"></div>
+    <div class="status-head">
+      <h2 class="status-title">Durum</h2>
+      <div class="status-head-actions">
+        <button type="button" class="status-icon-btn" title="Fotoğraf durumu" aria-label="Fotoğraf durumu" data-action="open-status-composer" data-arg="photo">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        </button>
+        <button type="button" class="status-icon-btn" title="Metin durumu" aria-label="Metin durumu" data-action="open-status-composer" data-arg="text">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        </button>
+        <button type="button" class="status-icon-btn" title="Sesli durum" aria-label="Sesli durum" data-action="open-status-composer" data-arg="voice">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+        </button>
+        <button type="button" class="status-icon-btn" aria-label="Kapat" data-action="close-overlay" data-arg="status-overlay">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
 
-    <!-- VIEW A: CLEAN DISCOVERY FEED -->
-    <div id="status-feed-view" class="status-feed-view">
-      <div class="status-studio-head">
-        <div>
-          <div class="sheet-title" style="margin:0;">Anlar</div>
-          <div class="sheet-sub" style="margin:2px 0 0;">24 saat sonra kendiliğinden kaybolur</div>
+    <!-- Durumum (My Status Row — exact WhatsApp ergonomics) -->
+    <div class="status-my-row" id="status-my-row">
+      <button type="button" class="status-row-main" data-action="open-my-status">
+        <div class="status-avatar-ring" id="status-my-ring">
+          <div class="status-avatar-inner" id="status-my-avatar">Q</div>
+          <span class="status-add-badge" id="status-my-add-badge" aria-hidden="true">+</span>
         </div>
-        <button type="button" class="icon-btn ghost" aria-label="Kapat" data-action="close-overlay" data-arg="status-overlay">✕</button>
+        <div class="status-row-meta">
+          <div class="status-row-name">Durumum</div>
+          <div class="status-row-sub" id="status-my-sub">Durum güncellemesi eklemek için dokunun</div>
+        </div>
+      </button>
+    </div>
+
+    <!-- Scrollable Contact Status List -->
+    <div class="status-scroll-body">
+      <div id="status-recent-section" class="status-group-section hidden">
+        <div class="status-group-label">Son güncellemeler</div>
+        <div id="status-recent-list" class="status-contact-list"></div>
       </div>
 
-      <!-- 1-Tap Hero Action Bar -->
-      <div class="story-hero-row">
-        <div class="story-hero-info">
-          <div id="status-my-avatar" class="story-hero-avatar">Q</div>
-          <div>
-            <div class="story-hero-title">Benim Anım</div>
-            <div class="story-hero-sub">Tek dokunuşla paylaş</div>
-          </div>
-        </div>
-        <div class="story-hero-actions">
-          <button type="button" class="story-quick-btn" title="Metin anı yaz" aria-label="Metin anı" data-action="open-status-composer" data-arg="text">Aa</button>
-          <button type="button" class="story-quick-btn" title="Fotoğraf anı paylaş" aria-label="Fotoğraf anı" data-action="open-status-composer" data-arg="photo">📷</button>
-          <button type="button" class="story-quick-btn" title="Sesli an kaydet" aria-label="Sesli an" data-action="open-status-composer" data-arg="voice">🎙️</button>
-        </div>
+      <div id="status-viewed-section" class="status-group-section hidden">
+        <div class="status-group-label">Görüntülenenler</div>
+        <div id="status-viewed-list" class="status-contact-list"></div>
       </div>
 
-      <div id="status-ring-rail" class="story-rail hidden" role="list" aria-label="Aktif durumlar"></div>
-
-      <div class="status-section-label">Güncellemeler</div>
-      <div id="status-list" class="story-cards-feed"></div>
+      <div id="status-empty-state" class="status-empty-state hidden">
+        Kişilerinizden aktif durum güncellemesi yok.
+      </div>
 
       <div id="status-muted-section" class="status-muted-section hidden">
-        <button type="button" class="status-muted-toggle" id="status-muted-toggle" data-action="toggle-muted-statuses">Susturulanlar (0)</button>
-        <div id="status-muted-list" class="story-cards-feed hidden" style="margin-top:8px;"></div>
-      </div>
-    </div>
-
-    <!-- VIEW B: FULL-FOCUS COMPOSER STUDIO (REPLACES FEED, ZERO CLUTTER) -->
-    <div id="status-composer-card" class="story-composer-studio hidden">
-      <div class="story-studio-topbar">
-        <button type="button" class="story-back-btn" data-action="close-status-composer">← Geri</button>
-        <div class="story-segmented" role="tablist" aria-label="Durum türü">
-          <button type="button" class="story-seg-btn active" data-action="pick-status-mode" data-arg="text" role="tab" aria-selected="true">Metin</button>
-          <button type="button" class="story-seg-btn" data-action="pick-status-mode" data-arg="photo" role="tab" aria-selected="false">Fotoğraf</button>
-          <button type="button" class="story-seg-btn" data-action="pick-status-mode" data-arg="voice" role="tab" aria-selected="false">Ses</button>
-        </div>
-        <button type="button" class="icon-btn ghost" aria-label="Kapat" data-action="close-overlay" data-arg="status-overlay">✕</button>
-      </div>
-
-      <!-- MODE 1: DIRECT-TYPE TEXT CANVAS -->
-      <div id="status-panel-text" class="story-mode-panel">
-        <div id="status-live-preview" class="story-canvas story-text-canvas" style="background:#0f131d; color:#f8fafc;">
-          <textarea id="status-text-input" class="story-canvas-input" rows="4" maxlength="500" placeholder="Ne düşünüyorsun?"></textarea>
-        </div>
-        <div class="story-toolbar-row">
-          <div class="story-swatches">
-            <button type="button" class="wp-color-dot active" style="background:#0f131d;" data-action="pick-status-bg" data-arg="#0f131d" aria-label="Obsidian"></button>
-            <button type="button" class="wp-color-dot" style="background:#1e1b4b;" data-action="pick-status-bg" data-arg="#1e1b4b" aria-label="Gece İndigo"></button>
-            <button type="button" class="wp-color-dot" style="background:#0d2b24;" data-action="pick-status-bg" data-arg="#0d2b24" aria-label="Derin Çam"></button>
-            <button type="button" class="wp-color-dot" style="background:#3b121c;" data-action="pick-status-bg" data-arg="#3b121c" aria-label="Bordo Kadife"></button>
-            <button type="button" class="wp-color-dot" style="background:#3a2010;" data-action="pick-status-bg" data-arg="#3a2010" aria-label="Sıcak Toprak"></button>
-            <button type="button" class="wp-color-dot" style="background:#1f2937;" data-action="pick-status-bg" data-arg="#1f2937" aria-label="Koyu Grafit"></button>
-            <button type="button" class="wp-color-dot" style="background:#2e1065;" data-action="pick-status-bg" data-arg="#2e1065" aria-label="Mor Gece"></button>
-            <button type="button" class="wp-color-dot" style="background:#f1f5f9;" data-action="pick-status-bg" data-arg="#f1f5f9" aria-label="Alabaster"></button>
-          </div>
-          <div class="story-font-pills">
-            <button type="button" class="story-font-chip active" data-action="pick-status-font" data-arg="sans">Sans</button>
-            <button type="button" class="story-font-chip" data-action="pick-status-font" data-arg="serif">Serif</button>
-            <button type="button" class="story-font-chip" data-action="pick-status-font" data-arg="mono">Mono</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- MODE 2: FULL-BLEED PHOTO CANVAS -->
-      <div id="status-panel-photo" class="story-mode-panel hidden">
-        <input type="file" id="status-photo-input" accept="image/jpeg,image/png,image/webp" class="hidden">
-        <button type="button" id="status-photo-drop" class="story-canvas story-photo-empty" data-action="pick-status-photo">
-          <span class="story-photo-empty-icon">📷</span>
-          <span class="story-photo-empty-title">Fotoğraf Seç</span>
-          <span class="story-photo-empty-sub">Otomatik optimize edilir · JPEG, PNG, WebP</span>
+        <button type="button" class="status-muted-toggle" id="status-muted-toggle" data-action="toggle-muted-statuses">
+          <span id="status-muted-label">Susturulanlar</span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
-        <div id="status-photo-preview-wrap" class="story-canvas story-photo-preview-wrap hidden">
-          <img id="status-photo-preview-img" class="story-photo-preview-img" alt="Durum fotoğrafı önizleme">
-          <button type="button" class="story-photo-clear-btn" data-action="clear-status-photo" aria-label="Fotoğrafı değiştir">✕</button>
-          <input type="text" id="status-photo-caption" class="story-floating-caption" maxlength="240" placeholder="Açıklama ekle (isteğe bağlı)...">
-        </div>
-      </div>
-
-      <!-- MODE 3: MINIMAL VOICE STUDIO CANVAS -->
-      <div id="status-panel-voice" class="story-mode-panel hidden">
-        <div class="story-canvas story-voice-canvas">
-          <button type="button" id="status-voice-rec-btn" class="story-voice-circle-btn" data-action="toggle-status-voice-rec" aria-label="Ses kaydını başlat">🎙️</button>
-          <div id="status-voice-timer" class="story-voice-timer">0:00 / 0:30</div>
-          <div class="story-voice-hint">Kaydı başlatmak için dokun · Maks. 30 saniye</div>
-          <div class="story-voice-preview-bar">
-            <audio id="status-voice-audio" class="story-voice-audio hidden" controls></audio>
-            <button type="button" id="status-voice-clear-btn" class="story-font-chip hidden" data-action="clear-status-voice">Temizle</button>
-          </div>
-        </div>
-        <input type="text" id="status-voice-caption" class="story-voice-note-input" maxlength="160" placeholder="Kısa bir not ekle (isteğe bağlı)...">
-      </div>
-
-      <div class="story-publish-row">
-        <select id="status-privacy-select" class="story-privacy-select" aria-label="Durum gizliliği">
-          <option value="contacts">🔒 Kişilerim</option>
-          <option value="everyone">🌍 Herkes</option>
-          <option value="private">👤 Sadece Ben</option>
-        </select>
-        <button type="button" class="btn btn-primary" style="margin-top:0;flex:1;" data-action="post-status">Paylaş · 24 Saat</button>
+        <div id="status-muted-list" class="status-contact-list hidden"></div>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- ======================= FULL-SCREEN STATUS COMPOSER (WHATSAPP-ERGONOMIC) ======================= -->
+<div id="status-composer-card" class="status-composer-fullscreen hidden" role="dialog" aria-modal="true" aria-label="Durum oluştur">
+  <div class="sc-shell" id="status-live-preview" style="background:#0f131d; color:#f8fafc;">
+    <header class="sc-topbar">
+      <button type="button" class="sc-icon-btn" aria-label="Kapat" data-action="close-status-composer">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+
+      <div class="sc-mode-switch" role="tablist" aria-label="Durum türü">
+        <button type="button" class="sc-mode-btn active" data-action="pick-status-mode" data-arg="text" role="tab" aria-selected="true">Metin</button>
+        <button type="button" class="sc-mode-btn" data-action="pick-status-mode" data-arg="photo" role="tab" aria-selected="false">Fotoğraf</button>
+        <button type="button" class="sc-mode-btn" data-action="pick-status-mode" data-arg="voice" role="tab" aria-selected="false">Ses</button>
+      </div>
+
+      <div class="sc-tool-actions" id="sc-text-tools">
+        <button type="button" class="sc-icon-btn" id="sc-font-cycle-btn" title="Yazı tipini değiştir" aria-label="Yazı tipini değiştir" data-action="cycle-status-font">
+          <span class="sc-font-label">T</span>
+        </button>
+        <button type="button" class="sc-icon-btn" id="sc-color-cycle-btn" title="Arka plan rengini değiştir" aria-label="Arka plan rengini değiştir" data-action="cycle-status-bg">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- MODE 1: FULL-SCREEN TEXT -->
+    <div id="status-panel-text" class="sc-stage">
+      <textarea id="status-text-input" class="sc-text-input" rows="4" maxlength="500" placeholder="Bir durum yazın"></textarea>
+    </div>
+
+    <!-- MODE 2: FULL-SCREEN PHOTO -->
+    <div id="status-panel-photo" class="sc-stage hidden">
+      <input type="file" id="status-photo-input" accept="image/jpeg,image/png,image/webp" class="hidden">
+      <button type="button" id="status-photo-drop" class="sc-photo-picker" data-action="pick-status-photo">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+        <span>Fotoğraf seç</span>
+      </button>
+      <div id="status-photo-preview-wrap" class="sc-photo-preview hidden">
+        <img id="status-photo-preview-img" class="sc-photo-img" alt="Durum fotoğrafı">
+        <button type="button" class="sc-photo-change-btn" data-action="clear-status-photo" aria-label="Fotoğrafı değiştir">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- MODE 3: FULL-SCREEN VOICE (MAX 30s) -->
+    <div id="status-panel-voice" class="sc-stage hidden">
+      <div class="sc-voice-box">
+        <button type="button" id="status-voice-rec-btn" class="sc-voice-btn" data-action="toggle-status-voice-rec" aria-label="Ses kaydını başlat">
+          <svg id="sc-voice-mic-svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+        </button>
+        <div id="status-voice-timer" class="sc-voice-timer">0:00 / 0:30</div>
+        <div class="sc-voice-controls">
+          <audio id="status-voice-audio" class="sc-voice-audio hidden" controls></audio>
+          <button type="button" id="status-voice-clear-btn" class="sc-clear-text-btn hidden" data-action="clear-status-voice">Sil</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM DOCK: CAPTION (PHOTO/VOICE) + PRIVACY PILL + CIRCULAR SEND BUTTON -->
+    <footer class="sc-footer">
+      <input type="text" id="status-photo-caption" class="sc-caption-input hidden" maxlength="240" placeholder="Açıklama ekleyin...">
+      <input type="text" id="status-voice-caption" class="sc-caption-input hidden" maxlength="160" placeholder="Not ekleyin (isteğe bağlı)...">
+      <div class="sc-bottom-bar">
+        <select id="status-privacy-select" class="sc-privacy-pill" aria-label="Durum gizliliği">
+          <option value="contacts">Durum (Kişilerim)</option>
+          <option value="everyone">Durum (Herkes)</option>
+          <option value="private">Durum (Yalnızca ben)</option>
+        </select>
+        <button type="button" class="sc-send-btn" aria-label="Durumu paylaş" data-action="post-status">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
+      </div>
+    </footer>
   </div>
 </div>
 
@@ -1512,10 +1532,18 @@
         </div>
       </div>
       <div class="sv-header-actions">
-        <button type="button" class="icon-btn ghost hidden" id="sv-mute-btn" aria-label="Sustur" title="Bu kişinin durumlarını sustur / aç" data-action="story-toggle-mute">🔕</button>
-        <button type="button" class="icon-btn ghost" id="sv-pause-btn" aria-label="Duraklat" title="Duraklat / Devam et" data-action="story-toggle-pause">⏸</button>
-        <button type="button" class="icon-btn ghost hidden" id="sv-delete-btn" aria-label="Durumu sil" title="Sil" data-action="story-delete-current">🗑</button>
-        <button type="button" class="icon-btn ghost" aria-label="Kapat" data-action="story-close">✕</button>
+        <button type="button" class="sc-icon-btn hidden" id="sv-mute-btn" aria-label="Sustur" title="Bu kişinin durumlarını sustur / aç" data-action="story-toggle-mute">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+        </button>
+        <button type="button" class="sc-icon-btn" id="sv-pause-btn" aria-label="Duraklat" title="Duraklat / Devam et" data-action="story-toggle-pause">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+        </button>
+        <button type="button" class="sc-icon-btn hidden" id="sv-delete-btn" aria-label="Durumu sil" title="Sil" data-action="story-delete-current">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+        </button>
+        <button type="button" class="sc-icon-btn" aria-label="Kapat" data-action="story-close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
     </header>
     <main id="sv-stage" class="sv-stage">
@@ -1524,12 +1552,13 @@
       <button type="button" class="sv-tap-zone right" aria-label="Sonraki durum" data-action="story-next"></button>
     </main>
     <footer class="sv-footer">
-      <!-- Owner-only Viewers Panel -->
       <div id="sv-owner-bar" class="sv-owner-bar hidden">
-        <button type="button" class="sv-viewers-pill" id="sv-viewers-btn" data-action="story-show-viewers">👁️ Görüntüleyenleri Gör</button>
+        <button type="button" class="sv-viewers-pill" id="sv-viewers-btn" data-action="story-show-viewers">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span id="sv-viewers-label">Görüntüleyenler</span>
+        </button>
         <div id="sv-viewers-drawer" class="sv-viewers-drawer hidden"></div>
       </div>
-      <!-- Viewer-only Engage Bar (Real Chat-Connected Reactions & Reply) -->
       <div id="sv-engage-bar" class="sv-engage-bar">
         <div class="sv-reactions">
           <button type="button" class="sv-react-btn" data-action="story-react" data-arg="🔥">🔥</button>
@@ -1539,8 +1568,10 @@
           <button type="button" class="sv-react-btn" data-action="story-react" data-arg="😮">😮</button>
         </div>
         <div class="sv-reply-row">
-          <input type="text" id="sv-reply-input" placeholder="Duruma sohbetten yanıt gönder..." maxlength="300">
-          <button type="button" class="wp-pill-btn active" data-action="story-send-reply">Gönder</button>
+          <input type="text" id="sv-reply-input" placeholder="Yanıt yazın..." maxlength="300">
+          <button type="button" class="sv-send-reply-btn" aria-label="Yanıt gönder" data-action="story-send-reply">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          </button>
         </div>
       </div>
     </footer>
